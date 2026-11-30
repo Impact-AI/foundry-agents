@@ -27,7 +27,7 @@ import {
 import { standInKnowledge } from "@platform/knowledge/testing";
 import { completion, configure } from "@platform/llm/testing";
 import { invalidateLimits, resetMeteringKeyPrefix } from "@platform/metering";
-import { closeRedis } from "@platform/redis";
+import { closeRedis, closeSubscriber } from "@platform/redis";
 import {
 	REDIS_AVAILABLE,
 	sweepNamespace,
@@ -166,6 +166,7 @@ afterAll(async () => {
 	await sweepNamespace(namespace);
 	await sweepNamespace(namespace.child("metering"));
 	await closeRedis();
+	closeSubscriber();
 }, HOOK_BUDGET_MS);
 
 async function until(condition: () => Promise<boolean>, timeoutMs = 10_000) {

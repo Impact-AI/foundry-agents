@@ -44,7 +44,7 @@ import {
 	resetMeteringKeyPrefix,
 } from "@platform/metering";
 import { UI_SURFACE_READABLE } from "@platform/prompt";
-import { closeRedis, getRedis } from "@platform/redis";
+import { closeRedis, closeSubscriber, getRedis } from "@platform/redis";
 import {
 	REDIS_AVAILABLE,
 	sweepNamespace,
@@ -303,6 +303,7 @@ afterAll(async () => {
 	await sweepNamespace(namespace);
 	await sweepNamespace(namespace.child("metering"));
 	await closeRedis();
+	closeSubscriber();
 }, HOOK_BUDGET_MS);
 
 /**
