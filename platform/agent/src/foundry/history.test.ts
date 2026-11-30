@@ -95,6 +95,47 @@ test("the same holds for the bound in characters", () => {
 	expect(firsts).toEqual([1, 1, 1, 1, 1, 9, 9, 9, 9, 17]);
 });
 
+test("a latest exchange longer than the cut is given whole, every call with its output", () => {
+	// Three older exchanges, then the person's words and four calls answered.
+	const documents = thread(3).reverse();
+	const add = (item: Omit<StoredItem, "id">) => {
+		const seq = documents.length + 1;
+		documents.push({
+			seq,
+			item: { id: `t.${String(seq).padStart(3, "0")}`, ...item },
+		});
+	};
+	add({
+		type: "message",
+		role: "user",
+		content: [{ type: "input_text", text: "u1" }],
+	});
+	const u1 = documents.length;
+	for (let n = 1; n <= 4; n++) {
+		add({
+			type: "function_call",
+			call_id: `c${n}`,
+			name: "f",
+			arguments: "{}",
+		});
+		add({ type: "function_call_output", call_id: `c${n}`, output: "ok" });
+	}
+	const newest = documents.reverse().slice(0, BOUND.maxItems + 1);
+	expect(newest).toHaveLength(11);
+	const given = steppedHistory(newest, BOUND, undefined);
+	expect(given.items.length).toBeGreaterThan(0);
+	expect(given.items[0]).toMatchObject({
+		type: "message",
+		role: "user",
+		content: [{ text: "u1" }],
+	});
+	const calls = given.items.filter((i) => i.type === "function_call");
+	const outputs = given.items.filter((i) => i.type === "function_call_output");
+	expect(calls.map((i) => i.call_id)).toEqual(["c1", "c2", "c3", "c4"]);
+	expect(outputs.map((i) => i.call_id)).toEqual(["c1", "c2", "c3", "c4"]);
+	expect(given).toMatchObject({ start: u1, truncated: true });
+});
+
 test("a start no longer among the items read is as if there were none; the latest words are given whatever their size", () => {
 	const newest = thread(3);
 	expect(steppedHistory(newest, BOUND, 999)).toMatchObject({

@@ -307,7 +307,11 @@ export function steppedHistory(
 		maxItems: Math.max(1, Math.floor(bound.maxItems * AFTER_CUT)),
 		maxChars: Math.floor(bound.maxChars * AFTER_CUT),
 	});
-	return { items: cut, start: firstSeq(cut), truncated: true };
+	// The latest exchange alone can outgrow the cut: then it is given whole, from the person's message.
+	const cutFrom = firstSeq(cut);
+	if (cutFrom === undefined)
+		return { items: whole, start: from, truncated: true };
+	return { items: cut, start: cutFrom, truncated: true };
 }
 
 /** Every document of a thread, deleted; one already gone is done. */
