@@ -170,11 +170,11 @@ What a Foundry voice agent's tools, model and capacity allow.
 - *Evidence:* [Configure a voice agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/configure-voice-agent): "Attach server-side tools such as web search, Azure AI Search, and OpenAPI tools through a toolbox rather than declaring them directly" and "a voice-based agent can have individual tools or one toolbox, but not both. Attaching a toolbox replaces the agent's individual tools list"; [Toolbox](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/toolbox) (no line quoted); `VoiceAgentDefinition` has no `skills` field in `@azure/ai-projects` 2.10.0.
 - *What Agent on Azure does:* The [stage](patterns.md#terms) controls, web search and the skill reader stay the backend's own function tools on the voice agent — [decisions](decisions.md), decisions 6 and 22.
 
-**The voice agent's `mcp` tool fails on a private account.** A voice agent's own `mcp` tool reaches no MCP server on an account with public network access off; on one with it on, it does.
+**The voice agent's `mcp` tool answers past the backend's filters.** A voice agent's own `mcp` tool, or a toolbox holding one, hands the model the server's result with no filter the backend sets, and takes no reasoning effort per call. It works on an account with public network access off as on one with it on.
 
 - *Whose:* The service, as observed.
-- *Evidence:* Microsoft Learn's pages on private networking and a toolbox's network isolation describe other agents. For a voice agent, this is observed behavior: Voice Live lists the tool's server from Microsoft's public addresses, and the private account answers `403` ([Details](#a-voice-agents-mcp-tool-on-a-private-account)).
-- *What Agent on Azure does:* Not used, on either channel, by choice: the backend's `knowledgeSearch` asks the knowledge base's `retrieve` route itself, over the search private endpoint, on every deployment ([Details](#a-voice-agents-mcp-tool-on-a-private-account)).
+- *Evidence:* Microsoft Learn's pages on private networking and a toolbox's network isolation describe other agents. For a voice agent, this is observed behavior: on a private account a public MCP server, a toolbox and the knowledge base's MCP endpoint all list their tools and answer the model's calls, and the base's tool reaches a search service whose public access is off too ([Details](#a-voice-agents-mcp-tool)).
+- *What Agent on Azure does:* Not used, on either channel, by choice: the backend's `knowledgeSearch` asks the knowledge base's `retrieve` route itself, over the search private endpoint, on every deployment, with the effort on the call and the filters on what it returns ([Details](#a-voice-agents-mcp-tool); [decisions](decisions.md), decision 27).
 
 **A voice tool's latency is the conversation's.** A voice tool's latency is the conversation's: a live session's search waits at most `retrieval.voiceDeadlineMs` (8 s by default), while a knowledge base's `maxRuntimeInSeconds` defaults to 90 s and planning above `minimal` adds seconds to a search.
 
@@ -419,15 +419,19 @@ This contradicts the [FAQ](https://learn.microsoft.com/en-us/azure/foundry/agent
 
 See [configuration](configuration.md#agent) and [decisions](decisions.md), decision 3.
 
-### A voice agent's MCP tool on a private account
+### A voice agent's MCP tool
 
 **What Microsoft Learn says.** [Configure a voice agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/configure-voice-agent) lists `mcp` and `toolbox` among a voice agent's tool kinds, both "Executed by" the service. The [Agent Service overview](https://learn.microsoft.com/en-us/azure/foundry/agents/overview) says "Private networking is available for prompt agents". [Network isolation for a toolbox](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/toolbox-network-isolation) says "agents reach the toolbox MCP endpoint through the project's private endpoint". Neither page covers a voice agent, so what follows is observed behavior.
 
-**How the service behaves on a private account.** The service turns a voice agent's `mcp` tool into a toolbox of its own; the session reports it as `foundry_toolbox`, with the server URL and authorization redacted. Voice Live lists that toolbox's tools by calling the project's `/toolboxes/{name}/versions/{version}/mcp` endpoint from Microsoft's public addresses, not through the account's private endpoint. The account answers `403` "Public access is disabled. Please configure private endpoint."; the account's request log has the call, from a public address, with that answer's length. The session reports `mcp_list_tools.failed` with no error detail, then answers with no search.
+**How the service behaves on a private account.** The account has public network access off and lets trusted Azure services through its firewall; the search service has public access off, lets no service through and has no shared private link. From a client inside the network, three payloads on a voice agent version all work:
 
-**The payload is ruled out.** Three payloads all fail the same way: the knowledge base's tool under its project connection, a public MCP server that needs no authentication (with and without `allowed_tools`), and a `toolbox` tool whose entry the service builds itself. The same toolbox listed from inside the network answers with the base's tool.
+- Learn's public MCP server, which needs no authentication, as an `mcp` tool, with and without `allowed_tools`;
+- a `toolbox` tool whose toolbox holds that same `mcp` entry, and one whose toolbox holds the knowledge base's;
+- the knowledge base's MCP endpoint (`/knowledgebases/<base>/mcp`) as an `mcp` tool under a `RemoteTool` project connection.
 
-**On an account with public access on.** The same three reach their servers. The session reports the Learn server as `mcp` and the base as `foundry_iq_mcp`, lists their tools and calls them. The base's tool answers in Learn's documented `[{ref_id, title, content}]` format, rather than the `{"documents": […]}` a typed turn's `mcp_call` carries. So the failure is the private account's, not the payload's, and a public deployment's voice agent could carry the base as the service's tool. Agent on Azure doesn't use a voice agent's `mcp` tool, so it relies on no per-user `x-ms-query-source-authorization` header there.
+For each, the session reports `mcp_list_tools.completed`, the model calls the tool, and the call returns content. The session reports every one of them, the knowledge base's included, as `foundry_toolbox`, with the server URL and authorization redacted. The base's tool answers from the private search service, in Learn's documented `[{ref_id, title, content}]` format, rather than the `{"documents": […]}` a typed turn's `mcp_call` carries.
+
+**On an account with public access on.** The session reports the Learn server as `mcp` and the base as `foundry_iq_mcp`, lists their tools and calls them, with the same answer format. So the network does not decide whether a voice agent can carry the base as the service's tool. Agent on Azure doesn't use a voice agent's `mcp` tool, so it relies on no per-user `x-ms-query-source-authorization` header there.
 
 **What Agent on Azure does.** The backend's `knowledgeSearch` asks the knowledge base's `retrieve` route itself, over the search private endpoint, on every deployment. It carries the effort on each call, and applies the served filter and the readers clause to what it returns. The service's `mcp` tool takes no per-call effort, and its result reaches the model past both filters ([decisions](decisions.md), decision 27).
 

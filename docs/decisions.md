@@ -224,11 +224,11 @@ The personal type keeps one speaker best, but it is not the default. It personal
 
 ## 22. Not supported: every voice tool in one Foundry toolbox
 
-**Not supported: one toolbox on the voice agent (MCP or the service's own server-side tools) holding web search, the skills and the stage controls. It would let a spoken web search run inside the service's own turn rather than through decision 6's second model call, but two things stand in the way.**
+**Not supported: one toolbox on the voice agent (MCP or the service's own server-side tools) holding web search, the skills and the stage controls. It would let a spoken web search run inside the service's own turn rather than through decision 6's second model call, but one thing stands in the way: a route from the service back to the browser that owns a stage control.**
 
-**Why.** The stage controls round-trip to one person's browser, over the socket the backend holds for that session (decision 2). A server-side tool runs in the service, which has no socket to that browser, so a toolbox would need its own route from the service back to the right replica and the right person. Nothing documented provides one. And a hardened project with public access off cannot reach a toolbox: Voice Live lists a voice agent's toolbox through the project's toolbox endpoint over the account's public endpoint, which refuses it, so the session's tool listing fails ([limitations](limitations.md)). [Configure a voice agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/configure-voice-agent) says a voice agent has individual tools or one toolbox, never both, so the move is all or nothing.
+**Why.** The stage controls round-trip to one person's browser, over the socket the backend holds for that session (decision 2). A server-side tool runs in the service, which has no socket to that browser, so a toolbox would need its own route from the service back to the right replica and the right person. Nothing documented provides one. The network is not in the way: a voice agent's toolbox lists and calls its tools on an account with public access off as on one with it on ([limitations](limitations.md#a-voice-agents-mcp-tool)). [Configure a voice agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/configure-voice-agent) says a voice agent has individual tools or one toolbox, never both, so the move is all or nothing.
 
-**What stands instead.** The function adapters of decision 6, with the filler covering the search's wait. A toolbox on a demo-mode voice version, whose MCP server the backend runs and through which the right browser answers a stage control, is untested. Hardened mode keeps the function adapters whatever such a test shows.
+**What stands instead.** The function adapters of decision 6, with the filler covering the search's wait. A toolbox on a voice version, whose MCP server the backend runs and through which the right browser answers a stage control, is untested in either mode.
 
 ## 23. Retrieval through a Foundry IQ knowledge base is an opt-in engine over the same index; the hybrid search stays the default
 
@@ -290,9 +290,8 @@ The served filter and the readers clause go on each call, and the read-back appl
 
 **A knowledge base is asked on one route, on both channels: the backend's `knowledgeSearch` calls the base's `retrieve` route with the effort on the call, and reads the chunks it chose back under the served filter and the readers clause (decision 23). Neither the typed agent's version nor the voice agent's carries the base as the service's `mcp` tool, in any mode, and no setting makes one.**
 
-**Why.**
+**Why.** Not the network: a voice agent's own `mcp` tool reaches the base on a private account as on a public one, through a search service whose public access is off too ([limitations](limitations.md#a-voice-agents-mcp-tool)). The reasons are these:
 
-- A voice agent's own `mcp` tool fails on a private account: Voice Live lists the tool's server from Microsoft's public addresses, and an account with public access off answers 403. On a public account it works ([limitations](limitations.md)). A route that works in one mode and not the other is two code paths, and the private one is the one hardened mode depends on.
 - The MCP tool takes no reasoning effort per call (its input is `query_variants` alone), so carrying an effort through it needs one base, and one project connection, per effort. `retrieve` takes the effort on the call, against one base.
 - The tool's result reaches the model straight from the service, so neither the Prompt Shields filter nor the readers clause applies to it. Both are filters on the chunks the backend serves, and the backend never sees an MCP call's chunks before the model does.
 - It depends on two more previews: the `RemoteTool` project connection (an authentication type and an `audience` the published schema does not list) and the `/mcp` route, which exists on `2026-08-01-preview` only.
@@ -302,7 +301,7 @@ The served filter and the readers clause go on each call, and the read-back appl
 
 **Rejected.** The `mcp` tool on typed turns with the function on voice, as an opt-in beside this route: the two channels would search through different filters, at efforts carried two different ways, for a gain the measurements did not show.
 
-**What would change this.** Voice agents reaching an MCP server through the project's private endpoint, so the service's tool works on a private account. And the MCP tool taking a per-call reasoning effort and a filter the backend can set, so the shield and the readers clause apply to what it returns.
+**What would change this.** The MCP tool taking a per-call reasoning effort and a filter the backend can set, so the shield and the readers clause apply to what it returns.
 
 ## 28. The agent subnet's egress: open by default, a NAT gateway and a service-tag allow list by opt-in
 

@@ -463,7 +463,7 @@ A picture enters the conversation with its turn. Its item and the response it we
 
 A typed turn's version carries the service's own `web_search` tool, run inside the response. A voice agent can hold either individual function tools or one toolbox, not both ([configure a voice agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/configure-voice-agent)). The stage controls are function tools that round-trip to one person's browser over the socket the backend holds, so the voice agent holds function tools. Web search reaches it as one more of the backend's functions: `webSearch` runs a response on the chat deployment with the typed turns' `web_search` tool (`platform/agent/src/foundry/voice-tools.ts`).
 
-The session's `interim_response` covers the search's wait with a fixed phrase in the person's language. Packing every voice tool into one toolbox instead would need a route from the service back to the right person's browser for the stage controls. That approach is untested on a hardened project, so the deployment uses the function adapter.
+The session's `interim_response` covers the search's wait with a fixed phrase in the person's language. Packing every voice tool into one toolbox instead would need a route from the service back to the right person's browser for the stage controls. Nothing documented provides that route, so the deployment uses the function adapter ([decisions](decisions.md), decision 22).
 
 ### Skills
 
@@ -486,7 +486,7 @@ The service's own skills (preview) are not used: a prompt agent version that pin
 - It then reads the chunks the base chose by key under the served filter, in the base's order (`knowledgeBaseSearch` in `platform/knowledge/src/knowledge-base/search.ts`).
 - The search service calls the planning model as its own identity, on the route its vectorizer already takes.
 
-One decision answers both channels (`knowledgeBaseRetrieval`). With `access.enforceAccessControl` on, both channels ask the base with the caller's readers clause as a filter, and the read-back applies it again. A spoken search's passages and sources are a typed one's. The base is never the agent's own `mcp` tool, on either channel. That tool fails on a voice agent with the account's public access off, takes no per-call effort, and hands the model chunks neither filter has read ([decisions](decisions.md), decision 27; [limitations](limitations.md)).
+One decision answers both channels (`knowledgeBaseRetrieval`). With `access.enforceAccessControl` on, both channels ask the base with the caller's readers clause as a filter, and the read-back applies it again. A spoken search's passages and sources are a typed one's. The base is never the agent's own `mcp` tool, on either channel. That tool takes no per-call effort and hands the model chunks neither filter has read ([decisions](decisions.md), decision 27; [limitations](limitations.md)).
 
 The `sources` event under a reply is decided once, at the end of the turn, for both engines. Of every document the retrieval handed the model, it lists the ones whose title the reply's text names (case-insensitively, reading past Markdown emphasis), or all of them when it names none (`platform/agent/src/turn/named-sources.ts`, `finishEvents` in `platform/agent/src/foundry/turn/loop.ts`). What a person sees of it is in [documents](documents.md#a-library).
 
