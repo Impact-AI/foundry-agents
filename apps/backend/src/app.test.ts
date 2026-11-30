@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import type { AgentHost } from "@platform/agent";
 import { openTestCosmos, type TestCosmos } from "@platform/cosmos/testing";
 import { DEFAULT_EDGE_LIMITS } from "@platform/http";
@@ -337,4 +337,42 @@ test("with no voice agent behind the broker, the capability offers no voice", as
 	const res = await call(app, "GET", "/voice/capability", { as: "owner-a" });
 	expect(res.status).toBe(200);
 	expect(await res.json()).toEqual({ live: false });
+});
+
+test("a route that throws is a 500 and one line naming the route and the error, never the error's own fields", async () => {
+	class APICallError extends Error {
+		requestBodyValues = { prompt: "SECRET" };
+	}
+	const failing = createApp({
+		host: untouched,
+		product,
+		broker: idleBroker(untouched),
+		ready: () => {
+			const err = new APICallError("the model refused");
+			err.name = "AI_APICallError";
+			throw err;
+		},
+	});
+	const error = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		const res = await call(failing, "GET", "/ready");
+		expect(res.status).toBe(500);
+		expect(error).toHaveBeenCalledTimes(1);
+		// What the console would print: Bun shows an object's own fields.
+		const printed = (error.mock.calls[0] ?? [])
+			.map((arg) => (typeof arg === "string" ? arg : Bun.inspect(arg)))
+			.join(" ");
+		expect(printed).not.toContain("SECRET");
+		for (const part of [
+			"GET /ready",
+			"500",
+			"AI_APICallError",
+			"the model refused",
+			"app.test.ts",
+		])
+			expect(printed).toContain(part);
+		expect(error.mock.calls[0]).toHaveLength(1);
+	} finally {
+		error.mockRestore();
+	}
 });

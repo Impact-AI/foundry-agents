@@ -6,7 +6,7 @@ import type {
 	TurnUsage,
 } from "../../contract/messages";
 import type { ProductTools } from "../../contract/product";
-import type { TurnShape } from "../../history/interface";
+import type { HistoryWindow, TurnShape } from "../../history/interface";
 import { namedSources, uniqueSources } from "../../turn/named-sources";
 import { runInTurnScope, type TurnScope } from "../../turn/scope";
 import { hasStatus, streamResponse } from "../client";
@@ -68,6 +68,13 @@ export interface LoopContext {
 	input: InputItem[];
 	/** How each response is asked for, given its input, and holds what a run ends with. */
 	shape: TurnShape;
+	/** What each response's usage line says of the prompt beside its counts: never a word of it. */
+	telemetry?: {
+		/** A short hash of the agent's fixed instructions, the prefix every response begins with. */
+		prefixHash: string;
+		/** The history the turn was given, on a store that bounds it. */
+		window?: HistoryWindow;
+	};
 	serverTools: ProductTools;
 	/** The product's controls this client registered and will run. */
 	registered: ReadonlySet<string>;
@@ -245,6 +252,12 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 				model: `${ctx.agent.name}:${ctx.agent.version}`,
 				inputTokens: response.usage.inputTokens,
 				outputTokens: response.usage.outputTokens,
+				cachedInputTokens: response.usage.cachedInputTokens,
+				cacheWriteTokens: response.usage.cacheWriteTokens,
+				prefixHash: ctx.telemetry?.prefixHash,
+				historyItems: ctx.telemetry?.window?.items,
+				historyChars: ctx.telemetry?.window?.chars,
+				historyTruncated: ctx.telemetry?.window?.truncated,
 				finishReason:
 					response.end.kind === "completed" ? response.end.reason : "error",
 				ttftMs: firstContentAt === null ? null : firstContentAt - startedAt,

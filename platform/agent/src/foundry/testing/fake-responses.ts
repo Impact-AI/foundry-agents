@@ -225,9 +225,10 @@ function nextAnswer(state: FakeState, turn: SeenTurn): FoundryAnswer {
 	return state.scripted.shift() ?? state.responder?.(turn) ?? state.reply;
 }
 
-const USAGE = {
+/** Every response's usage: some of its input read from the prompt cache and some written to it, as the newer models report. */
+export const FAKE_USAGE = {
 	input_tokens: 10,
-	input_tokens_details: { cached_tokens: 0 },
+	input_tokens_details: { cached_tokens: 4, cache_write_tokens: 6 },
 	output_tokens: 3,
 	output_tokens_details: { reasoning_tokens: 0 },
 	total_tokens: 13,
@@ -425,7 +426,7 @@ function streamed(
 					...response,
 					status: filtered ? "incomplete" : "completed",
 					output,
-					usage: USAGE,
+					usage: FAKE_USAGE,
 					incomplete_details: filtered ? { reason: "content_filter" } : null,
 				},
 			});

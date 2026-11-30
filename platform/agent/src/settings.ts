@@ -208,7 +208,9 @@ export interface AgentSettings {
 	 * records its own (`history/select.ts`), so a change never strands one.
 	 * On `own` a turn is given the newest items, at most `maxItems` of them
 	 * and `maxChars` of them as JSON, starting at a message of the person's
-	 * (`foundry/history.ts`); on `foundry` the service's conversation holds
+	 * (`foundry/history.ts`). The start is held from turn to turn, for the
+	 * model's prompt cache, while everything since fits; past the bound it
+	 * moves forward once, to what fits half of it. On `foundry` the service's conversation holds
 	 * them and truncates on its own, and the bound shapes only what a live
 	 * session is seeded with.
 	 */

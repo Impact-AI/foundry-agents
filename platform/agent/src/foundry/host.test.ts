@@ -10,6 +10,7 @@ import {
 	setMeteringKeyPrefix,
 	usageSubject,
 } from "@platform/metering";
+import { type UsageLine, usageChannel } from "@platform/observability";
 import { REDIS_AVAILABLE } from "@platform/redis/testing";
 import { z } from "zod";
 import type { TurnEvent, TurnInput } from "../index";
@@ -23,7 +24,9 @@ import { resetAgentSettings } from "../settings";
 import { createFoundryAgentHost, type FoundryAgentHost } from "./host";
 import { openThread } from "./open-thread";
 import { FAKE_RAI_POLICY, type FakeFoundry } from "./testing/fake-foundry";
+import { FAKE_USAGE } from "./testing/fake-responses";
 import { foundryParityFactory, REMEMBERED } from "./testing/parity-factory";
+import { readThreadDocument } from "./threads";
 
 /**
  * What the parity suite cannot see, on the stand-in service: the version a
@@ -701,16 +704,14 @@ t(
 		} finally {
 			undo();
 		}
-		// Room for its words too, and the fourth exchange is given with its call and output.
+		// Room for the fourth exchange now, but the start the last turn was given holds while all since it fits.
 		const wider = factory.editAgent({ history: { maxItems: 8 } });
 		try {
 			await run(turn({ threadId: "thread-bounded" }, "Seventh."));
 			const input = fake.turns().at(-1)?.input ?? [];
-			expect(input[0]).toMatchObject({ type: "message", role: "user" });
-			expect(JSON.stringify(input[0])).toContain("Fourth.");
-			expect(
-				input.filter((i) => i.call_id === "call_bound").map((i) => i.type),
-			).toEqual(["function_call", "function_call_output"]);
+			expect(JSON.stringify(input[0])).toContain("Fifth.");
+			expect(input.some((i) => i.call_id === "call_bound")).toBe(false);
+			expect(given()).toBe(3);
 		} finally {
 			wider();
 		}
@@ -722,6 +723,80 @@ t(
 		} finally {
 			tight();
 		}
+	},
+);
+
+t(
+	"past the bound, a turn's history starts where the last one's did until it no longer fits, then jumps forward by half, kept on the thread; each response's usage line says so, with the cache's reads and writes",
+	async () => {
+		const threadId = "thread-stepped";
+		const lines: UsageLine[] = [];
+		usageChannel.setSink((line) => lines.push(line));
+		const undo = factory.editAgent({ history: { maxItems: 6 } });
+		const real = cosmosDatabase();
+		const firsts: string[] = [];
+		try {
+			for (let n = 1; n <= 9; n++) {
+				// The fifth turn moves the start, and keeping it fails: the turn stands, and the next moves it again.
+				if (n === 5)
+					setCosmosDatabase({
+						verify: (d) => real.verify(d),
+						container: (name) =>
+							new Proxy(real.container(name), {
+								get(target, field) {
+									const value = Reflect.get(target, field, target);
+									if (field !== "patch" || name !== "threads")
+										return typeof value === "function"
+											? value.bind(target)
+											: value;
+									return async (...args: Parameters<typeof value>) => {
+										if (JSON.stringify(args).includes("/historyStart"))
+											throw new Error("the account is throttled");
+										return value.apply(target, args);
+									};
+								},
+							}),
+					});
+				const events = await run(turn({ threadId }, `Said ${n}.`));
+				setCosmosDatabase(real);
+				expect(events.at(-1)).toMatchObject({ type: "finish" });
+				const first = JSON.stringify(fake.turns().at(-1)?.input[0]);
+				firsts.push(first.match(/Said (\d)\./)?.[1] ?? "");
+			}
+		} finally {
+			setCosmosDatabase(real);
+			undo();
+			usageChannel.setSink(null);
+		}
+		// Two items an exchange: the whole thread while it fits six, then the
+		// newest three's worth, at the person's words, held for three turns.
+		expect(firsts).toEqual(["1", "1", "1", "1", "4", "5", "5", "5", "8"]);
+		const kept = await history(threadId);
+		const start = (await readThreadDocument(me, threadId))?.historyStart;
+		expect(
+			kept.find((item) => item.id === `${threadId}.${start}`),
+		).toMatchObject({ type: "message", role: "user" });
+		expect(
+			JSON.stringify(kept.find((i) => i.id === `${threadId}.${start}`)),
+		).toContain("Said 8.");
+		const ofTurns = lines.filter(
+			(line) => line.provider === "foundry-agent-service",
+		);
+		expect(ofTurns).toHaveLength(9);
+		expect(ofTurns[3]).toMatchObject({
+			historyItems: 6,
+			historyTruncated: false,
+		});
+		expect(ofTurns[8]).toMatchObject({
+			cachedInputTokens: FAKE_USAGE.input_tokens_details.cached_tokens,
+			cacheWriteTokens: FAKE_USAGE.input_tokens_details.cache_write_tokens,
+			historyItems: 2,
+			historyTruncated: true,
+		});
+		expect(ofTurns[8]?.historyChars).toBeGreaterThan(0);
+		// One agent, one set of fixed instructions: one prefix, named by its hash and never its words.
+		expect(new Set(ofTurns.map((line) => line.prefixHash)).size).toBe(1);
+		expect(ofTurns[0]?.prefixHash).toMatch(/^[0-9a-f]{12}$/);
 	},
 );
 

@@ -54,6 +54,11 @@ const LINE_KEYS: (keyof UsageLine)[] = [
 	"totalTokens",
 	"reasoningTokens",
 	"cachedInputTokens",
+	"cacheWriteTokens",
+	"prefixHash",
+	"historyItems",
+	"historyChars",
+	"historyTruncated",
 	"ttftMs",
 	"durationMs",
 	"audioSeconds",
@@ -99,6 +104,34 @@ describe("the line", () => {
 			totalTokens: 140,
 		});
 		expect(lines[2]?.totalTokens).toBe(140);
+	});
+
+	test("the prompt cache's writes, the prefix's hash and the history's window ride the line and its span", () => {
+		emitUsage({
+			...CALL,
+			inputTokens: 900,
+			cachedInputTokens: 768,
+			cacheWriteTokens: 132,
+			prefixHash: "0123456789ab",
+			historyItems: 40,
+			historyChars: 12_000,
+			historyTruncated: false,
+		});
+		const line = lines[0] as unknown as UsageLine;
+		expect(line).toMatchObject({
+			cacheWriteTokens: 132,
+			prefixHash: "0123456789ab",
+			historyItems: 40,
+			historyChars: 12_000,
+			historyTruncated: false,
+		});
+		expect(usageAttributes(line)).toMatchObject({
+			"llm.cache_write_tokens": 132,
+			"llm.prefix_hash": "0123456789ab",
+			"llm.history_items": 40,
+			"llm.history_chars": 12_000,
+			"llm.history_truncated": "false",
+		});
 	});
 
 	test("junk from a provider is null, not a number", () => {
@@ -187,6 +220,11 @@ function line(over: Partial<UsageLine> = {}): UsageLine {
 		totalTokens: 17_720,
 		reasoningTokens: null,
 		cachedInputTokens: 4_600,
+		cacheWriteTokens: null,
+		prefixHash: null,
+		historyItems: null,
+		historyChars: null,
+		historyTruncated: null,
 		ttftMs: 812.4,
 		durationMs: 2_140.7,
 		audioSeconds: null,

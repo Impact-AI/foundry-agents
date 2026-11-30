@@ -204,6 +204,17 @@ export async function touchThread(
 	]);
 }
 
+/** Where the own store's turns start reading the thread from now (`ThreadHistory.historyStart`). */
+export async function setHistoryStart(
+	resourceId: string,
+	threadId: string,
+	seq: number,
+): Promise<void> {
+	await threads().patch(threadId, resourceId, [
+		{ op: "set", path: "/historyStart", value: seq },
+	]);
+}
+
 /**
  * A change to the record of a thread's conversation, read and written on
  * the document's etag, so two writers never lose each other's entries.

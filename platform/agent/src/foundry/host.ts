@@ -238,6 +238,14 @@ async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
 	}
 }
 
+/** The fixed instructions' hash, short: a turn's usage lines say which prefix the prompt cache could have read, never its words. */
+function prefixHash(fixed: string): string {
+	return new Bun.CryptoHasher("sha256")
+		.update(fixed)
+		.digest("hex")
+		.slice(0, 12);
+}
+
 interface OpenedThread {
 	thread: ThreadDocument;
 	/** The turn's input on the thread's store, and how its responses are asked for. */
@@ -564,6 +572,7 @@ export class FoundryAgentHost implements AgentHost {
 				definition,
 				version,
 				personalization: parts.personalization,
+				prefixHash: prefixHash(parts.fixed),
 				registered: new Set(offered.map((t) => t.name)),
 				serverTools,
 				runId,
@@ -685,6 +694,7 @@ export class FoundryAgentHost implements AgentHost {
 			definition: PromptAgentDefinition;
 			version: string;
 			personalization: string;
+			prefixHash: string;
 			registered: ReadonlySet<string>;
 			serverTools: ReturnType<AgentProduct["tools"]>;
 			runId: string;
@@ -753,6 +763,10 @@ export class FoundryAgentHost implements AgentHost {
 								personalization: run.personalization,
 								input: opened.prepared.input,
 								shape: opened.prepared.shape,
+								telemetry: {
+									prefixHash: run.prefixHash,
+									window: opened.prepared.window,
+								},
 								serverTools: run.serverTools,
 								registered: run.registered,
 								controls: this.controls,

@@ -5,6 +5,7 @@ import {
 	mergeOverDefault,
 	positiveInteger,
 	processSingleton,
+	reportOnChange,
 	type SharedCache,
 	setSingleton,
 } from "@platform/config";
@@ -42,9 +43,10 @@ const WHOLE: Record<string, LeafRule> = Object.fromEntries(
 );
 
 /**
- * The stored document over the defaults; what was ignored is said once per
- * read, and so is a voice allowance too small to hold the one idle window a
- * session is charged upfront, which `chargeSeconds` refuses.
+ * The stored document over the defaults; what was ignored is said when it
+ * changes rather than on every re-read, and so is a voice allowance too small
+ * to hold the one idle window a session is charged upfront, which
+ * `chargeSeconds` refuses.
  */
 export function limitsFromStored(
 	stored: unknown,
@@ -52,21 +54,25 @@ export function limitsFromStored(
 ): Limits {
 	const refused: string[] = [];
 	const limits = mergeOverDefault(stored, defaults, { accept: WHOLE, refused });
-	if (refused.length > 0) {
-		console.error(
-			`[metering] limits: ignoring ${refused.join(", ")} — each wants a finite positive number of the default's kind, a whole one for seconds and sessions; serving the default for each`,
-		);
-	}
+	reportOnChange(
+		"metering:limits:refused",
+		refused.length > 0
+			? `[metering] limits: ignoring ${refused.join(", ")} — each wants a finite positive number of the default's kind, a whole one for seconds and sessions; serving the default for each`
+			: null,
+		"error",
+	);
 	const window = limits.realtime.idleSeconds;
 	const short = [
 		["realtime.secondsPerDay", limits.realtime.secondsPerDay],
 		["global.realtimeSecondsPerDay", limits.global.realtimeSecondsPerDay],
 	].filter(([, seconds]) => (seconds as number) < window);
-	if (short.length > 0) {
-		console.error(
-			`[metering] limits: ${short.map(([path]) => path).join(", ")} is below realtime.idleSeconds (${window}) — a session is charged one idle window upfront, so no live session is admitted`,
-		);
-	}
+	reportOnChange(
+		"metering:limits:short",
+		short.length > 0
+			? `[metering] limits: ${short.map(([path]) => path).join(", ")} is below realtime.idleSeconds (${window}) — a session is charged one idle window upfront, so no live session is admitted`
+			: null,
+		"error",
+	);
 	return limits;
 }
 

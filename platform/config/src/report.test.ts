@@ -1,5 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { failureReason, reportFailure, throttledReport } from "./report";
+import {
+	failureReason,
+	reportFailure,
+	reportOnChange,
+	throttledReport,
+} from "./report";
 
 let everyMs = 60_000;
 const unavailable = throttledReport("report-test", "unavailable", {
@@ -74,5 +79,31 @@ test("a console that throws does not fail the caller", () => {
 		expect(() => unavailable("down")).not.toThrow();
 	} finally {
 		error.mockRestore();
+	}
+});
+
+test("a verdict on a re-read document is said when it changes, and again after a clean read", () => {
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	const error = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		reportOnChange.reset();
+		reportOnChange("report-test:doc", "ignoring a");
+		reportOnChange("report-test:doc", "ignoring a");
+		expect(warn).toHaveBeenCalledTimes(1);
+		reportOnChange("report-test:doc", "ignoring b");
+		expect(warn).toHaveBeenCalledTimes(2);
+		reportOnChange("report-test:doc", null);
+		reportOnChange("report-test:doc", "ignoring b");
+		expect(warn).toHaveBeenCalledTimes(3);
+		// Slots are apart, and the level is the caller's.
+		reportOnChange("report-test:other", "ignoring b", "error");
+		expect(error).toHaveBeenCalledWith("ignoring b");
+		reportOnChange.reset();
+		reportOnChange("report-test:doc", "ignoring b");
+		expect(warn).toHaveBeenCalledTimes(4);
+	} finally {
+		warn.mockRestore();
+		error.mockRestore();
+		reportOnChange.reset();
 	}
 });
