@@ -6,6 +6,7 @@ import {
 	type ConfigKey,
 	defineConfigKey,
 	envFlag,
+	envString,
 	isNotFound,
 	processSingleton,
 	qualifyKey,
@@ -74,9 +75,15 @@ export const HARDENED_ACCESS_SETTINGS: AccessSettings = {
  * The defaults for this deployment: `HARDENED`, the template's flag, picks
  * the hardened ones. The job seeds these, and the memo falls back to them,
  * so a hardened deployment enforces readers unless an operator stores
- * otherwise; a document already stored is never rewritten by a seed.
+ * otherwise; a document already stored is never rewritten by a seed. A
+ * deploy that hands the agents' search to the Agent Service
+ * (`RETRIEVAL_TOOL=foundry`) has chosen Azure AI Search as the enforcer with
+ * it: that tool carries no filter of the backend's, so nothing else can hold
+ * its search to a document's readers, and a new deployment starts so.
  */
 export function defaultAccessSettings(): AccessSettings {
+	if (envString("RETRIEVAL_TOOL") === "foundry")
+		return { ...HARDENED_ACCESS_SETTINGS, enforcedBy: "searchPermissions" };
 	return envFlag("HARDENED")
 		? HARDENED_ACCESS_SETTINGS
 		: DEFAULT_ACCESS_SETTINGS;

@@ -30,6 +30,27 @@ test("enforcement is off and global access on until an operator says otherwise",
 	});
 });
 
+test("a deploy that hands the agents' search to the Agent Service starts with Azure AI Search as the enforcer, hardened or not; any other value of the variable changes nothing", () => {
+	for (const hardened of [undefined, "true"]) {
+		const chosen = scopedEnv({ RETRIEVAL_TOOL: "foundry", HARDENED: hardened });
+		try {
+			expect(defaultAccessSettings()).toEqual({
+				enforceAccessControl: true,
+				globalDocumentAccess: true,
+				enforcedBy: "searchPermissions",
+			});
+		} finally {
+			chosen();
+		}
+	}
+	const own = scopedEnv({ RETRIEVAL_TOOL: "own", HARDENED: undefined });
+	try {
+		expect(defaultAccessSettings()).toEqual(DEFAULT_ACCESS_SETTINGS);
+	} finally {
+		own();
+	}
+});
+
 test("a hardened deployment enforces readers by default, with undeclared documents still everybody's; a stored document still decides", async () => {
 	const hardened = scopedEnv({ HARDENED: "true" });
 	try {
