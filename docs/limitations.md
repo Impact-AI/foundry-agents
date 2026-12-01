@@ -82,7 +82,7 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 
 - *Whose:* The service, as Microsoft Learn describes it.
 - *Evidence:* [Create a knowledge base](https://learn.microsoft.com/en-us/azure/search/agentic-retrieval-how-to-create-knowledge-base) lists "configurable reasoning effort" among what the GA version (`2026-04-01`) does not support; [Set the retrieval reasoning effort](https://learn.microsoft.com/en-us/azure/search/agentic-retrieval-how-to-set-retrieval-reasoning-effort) sets the effort on the base or per `retrieve` request; the service answers 400 `A Knowledge Base model must be specified to use any reasoning effort other than 'Minimal'`.
-- *What Agent on Azure does:* The job PUTs the one base by REST on `2026-08-01-preview`, with the planning model whenever there is one, and `knowledgeSearch` carries the effort on each `retrieve` call. Without the planning deployment every search runs at `minimal` (`knowledge_base.planner_unconfigured`) ([documents](documents.md#retrieval-through-a-knowledge-base)).
+- *What Agent on Azure does:* The job PUTs the one base by REST on `2026-08-01-preview`, with the planning model whenever there is one, and `knowledgeSearch` carries the effort on each `retrieve` call. With no planning deployment named to the backend, which the template never leaves so, every search runs at `minimal` (`knowledge_base.planner_unconfigured`) ([documents](documents.md#retrieval-through-a-knowledge-base)).
 
 **`medium` effort in select regions only.** `medium` reasoning effort is offered in select regions only, and whether the service refuses it elsewhere is not stated.
 

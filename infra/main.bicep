@@ -43,7 +43,7 @@ param realtimeCapacity int = 1
 param realtimeAlternateCapacity int = 1
 
 @minValue(1)
-@description('The capacity of the knowledge base\'s planning deployment (`models.knowledgeBase`), made only with `knowledgeBase` on. A planning call reads the question and the source\'s description, a few thousand tokens at most, so ten is room for a few searches a minute; raise it before letting real traffic plan.')
+@description('The capacity of the knowledge base\'s own planning deployment (`models.knowledgeBase`), made only with `knowledgeBase` on; without it the base plans on the `chat` deployment\'s capacity. A planning call reads the question and the source\'s description, a few thousand tokens at most, so ten is room for a few searches a minute; raise it before letting real traffic plan.')
 param knowledgeBaseCapacity int = 10
 
 @description('One switch for the hardened bundle: a virtual network, private endpoints with private DNS and the public listeners off, Front Door Premium with a WAF and the origin sealed, locks, purge protection and zone redundancy where a service offers it. False is the demo: public endpoints, the Container Apps ingress as the edge, nothing locked, the smallest SKUs. Each switch below overrides one part of it.')
@@ -152,7 +152,7 @@ param entraIssuer string = '${az.environment().authentication.loginEndpoint}${te
 @description('The one AI Search index; the code\'s own default, so the template and a bare checkout name the same index.')
 param searchIndex string = 'chunks'
 
-@description('Make the knowledge base\'s planning deployment (`models.knowledgeBase`), which a search above `minimal` reasoning effort needs (the `knowledge` document\'s `retrieval.reasoningEffort`). The base itself is the migrate job\'s, made beside the index while `retrieval.engine` is `knowledgeBase`, with or without it.')
+@description('Make a planning deployment of the knowledge base\'s own (`models.knowledgeBase`) for a search above `minimal` reasoning effort (the `knowledge` document\'s `retrieval.reasoningEffort`) to plan with. Without it the base plans with the `chat` deployment. The base itself is the migrate job\'s, made beside the index while `retrieval.engine` is `knowledgeBase`, with or without it.')
 param knowledgeBase bool = false
 var planned = knowledgeBase && models.?knowledgeBase != null
 

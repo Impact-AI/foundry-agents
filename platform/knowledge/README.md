@@ -69,7 +69,7 @@ Bootstrap comes from the environment, read where it is used:
 - `AZURE_STORAGE_RESOURCE_ID` names the account the data source reads (the job only).
 - `AZURE_OPENAI_EMBEDDING_MODEL` names the model behind `AZURE_OPENAI_EMBEDDING_DEPLOYMENT`, which the skill and the vectorizer name beside it.
 - The planner's deadline and its in-flight cap size one replica: `KNOWLEDGE_PLANNER_DEADLINE_MS` (8000), `KNOWLEDGE_PLANNER_INFLIGHT` (6).
-- The knowledge base's planning model: `AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT` and `AZURE_OPENAI_KNOWLEDGE_BASE_MODEL` (the job writes it into the base).
+- The knowledge base's planning model: `AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT` and `AZURE_OPENAI_KNOWLEDGE_BASE_MODEL` (the job writes it into the base; the template names the `chat` deployment).
 
 Everything an operator tunes is the `knowledge` document in App Configuration. It is read through `@platform/config`'s cached reader, refreshed once per settings refresh interval (`CONFIG_TTL_MS`, 30 s), and merged leaf by leaf over these defaults, so a portal edit can retune a bound and never remove one:
 

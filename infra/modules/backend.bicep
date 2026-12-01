@@ -37,7 +37,7 @@ param insightsConnectionString string
 param hardened bool
 @description('Whether the data services sit behind private endpoints with their public listeners off: the backend keeps memory in its own store then, since the Foundry memory store\'s extraction calls the account from outside the network.')
 param privateNetworking bool
-@description('Whether the knowledge base\'s planning deployment is made: the job then gives the base its model, so a search may run above minimal effort.')
+@description('Whether the knowledge base\'s own planning deployment is made (`models.knowledgeBase`): the job then writes it into the base, and the `chat` deployment otherwise, so a search may run above minimal effort either way.')
 param knowledgeBasePlanner bool
 @description('The components the deploy chose, each the starting value of its settings field; empty is the shipped default.')
 param components { memoryStore: string, historyStore: string, retrievalEngine: string, voiceEngine: string }
@@ -109,8 +109,8 @@ var env = [
   { name: 'AZURE_OPENAI_REALTIME_MODEL', value: models.?realtime.?model ?? '' }
   { name: 'AZURE_OPENAI_REALTIME_ALTERNATE_DEPLOYMENT', value: models.?realtimeAlternate.?name ?? '' }
   { name: 'AZURE_OPENAI_REALTIME_ALTERNATE_MODEL', value: models.?realtimeAlternate.?model ?? '' }
-  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT', value: knowledgeBasePlanner ? models.knowledgeBase!.name : '' }
-  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_MODEL', value: knowledgeBasePlanner ? models.knowledgeBase!.model : '' }
+  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT', value: knowledgeBasePlanner ? models.knowledgeBase!.name : models.chat.name }
+  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_MODEL', value: knowledgeBasePlanner ? models.knowledgeBase!.model : models.chat.model }
   { name: 'AZURE_SEARCH_ENDPOINT', value: searchEndpoint }
   { name: 'AZURE_SEARCH_INDEX', value: searchIndex }
   { name: 'KNOWLEDGE_PLANNER_DEADLINE_MS', value: '' }

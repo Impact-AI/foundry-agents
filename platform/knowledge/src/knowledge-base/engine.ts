@@ -20,7 +20,7 @@ export const PLANNER_UNCONFIGURED = "knowledge_base.planner_unconfigured";
 
 const unplanned = throttledReport("knowledge", PLANNER_UNCONFIGURED, {
 	line: (count) =>
-		`[knowledge] ${PLANNER_UNCONFIGURED}: retrieval.reasoningEffort or retrieval.voiceReasoningEffort is above minimal but the knowledge base has no planning model (AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT and AZURE_OPENAI_KNOWLEDGE_BASE_MODEL, which the template sets with KNOWLEDGE_BASE=true), so the search runs at minimal (${count} turn(s))`,
+		`[knowledge] ${PLANNER_UNCONFIGURED}: retrieval.reasoningEffort or retrieval.voiceReasoningEffort is above minimal but the knowledge base has no planning model (AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT and AZURE_OPENAI_KNOWLEDGE_BASE_MODEL, which the template sets to the chat deployment's), so the search runs at minimal (${count} turn(s))`,
 	everyMs: () => 60_000,
 });
 

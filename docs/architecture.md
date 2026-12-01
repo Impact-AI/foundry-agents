@@ -481,7 +481,7 @@ The service's own skills (preview) are not used: a prompt agent version that pin
 
 `knowledgeBase` is the service's own engine over the same index ([documents](documents.md#retrieval-through-a-knowledge-base)).
 
-- The job makes a search-index knowledge source and one knowledge base beside the index. The base carries the planning deployment the template makes with `KNOWLEDGE_BASE=true`, whenever there is one.
+- The job makes a search-index knowledge source and one knowledge base beside the index. The base carries a planning deployment: `chat`, or the one the template makes for it alone with `KNOWLEDGE_BASE=true`.
 - `knowledgeSearch` asks the base's `retrieve` route with the backend as the caller, over the search private endpoint. It carries the effort the channel's setting names (`retrieval.reasoningEffort`, `retrieval.voiceReasoningEffort`) on the call.
 - It then reads the chunks the base chose by key under the served filter, in the base's order (`knowledgeBaseSearch` in `platform/knowledge/src/knowledge-base/search.ts`).
 - The search service calls the planning model as its own identity, on the route its vectorizer already takes.

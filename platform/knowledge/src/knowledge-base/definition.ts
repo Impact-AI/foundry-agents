@@ -64,9 +64,10 @@ export function knowledgeSourceDefinition(): SearchIndexKnowledgeSource {
 }
 
 /**
- * The model the base plans with above `minimal`: the deployment the template
- * makes for it alone (`models.knowledgeBase`, `AZURE_OPENAI_KNOWLEDGE_BASE_*`),
- * on the account's `openai.azure.com` host, reached keyless as the search
+ * The model the base plans with above `minimal`, as
+ * `AZURE_OPENAI_KNOWLEDGE_BASE_*` name it: the `chat` deployment as the
+ * template sets them, or the deployment it makes for the base alone
+ * (`models.knowledgeBase`, with `KNOWLEDGE_BASE=true`), on the account's `openai.azure.com` host, reached keyless as the search
  * service's own identity, which holds Cognitive Services User on the
  * account — the same identity and route its vectorizer embeds every query
  * with. No `apiKey` and no `authIdentity`: both blank is the system identity
