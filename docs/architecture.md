@@ -332,7 +332,7 @@ The operator is whoever provisions, unless `OPERATOR_PRINCIPAL_ID` names a perso
 Two system identities hold roles too, and neither is a person's:
 
 - **The project's**, the Agent Service's own. Its roles live in `infra/modules/agent-service.bicep`, because the service dictates the order:
-  - granted before its capability hosts are made: Cosmos DB Operator on the account, Storage Blob Data Contributor, and Search Index Data Contributor with Search Service Contributor;
+  - granted before its capability hosts are made: Cosmos DB Operator on the account, Storage Blob Data Contributor, and Search Index Data Contributor with Search Service Contributor (Search Index Data Reader in the contributor's place while `retrievalTool` is `foundry`, since the knowledge base's tool then searches as this identity);
   - granted after: Built-in Data Contributor on `enterprise_memory` alone, and Storage Blob Data Owner with its tag actions conditioned to the service's own containers;
   - Cognitive Services OpenAI User on the Foundry account, through which the memory store calls `small` and `embedding`. It is granted whichever store `memory.store` names, so changing the setting never needs a provision.
 - **AI Search's**, its indexer's: Storage Blob Data Reader, and Cognitive Services User on the Foundry account.

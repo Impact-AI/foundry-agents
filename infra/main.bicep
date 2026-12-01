@@ -587,6 +587,7 @@ module agentService 'modules/agent-service.bicep' = {
     cosmosName: cosmos.outputs.name
     storageName: storage.outputs.name
     searchName: search.outputs.name
+    searchesForPeople: retrievalTool == 'foundry'
     injected: private
   }
 }

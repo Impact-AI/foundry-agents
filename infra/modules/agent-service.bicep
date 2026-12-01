@@ -8,6 +8,8 @@ param connections { threads: string, files: string, vectors: string }
 param cosmosName string
 param storageName string
 param searchName string
+@description('Whether the agents search through the Agent Service\'s knowledge-base tool (`retrievalTool: foundry`), which runs as this project\'s identity: it then holds Search Index Data Reader, the role Azure AI Search refuses an elevated read to, rather than Search Index Data Contributor.')
+param searchesForPeople bool
 @description('Whether the account is injected into a subnet. Injection creates the account\'s capability host itself; without it the template does.')
 param injected bool
 
@@ -22,6 +24,7 @@ var cosmosOperator = '230815da-be43-4aae-9cb4-875f7bd000aa'
 var blobContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var blobOwner = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
 var indexContributor = '8ebe5a00-799e-43f5-93ac-243d3dce84a7'
+var indexReader = '1407120a-92aa-4202-b7e9-c0e197c71c8f'
 var serviceContributor = '7ca78c08-252a-4471-8644-bb5ff32d4ba0'
 var cosmosDataContributor = '00000000-0000-0000-0000-000000000002'
 var openAiUser = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
@@ -63,8 +66,11 @@ resource storageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 
 // Search Service Contributor lets the service make and change indexes on the
 // one search service the deployment has, which it shares with retrieval.
+// The data role is the reader's while the knowledge base's tool runs as this
+// identity: a tool that asked Search for an elevated read would be refused,
+// whoever made the agent version that names it.
 resource searchRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
-  for id in [indexContributor, serviceContributor]: {
+  for id in [searchesForPeople ? indexReader : indexContributor, serviceContributor]: {
     scope: search
     name: guid(search.id, projectPrincipalId, id)
     properties: { principalId: projectPrincipalId, principalType: 'ServicePrincipal', roleDefinitionId: role(id) }

@@ -49,6 +49,7 @@ const ROLES: Record<string, string> = {
 	"b7e6dc6d-f1e8-4753-8033-0f276bb0955b": "Storage Blob Data Owner",
 	"2a2b9908-6ea1-4ae2-8e65-a410df84e7d1": "Storage Blob Data Reader",
 	"8ebe5a00-799e-43f5-93ac-243d3dce84a7": "Search Index Data Contributor",
+	"1407120a-92aa-4202-b7e9-c0e197c71c8f": "Search Index Data Reader",
 	"7ca78c08-252a-4471-8644-bb5ff32d4ba0": "Search Service Contributor",
 	"00000000-0000-0000-0000-000000000001": "Cosmos DB Built-in Data Reader",
 	"00000000-0000-0000-0000-000000000002": "Cosmos DB Built-in Data Contributor",
@@ -493,6 +494,13 @@ it("each identity holds the design's roles for the new resources", () => {
 	expect(rolesOf(d, "search")).toEqual(
 		["Cognitive Services User", "Storage Blob Data Reader"].sort(),
 	);
+	// The knowledge base's tool runs as the project: the reader's role, which Search refuses an elevated read.
+	const searching = rolesOf(
+		deployment({ retrievalTool: "foundry" }),
+		"project",
+	);
+	expect(searching).toContain("Search Index Data Reader");
+	expect(searching).not.toContain("Search Index Data Contributor");
 	const onProject = (who: string) =>
 		assignments(d)
 			.filter((a) => a.holder === who && a.role === "Foundry User")
