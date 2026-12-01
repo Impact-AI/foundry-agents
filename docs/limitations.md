@@ -108,11 +108,11 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* The base retrieves over the index as it is, chunks with no verdict included.
 - *What Agent on Azure does:* `knowledgeSearch` reads the chunks the base chose back under `injection eq false`, so the agent's model is handed none without a clean verdict; above `minimal` effort the base's own planning model still works over what the base retrieved. The hybrid engine, the default, never retrieves one ([documents](documents.md#retrieval-through-a-knowledge-base)).
 
-**The Agent Service's knowledge-base tool carries nothing of the backend's.** With `retrieval.tool` at `foundry` the service asks the base itself: no served filter, no Prompt Shields verdict, no reranker floor, no reasoning effort and no deadline of the backend's reach that search.
+**The Agent Service's knowledge-base tool carries nothing of the backend's.** With `retrieval.tool` at `foundry` the service asks the base itself: no served filter, no reranker floor, no reasoning effort and no deadline of the backend's reach that search.
 
 - *Whose:* The service, partly as Microsoft Learn describes it and partly as observed.
 - *Evidence:* The tool's one input is the question ([Connect agents to Foundry IQ knowledge bases](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/foundry-iq-connect)); a base's source persists no filter on the GA version. Observed: an agent version's own guardrail does not screen this tool's result, a toolbox's policy with an indirect-attack filter after the tool call does, all or nothing, and a prompt agent refuses a toolbox tool at run time.
-- *What Agent on Azure does:* The route is refused unless Azure AI Search itself enforces the readers. The voice agent takes the tool through a toolbox under the `tool-results` guardrail; a typed turn's results are unscreened. A chunk Prompt Shields flagged can reach the model on this route, and a document open to `all` is open whatever `access.globalDocumentAccess` says ([security](security.md#the-agent-service-as-the-searcher)).
+- *What Agent on Azure does:* The route is refused unless Azure AI Search itself enforces the readers. The index it reads holds only chunks Prompt Shields found clean, since the job copies no other into it. The voice agent also takes the tool through a toolbox under the `tool-results` guardrail; nothing screens a typed turn's results at the call. A document open to `all` is open whatever `access.globalDocumentAccess` says ([security](security.md#the-agent-service-as-the-searcher)).
 
 **The service searches as a person only when a person calls it.** The Agent Service names the caller to Azure AI Search; called by an application or a managed identity it names nobody, and the search returns only the documents open to everyone.
 
@@ -132,11 +132,11 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* The token is the socket's bearer; nothing in the protocol renews it.
 - *What Agent on Azure does:* The frontend redeems a fresh token for a session, and the backend opens one only on a token with fifty minutes left, or the session's own length where that is shorter. Treat a session longer than its token as one whose searches may stop; a new session carries a new token.
 
-**No sources under an answer on the service's route.** The documents under an answer, the unmatched terms and the ready media addresses come from the backend's `knowledgeSearch`. With `retrieval.tool` at `foundry` the backend sees none of what the base returned.
+**On the service's route the sources are what the tool's result names, and no more.** The unmatched terms and the ready media addresses come from the backend's `knowledgeSearch`. With `retrieval.tool` at `foundry` the backend reads only the tool's result as it passes.
 
-- *Whose:* Agent on Azure, by design.
-- *Evidence:* The service's tool call and its result stay inside the response and the live session; the backend is told only that a tool ran.
-- *What Agent on Azure does:* An answer has no sources row, typed or spoken; a typed turn shows the search as a tool the service ran. The model still reads each passage's document id, title and path, so it can open a document on the stage and name it in words; a picture's ready address is not among them. The stage's library, its reader and `showLibrary` are the backend's own queries, by the person's Search token, and are unchanged.
+- *Whose:* Agent on Azure, by design; the result's shape is the service's, as observed.
+- *Evidence:* A typed turn's result carries each passage's document id and title. A live session's carries a title and the text, and no id.
+- *What Agent on Azure does:* An answer has its sources row, typed or spoken, without unmatched terms. A live session's are found by title in the library as the person asking, so two documents of one title show as the first, and a title the person cannot read shows none. A picture's ready address is not in a result. The stage's library, its reader and `showLibrary` are the backend's own queries, by the person's Search token, and are unchanged.
 
 **The knowledge-retrieval billing plan is not in the template.** A knowledge base bills retrieval tokens on the search service, and the template cannot set the `knowledgeRetrieval` plan: AVM `search-service` 0.13.0 has no such property.
 

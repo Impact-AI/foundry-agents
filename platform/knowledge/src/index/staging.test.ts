@@ -38,25 +38,23 @@ afterEach(() => {
 	resetBlobService();
 });
 
-/** A chunk as the indexer writes one into the staging index: with a vector, and no verdict. */
+/** A chunk of the staging index as the copy finds it: written by the indexer with its vector, then read by Prompt Shields there and found clean, unless `overrides` say otherwise. */
 function staged(n: number, overrides: Parameters<typeof chunk>[0] = {}) {
-	const {
-		injection: _i,
-		shieldedHash: _h,
-		...doc
-	} = chunk({
+	const doc = chunk({
 		chunkId: `key-${String(n).padStart(4, "0")}`,
 		path: `lib/${n}.md`,
 		vector: [n, 0.5],
 		oids: ["a1"],
 		groups: [],
+		injection: false,
+		shieldedHash: "read",
 		...overrides,
 	});
 	k.indexer.staging.documents.set(doc.chunkId, doc);
 	return doc;
 }
 
-test("a chunk the staging index holds is uploaded with its readers and its vector, and without a verdict: unserved until it is scanned", async () => {
+test("a chunk the staging index holds clean is uploaded with its readers, its vector and its verdict", async () => {
 	const doc = staged(1);
 	expect(await copyStaged()).toEqual({ copied: 1, deleted: 0 });
 	expect(k.index.documents.get(doc.chunkId)).toEqual(doc);
@@ -88,15 +86,10 @@ test("a reader's id the one index answers in lower case is the same reader: noth
 	expect(await copyStaged()).toEqual({ copied: 0, deleted: 0 });
 });
 
-test("changed readers under the same key replace the old ones, and the verdict the job wrote stays", async () => {
+test("changed readers under the same key replace the old ones, and the verdict stays", async () => {
 	const doc = staged(1);
 	staged(2);
 	await copyStaged();
-	k.index.documents.set(doc.chunkId, {
-		...doc,
-		injection: false,
-		shieldedHash: "read",
-	});
 	staged(1, { oids: ["b2"], groups: ["crew"] });
 	expect(await copyStaged()).toEqual({ copied: 1, deleted: 0 });
 	expect(k.index.documents.get(doc.chunkId)).toMatchObject({
@@ -135,4 +128,24 @@ test("one more chunk than a request carries goes in two requests, none lost", as
 		upload.mockRestore();
 	}
 	expect(k.index.documents.size).toBe(COPY_BATCH + 1 + 2);
+});
+
+test("a chunk Prompt Shields flagged, or has not read, is never copied; one the index holds is deleted once it is flagged or its verdict is withdrawn", async () => {
+	const clean = staged(1);
+	const flagged = staged(2, { injection: true });
+	const unread = staged(3, { injection: null, shieldedHash: null });
+	expect(await copyStaged()).toEqual({ copied: 1, deleted: 0 });
+	expect(k.index.documents.has(clean.chunkId)).toBe(true);
+	expect(k.index.documents.has(flagged.chunkId)).toBe(false);
+	expect(k.index.documents.has(unread.chunkId)).toBe(false);
+	// Read and found clean since: copied now.
+	staged(3);
+	expect(await copyStaged()).toEqual({ copied: 1, deleted: 0 });
+	// Found to carry an attack since, and one whose text changed and has no verdict again: both leave the index.
+	staged(1, { injection: true });
+	staged(3, { injection: null, shieldedHash: null });
+	expect(await copyStaged()).toEqual({ copied: 0, deleted: 2 });
+	expect([...k.index.documents.keys()].sort()).toEqual(
+		Object.values(PERMISSION_CANARIES).sort(),
+	);
 });

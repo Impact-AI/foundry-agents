@@ -297,7 +297,7 @@ The served filter and the readers clause go on each call, and the read-back appl
 
 **Why the function stays the default.**
 
-- The tool's result reaches the model straight from the service, so neither the Prompt Shields filter nor any filter of the backend's applies to it. The backend never sees a tool call's chunks, so an answer names no sources.
+- The tool's result reaches the model straight from the service, so neither the Prompt Shields filter nor any filter of the backend's applies to it. The backend reads a tool call's result only as it passes, so an answer names its documents and nothing else of the search.
 - The tool takes no reasoning effort per call: its input is the question alone. `retrieve` takes the effort on the call, against one base.
 - The service searches as a person only when a person calls it, which needs a second delegated permission with admin consent, a second token of the person's crossing from the frontend to the backend, and Foundry User on the project for everyone who signs in: the project's whole data plane, usable outside the app.
 - It works only where Search's own permissions enforce the readers (decision 32), so not under the local sign-in and not under the readers clause.
@@ -305,7 +305,7 @@ The served filter and the readers clause go on each call, and the read-back appl
 
 **How the person's token is used.** Only for the two calls the service searches inside: a turn's responses and a live session's socket. Agent versions, the toolbox, a thread's conversation, the memory store and titles stay the backend's identity: a person's role should not be what makes a version, and what the backend keeps for a person must not depend on a token that ends. A turn with no token is refused by name. Asked as the backend, the service would return the documents open to everyone, which would pass for the person's whole view.
 
-**Why a toolbox on voice and not on typed turns.** A toolbox version is the one place a guardrail screens this tool's result (an indirect-attack filter after the tool call), and Microsoft's voice documentation attaches Foundry IQ through one. A prompt agent refuses a `toolbox` tool at run time, so a typed turn's version names the `mcp` tool under the connection and its results are unscreened. The voice agent's function tools stay beside the toolbox (decision 22).
+**Why a toolbox on voice and not on typed turns.** A toolbox version is the one place a guardrail screens this tool's result (an indirect-attack filter after the tool call), and Microsoft's voice documentation attaches Foundry IQ through one. A prompt agent refuses a `toolbox` tool at run time, so a typed turn's version names the `mcp` tool under the connection and nothing screens its results at the call; the index both read holds only chunks found clean at load. The voice agent's function tools stay beside the toolbox (decision 22).
 
 **Why no header on the tool.** The service sets `x-ms-query-source-authorization` itself from the caller. A header written on the tool, filled from a structured input, would put a token of the person's into the request body and the agent's inputs; on a live session a placeholder there makes Search refuse the call when the caller is a person.
 

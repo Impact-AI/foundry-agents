@@ -322,8 +322,22 @@ export async function loadLibrary(
 		indexed: run.itemCount,
 		pruned,
 		unenforced,
-		shield: await shieldChunks(null, { library }),
+		shield: withStaged(run.staged, await shieldChunks(null, { library })),
 	};
+}
+
+/** One report of a load's two scans: the staging index's, where Search enforces the readers, and the one index's. */
+function withStaged(
+	staged: ShieldReport | null,
+	served: ShieldReport,
+): ShieldReport {
+	return staged
+		? {
+				scanned: staged.scanned + served.scanned,
+				flagged: [...staged.flagged, ...served.flagged],
+				withheld: staged.withheld + served.withheld,
+			}
+		: served;
 }
 
 /** Whether a file's readers, as the load records them, leave anybody out. */
@@ -350,9 +364,11 @@ function restricted(relPath: string, ctx: Context): boolean {
 async function runAndScan(
 	library: string | undefined,
 	options: RunOptions,
-): Promise<IndexerRun> {
+): Promise<IndexerRun & { staged: ShieldReport | null }> {
 	let run: IndexerRun | null = null;
 	let failure: Error | null = null;
+	/** What Prompt Shields read in the staging index, while there is one. */
+	let staged: ShieldReport | null = null;
 	try {
 		run = await runIndexer(options);
 		if (!run.succeeded)
@@ -382,13 +398,18 @@ async function runAndScan(
 		await settle(stagingSearchClient());
 		if (!failure)
 			try {
+				// Read by Prompt Shields where the run wrote it: only what is found clean is copied to where anything can ask for it.
+				staged = await shieldChunks(null, {
+					...(library ? { library } : {}),
+					read: { client: stagingSearchClient(), options: {} },
+				});
 				await copyStaged();
 			} catch (err) {
 				failure = err instanceof Error ? err : new Error(String(err));
 			}
 	}
 	await settle();
-	if (!failure && run) return run;
+	if (!failure && run) return { ...run, staged };
 	try {
 		await shieldChunks(null, library ? { library } : {});
 	} catch (err) {
@@ -431,7 +452,7 @@ export async function refillIndex(
 	return {
 		indexed: run.itemCount,
 		failures: run.failures,
-		shield: await shieldChunks(null),
+		shield: withStaged(run.staged, await shieldChunks(null)),
 	};
 }
 

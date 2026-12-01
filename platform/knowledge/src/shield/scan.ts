@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { knowledgeSettings } from "../config/knowledge";
+import type { SearchRead } from "../index/client";
 import { FIELD } from "../index/definition";
 import { oneOf } from "../index/odata";
 import { jobRead } from "../index/permissions";
@@ -57,6 +58,13 @@ export interface ShieldOptions {
 	 * load is not failed by another's text. Absent: every failure throws.
 	 */
 	library?: string;
+	/**
+	 * The index whose chunks are read and stamped. Absent: the one index, as
+	 * the job reads it. The staging index while Azure AI Search enforces the
+	 * readers: a chunk gets its verdict there, before it is ever copied to
+	 * where a search, or the knowledge base, can reach it.
+	 */
+	read?: SearchRead;
 }
 
 /** Chunks read before their verdicts are written back. */
@@ -90,10 +98,11 @@ export async function shieldChunks(
 	// from one on the text this load is answerable for.
 	const own: Pending[] = [];
 	const others: Pending[] = [];
+	const read = options.read ?? (await jobRead());
 	const flush = async (window: Pending[], tolerant: boolean) => {
 		const batch = window.splice(0);
-		if (tolerant) await scanOrWithhold(batch, report);
-		else await scanWindow(batch, report);
+		if (tolerant) await scanOrWithhold(batch, report, read);
+		else await scanWindow(batch, report, read);
 	};
 	// Every chunk, whoever may read it: an elevated read where Search trims.
 	for await (const chunk of walkChunks(
@@ -105,7 +114,7 @@ export async function shieldChunks(
 			FIELD.injection,
 			FIELD.shieldedHash,
 		],
-		await jobRead(),
+		read,
 	)) {
 		const text = chunk.chunk ?? "";
 		const hash = textHash(text);
@@ -129,7 +138,11 @@ export async function shieldChunks(
  * that may be served under a stale verdict is not a thing to report and
  * move past.
  */
-async function scanOrWithhold(window: Pending[], report: ShieldReport) {
+async function scanOrWithhold(
+	window: Pending[],
+	report: ShieldReport,
+	read: SearchRead,
+) {
 	const before = {
 		scanned: report.scanned,
 		flagged: report.flagged.length,
@@ -137,12 +150,15 @@ async function scanOrWithhold(window: Pending[], report: ShieldReport) {
 	};
 	const progress: Progress = { step: "asking Prompt Shields" };
 	try {
-		await scanWindow(window, report, progress);
+		await scanWindow(window, report, read, progress);
 	} catch (err) {
 		// Nothing of this window was kept, whatever it had counted on the way.
 		report.scanned = before.scanned;
 		report.flagged.length = before.flagged;
-		await mergeChunks(window.map((chunk) => withdrawn(chunk.chunkId)));
+		await mergeChunks(
+			window.map((chunk) => withdrawn(chunk.chunkId)),
+			read,
+		);
 		report.withheld = before.withheld + window.length;
 		console.warn(
 			`[shield] ${window.length} chunk(s) of other libraries (${[...new Set(window.map((c) => c.path))].join(", ")}) are unserved until a scan reads them; ${progress.step} failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -161,6 +177,7 @@ interface Progress {
 /** The hash of each chunk's text as the index holds it now; a chunk that is gone has none. */
 async function currentHashes(
 	window: readonly Pending[],
+	read: SearchRead,
 ): Promise<Map<string, string>> {
 	const now = new Map<string, string>();
 	// `search.in` has no escape for its delimiter; a key holding it is read
@@ -170,7 +187,7 @@ async function currentHashes(
 	for await (const chunk of walkChunks(
 		oneOf(FIELD.key, keys),
 		[FIELD.chunk],
-		await jobRead(),
+		read,
 	))
 		now.set(chunk.chunkId, textHash(chunk.chunk ?? ""));
 	return now;
@@ -184,6 +201,7 @@ async function currentHashes(
 async function scanWindow(
 	window: Pending[],
 	report: ShieldReport,
+	read: SearchRead,
 	progress?: Progress,
 ) {
 	if (window.length === 0) return;
@@ -212,7 +230,7 @@ async function scanWindow(
 	await send();
 	// The text may have moved while Prompt Shields read it.
 	if (progress) progress.step = "reading the chunks back from the index";
-	const now = await currentHashes(window);
+	const now = await currentHashes(window, read);
 	const patches: ChunkPatch[] = [];
 	for (const [i, chunk] of window.entries()) {
 		const current = now.get(chunk.chunkId);
@@ -233,5 +251,5 @@ async function scanWindow(
 	}
 	// A chunk deleted between the read above and this write is its own end.
 	if (progress) progress.step = "writing the verdicts to the index";
-	await mergeChunks(patches);
+	await mergeChunks(patches, read);
 }

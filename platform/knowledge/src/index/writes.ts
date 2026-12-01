@@ -1,5 +1,5 @@
 import { searchTrims, settledAccessSettings } from "../config/access";
-import { stagingSearchClient } from "./client";
+import { type SearchRead, stagingSearchClient } from "./client";
 import { FIELD } from "./definition";
 import type { ChunkDocument } from "./documents";
 import { jobRead } from "./permissions";
@@ -61,8 +61,10 @@ export type ChunkPatch = Partial<ChunkDocument> & { chunkId: string };
  */
 export async function mergeChunks(
 	patches: readonly ChunkPatch[],
+	/** The index the patches are merged into; absent: the one index, as the job reads it. */
+	target?: Pick<SearchRead, "client">,
 ): Promise<string[]> {
-	const { client } = await jobRead();
+	const { client } = target ?? (await jobRead());
 	const gone: string[] = [];
 	for (const batch of batches(patches)) {
 		const { results } = await client.mergeDocuments(batch as ChunkDocument[], {
