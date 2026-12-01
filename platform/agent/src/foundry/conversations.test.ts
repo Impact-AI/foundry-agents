@@ -182,6 +182,32 @@ t(
 );
 
 t(
+	"part three goes whole with each response, and nothing that changes per turn is written into the conversation",
+	async () => {
+		await run(
+			turn("thread-whole", "Where is the atlas?", {
+				liveContext: [{ label: "Open panel", value: "star chart" }],
+				languageName: "French",
+			}),
+		);
+		const seen = fake.turns().at(-1);
+		const personalization = String(
+			(seen?.body.structured_inputs as Record<string, unknown> | undefined)
+				?.personalization,
+		);
+		for (const block of ["TODAY IS", "star chart", "<person_language>"])
+			expect(personalization).toContain(block);
+		expect(personalization).not.toContain("PERSONALIZATION, CONTINUED");
+		expect(
+			(seen?.input ?? []).filter((item) => item.role === "developer"),
+		).toEqual([]);
+		const kept = JSON.stringify(await itemsOf("thread-whole"));
+		expect(kept).toContain("Where is the atlas?");
+		expect(kept).not.toContain("star chart");
+	},
+);
+
+t(
 	"the thread reads back from its conversation, each message with the time the document kept for it, and pages back to its first",
 	async () => {
 		for (const said of ["One.", "Two.", "Three."])

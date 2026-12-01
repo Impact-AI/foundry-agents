@@ -1,6 +1,6 @@
 import { type ConfigKey, envString } from "@platform/config";
 import { runInUsageScope } from "@platform/observability";
-import type { ReplyChannel } from "@platform/prompt";
+import type { ReplyChannel, SystemPromptParts } from "@platform/prompt";
 import {
 	claimHolder,
 	claimOnce,
@@ -134,6 +134,7 @@ import {
 	finishEvents,
 	type LoopResult,
 	outputText,
+	placePersonalization,
 	runLoop,
 	runProductTool,
 	sourcesOf,
@@ -571,7 +572,7 @@ export class FoundryAgentHost implements AgentHost {
 				scope,
 				definition,
 				version,
-				personalization: parts.personalization,
+				prompt: parts,
 				prefixHash: prefixHash(parts.fixed),
 				registered: new Set(offered.map((t) => t.name)),
 				serverTools,
@@ -693,7 +694,7 @@ export class FoundryAgentHost implements AgentHost {
 			scope: TurnScope;
 			definition: PromptAgentDefinition;
 			version: string;
-			personalization: string;
+			prompt: SystemPromptParts;
 			prefixHash: string;
 			registered: ReadonlySet<string>;
 			serverTools: ReturnType<AgentProduct["tools"]>;
@@ -760,8 +761,7 @@ export class FoundryAgentHost implements AgentHost {
 							result = await runLoop({
 								scope: run.scope,
 								agent: { name: this.product.agentId, version: run.version },
-								personalization: run.personalization,
-								input: opened.prepared.input,
+								...placePersonalization(run.prompt, opened.prepared),
 								shape: opened.prepared.shape,
 								telemetry: {
 									prefixHash: run.prefixHash,

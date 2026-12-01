@@ -192,6 +192,73 @@ test("the typed agent's two halves are the prompt, split where a version ends an
 	).toBe("");
 });
 
+test("part three splits into what holds for a thread, in the instructions, and what changes per turn, in a note that ends with the language", () => {
+	const blocks = {
+		identity: "<person_identity>Ada</person_identity>",
+		dossier: "<person_dossier>{{secret}}</person_dossier>",
+		lastConversationAt: "2026-10-18T10:00:00Z",
+		memory: "<person_memory>p</person_memory>",
+		liveContext: "<live_ui_context>x</live_ui_context>",
+		language: "<person_language>fr</person_language>",
+	};
+	const turn = (today: string, changed: Partial<typeof blocks> = {}) =>
+		composeSystemPromptParts({
+			guardrails: "<rules/>",
+			persona: "p",
+			personalization: { today, ...blocks, ...changed },
+		});
+	const { personalization, stable, volatile } = turn("2026-10-20");
+	const thread = ["person_identity", "person_dossier", "2 days ago"];
+	const perTurn = [
+		"TODAY IS 2026-10-20",
+		"person_memory",
+		"live_ui_context",
+		"person_language",
+	];
+	for (const marker of thread) {
+		expect(stable, marker).toContain(marker);
+		expect(volatile, marker).not.toContain(marker);
+	}
+	for (const marker of perTurn) {
+		expect(volatile, marker).toContain(marker);
+		expect(stable, marker).not.toContain(marker);
+	}
+	// Each keeps the whole's order, and every block of the whole is in one of the two.
+	for (const [half, markers] of [
+		[stable, thread],
+		[volatile, perTurn],
+	] as const) {
+		const at = markers.map((m) => half.indexOf(m));
+		expect([...at].sort((a, b) => a - b)).toEqual(at);
+		const inWhole = markers.map((m) => personalization.indexOf(m));
+		expect([...inWhole].sort((a, b) => a - b)).toEqual(inWhole);
+	}
+	// The stable half fills a template and is escaped; it says where the rest is.
+	expect(stable).toContain("{ {secret}}");
+	expect(stable).toContain("PERSONALIZATION, CONTINUED");
+	// The note says what it is first, and the language still closes it.
+	expect(volatile.startsWith("PERSONALIZATION, CONTINUED")).toBe(true);
+	expect(volatile.slice(volatile.indexOf("</person_language>"))).toBe(
+		"</person_language>\n</personalization>",
+	);
+	// What changes per turn leaves the instructions' half alone.
+	const next = turn("2026-10-20", {
+		memory: "<person_memory>q</person_memory>",
+		liveContext: "<live_ui_context>y</live_ui_context>",
+		language: "<person_language>de</person_language>",
+	});
+	expect(next.stable).toBe(stable);
+	expect(next.volatile).not.toBe(volatile);
+	// With nothing per turn there is no note, and the instructions' half is never empty.
+	const bare = composeSystemPromptParts({
+		guardrails: "g",
+		persona: "p",
+		personalization: {},
+	});
+	expect(bare.volatile).toBe("");
+	expect(bare.stable).toContain("<personalization>");
+});
+
 test("the language directive outranks the English it follows, and says nothing extra for English", () => {
 	const fr = languageDirective("French", { properNouns: ["Alpha", "Beta"] });
 	expect(fr).toContain("Write French from your first word");

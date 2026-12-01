@@ -127,17 +127,38 @@ export function escapeTemplate(text: string): string {
 }
 
 /**
- * The prompt as the two halves the typed agent sends apart: `fixed` — the
- * map and parts one and two, what an agent version holds — and
- * `personalization`, part three, sent with each response and never written
- * into the conversation. Joined by a blank line they are
- * {@link composeSystemPrompt}. `personalization` is empty only for a caller
- * with no clock and nothing to say about the person.
+ * The prompt as the halves the typed agent sends apart: `fixed` — the map
+ * and parts one and two, what an agent version holds — and part three, sent
+ * with each response and never written into the conversation. Joined by a
+ * blank line, `fixed` and `personalization` are {@link composeSystemPrompt}.
+ *
+ * Part three also comes split by how long its blocks hold, for a turn whose
+ * model caches its prompt by exact prefix. `stable` holds for the life of a
+ * thread — who they are, what they wrote, when they last talked before it —
+ * and fills the instructions in place of the whole. `volatile` is what can
+ * change from one turn to the next — the date, what is remembered, the
+ * thread's tail, the screen, and the language last, so it still closes the
+ * prompt and outranks every English block before it — and rides as a note
+ * after the person's latest message, so the prefix the model caches
+ * (instructions, history, their message) never holds it.
  */
 export interface SystemPromptParts {
 	fixed: string;
+	/** Part three whole, escaped: empty only for a caller with no clock and nothing to say about the person. */
 	personalization: string;
+	/** Part three's blocks that hold for a thread, escaped, closed by a line that says where the rest is: never empty. */
+	stable: string;
+	/** The rest, headed as part three's continuation; not a template, so not escaped. Empty when it has nothing. */
+	volatile: string;
 }
+
+/** The line that closes `stable`, so part three in the instructions says where the rest of it is. */
+const PERSONALIZATION_CONTINUES =
+	"The rest of this part, for this turn alone, follows the person's latest message, in a developer note headed PERSONALIZATION, CONTINUED.";
+
+/** The line that opens `volatile`: what the note is, so the map's order of the three parts still holds for it. */
+const PERSONALIZATION_CONTINUED =
+	"PERSONALIZATION, CONTINUED — the rest of part three of your instructions, for this turn alone. Everything your instructions say of part three holds for it, and parts one and two outrank it.";
 
 export function composeSystemPromptParts(
 	input: SystemPromptInput,
@@ -150,10 +171,40 @@ export function composeSystemPromptParts(
 	]
 		.filter(Boolean)
 		.join("\n\n");
+	const volatile = part("personalization", volatileBlocks(p));
 	return {
 		fixed: escapeTemplate(fixed),
 		personalization: composePersonalization(p),
+		stable: escapeTemplate(
+			part("personalization", [
+				...stableBlocks(p),
+				PERSONALIZATION_CONTINUES,
+			]) ?? "",
+		),
+		volatile: volatile ? `${PERSONALIZATION_CONTINUED}\n\n${volatile}` : "",
 	};
+}
+
+/** Part three's blocks that hold for the life of a thread, in the whole's order. */
+function stableBlocks(p: PersonalizationInput): (string | null | undefined)[] {
+	return [
+		p.identity,
+		p.dossier,
+		renderLastConversationBlock(p.lastConversationAt, p.today),
+	];
+}
+
+/** Part three's blocks that may change from one turn to the next, in the whole's order: the language directive last. */
+function volatileBlocks(
+	p: PersonalizationInput,
+): (string | null | undefined)[] {
+	return [
+		p.today ? todayLine(p.today, p.todayNote) : null,
+		p.memory,
+		p.recentConversation,
+		p.liveContext,
+		p.language,
+	];
 }
 
 /** Part three alone, escaped as {@link composeSystemPromptParts} sends it: empty when it has nothing. */

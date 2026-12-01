@@ -45,7 +45,7 @@ export interface ParityFactory {
 	answer(text: string): void;
 	/** Make the provider answer its next calls with these, in order, and then with the text again. */
 	script(...answers: ScriptedAnswer[]): void;
-	/** What the provider was told before the first message, on its latest turn. */
+	/** What the provider was told beside the conversation, on its latest turn: its instructions, then whatever continues them after the person's latest message. */
 	instructions(): string;
 	/** The conversation the latest turn carried to the provider, as one string. */
 	conversation(): string;

@@ -1,4 +1,5 @@
 import { emitUsage } from "@platform/observability";
+import type { SystemPromptParts } from "@platform/prompt";
 import { NOT_AVAILABLE_OUTPUT } from "../../contract/host";
 import type {
 	DocumentSource,
@@ -62,9 +63,9 @@ import type { FunctionCallOutputItem, InputItem } from "./input";
 export interface LoopContext {
 	scope: TurnScope;
 	agent: { name: string; version: string };
-	/** Part three of the prompt, for this turn. */
+	/** Part three of the prompt, or as much of it as the instructions carry on this turn (`placePersonalization`). */
 	personalization: string;
-	/** What the first response is given: on the own store, the thread's history, then this turn's input. */
+	/** What the first response is given: on the own store, the thread's history, then this turn's input, then part three's continuation. */
 	input: InputItem[];
 	/** How each response is asked for, given its input, and holds what a run ends with. */
 	shape: TurnShape;
@@ -111,6 +112,42 @@ export type LoopResult =
 			written: InputItem[];
 			responseIds: string[];
 	  };
+
+/**
+ * Where part three goes, by what the service keeps of the input. The model
+ * caches a prompt by exact prefix, and writes and reads that cache only at
+ * the end of a message — never inside the instructions — so a change
+ * anywhere in them, the date's or the screen's, misses everything after it,
+ * the history included. On a turn whose service keeps nothing
+ * (`store: false`), the instructions carry only the blocks that hold for the
+ * thread, and the rest rides as one developer note at the end of the first
+ * step's input, after the person's latest message: the prefix the next turn
+ * begins with — instructions, history, that message — never held it. The
+ * note is input to this turn alone: the history keeps `prepared.keep` and
+ * what the responses wrote, never it, and every later step gives it again in
+ * the same place (`TurnShape.next`). On a turn stored in a conversation of
+ * the service's, input is kept, so part three goes whole in the
+ * instructions, as the live session's does, and nothing that changes per
+ * turn is ever written into the conversation.
+ */
+export function placePersonalization(
+	parts: Pick<SystemPromptParts, "personalization" | "stable" | "volatile">,
+	prepared: { input: InputItem[]; shape: TurnShape },
+): Pick<LoopContext, "personalization" | "input"> {
+	if (prepared.shape.fields.store || !parts.volatile)
+		return { personalization: parts.personalization, input: prepared.input };
+	return {
+		personalization: parts.stable,
+		input: [
+			...prepared.input,
+			{
+				type: "message",
+				role: "developer",
+				content: [{ type: "input_text", text: parts.volatile }],
+			},
+		],
+	};
+}
 
 /** A tool's result as the model reads it: a string as it is, anything else as JSON. */
 export function outputText(value: unknown): string {

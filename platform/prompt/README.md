@@ -8,6 +8,8 @@ This package assembles everything the model is told before the first user messag
 
 `composeSystemPromptParts` returns the prompt split where a managed agent's version ends: `fixed` (parts one and two) and `personalization` (part three), each with `{{` broken (`escapeTemplate`) so nothing an operator or a person wrote can name a template variable of the service's. `composeSystemPrompt` is the two joined, for a channel that sends the whole prompt itself.
 
+Part three also comes split by how long its blocks hold, for a model that caches a prompt by exact prefix and only at the end of a message: `stable` (who the person is, what they wrote, when they last talked before this thread), escaped like the rest and closed by a line saying where the remainder is; and `volatile` (the date, what is remembered, what is on the screen, and the language directive last), headed as part three's continuation. A typed turn whose service keeps nothing sends `stable` in the instructions and `volatile` as a developer note after the person's latest message, so the prefix the model caches, the instructions, the history and that message, never holds a block that changes from one turn to the next.
+
 The product supplies the words: the guardrail slot specs and defaults with the frame that renders them, the persona template and budget, the channel list. This package supplies the mechanism and the one scrub every quoted text goes through. The root is pure, with no dependencies, so a web app and a service compose the same prompt.
 
 `@platform/prompt/store` is where the operator's words are read from, for a service:

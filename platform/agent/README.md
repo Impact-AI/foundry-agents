@@ -323,6 +323,17 @@ run here, and their outputs are the next step's input.
   words.
 - A person who speaks while a control is still open closes it
   `{"error":"not_answered"}`.
+- Part three of the prompt goes where the model's prompt cache can use it
+  (`placePersonalization`). The cache matches an exact prefix and is written
+  only at the end of a message, never inside the instructions, so a date or a
+  screen that changed there would miss the history after it too. On the own
+  store (`store: false`) the instructions carry only the blocks that hold for
+  the thread, and the rest rides as one developer note at the end of the first
+  step's input, after the person's latest message or the browser's answers.
+  Later steps give it again in the same place. It is never kept, shown or
+  handed to memory. On the service's conversations, which keep a response's
+  input, part three goes whole in the instructions, so nothing that changes
+  per turn is written into a conversation.
 
 `events` reads the stream: text, reasoning by summary part, calls, the web
 search's calls and citations, and the ends a response can have.

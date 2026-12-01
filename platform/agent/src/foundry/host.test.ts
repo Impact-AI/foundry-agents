@@ -1068,6 +1068,155 @@ t(
 );
 
 t(
+	"what changes per turn rides after the person's message, so the prefix a turn begins with is the next one's, and nothing keeps it",
+	async () => {
+		const { resourceId: who } = await factory.person();
+		const threadId = "thread-cached";
+		const as = (overrides: Partial<TurnInput>, content: string) =>
+			turn(
+				{
+					resourceId: who,
+					threadId,
+					caller: { oid: who, groups: [], tier: "base" },
+					...overrides,
+				},
+				content,
+			);
+		// What the person says is what is remembered, so memory differs between the turns.
+		factory.extractor.extract((messages) =>
+			messages
+				.filter((m) => m.startsWith("user: "))
+				.map((m) => m.slice("user: ".length)),
+		);
+		type Body = {
+			input: Record<string, unknown>[];
+			structured_inputs: { personalization: string };
+		};
+		const bodyOf = (index: number) => fake.turns()[index]?.body as Body;
+		const note = (item: Record<string, unknown> | undefined) =>
+			item?.role === "developer"
+				? ((item.content as { text: string }[])[0]?.text ?? "")
+				: null;
+		try {
+			const first = fake.turns().length;
+			await run(
+				as(
+					{ liveContext: [{ label: "Open panel", value: "atlas" }] },
+					"I keep bees.",
+				),
+			);
+			await factory.settled?.();
+			const second = fake.turns().length;
+			// The second turn takes two steps and ends on a control of the browser's, which the third answers.
+			fake.script(
+				{ calls: [{ id: "call_step", name: STEPS, args: {} }] },
+				{ calls: [{ id: "call_show", name: SHOW, args: {} }] },
+			);
+			await run(
+				as(
+					{
+						liveContext: [{ label: "Open panel", value: "globe" }],
+						languageName: "French",
+						clientTools: [SHOW],
+					},
+					"And the maps?",
+				),
+			);
+			const third = fake.turns().length;
+			await run({
+				...as({ languageName: "French", clientTools: [SHOW] }, "-"),
+				messages: [
+					{
+						id: "t-cached",
+						role: "tool",
+						toolCallId: "call_show",
+						content: "Shown.",
+					},
+				],
+			});
+			const one = bodyOf(first);
+			const two = bodyOf(second);
+			const answers = bodyOf(third);
+			// The instructions' part three is the thread's, whatever the screen, memory and language say.
+			expect(one.structured_inputs.personalization).toContain(
+				"I restore old maps.",
+			);
+			expect(two.structured_inputs.personalization).toBe(
+				one.structured_inputs.personalization,
+			);
+			expect(answers.structured_inputs.personalization).toBe(
+				one.structured_inputs.personalization,
+			);
+			for (const changing of [
+				"TODAY IS",
+				"atlas",
+				"globe",
+				"I keep bees.",
+				"<person_language>",
+			])
+				expect(one.structured_inputs.personalization).not.toContain(changing);
+			// Everything up to the person's message is the next turn's prefix, byte for byte.
+			const said = one.input.findIndex(
+				(item) =>
+					item.role === "user" && JSON.stringify(item).includes("I keep bees."),
+			);
+			expect(said).toBeGreaterThanOrEqual(0);
+			expect(JSON.stringify(two.input.slice(0, said + 1))).toBe(
+				JSON.stringify(one.input.slice(0, said + 1)),
+			);
+			// Each turn's first step ends with the note, right after the person's latest words.
+			const oneNote = note(one.input.at(-1)) ?? "-";
+			const twoNote = note(two.input.at(-1)) ?? "-";
+			expect(JSON.stringify(one.input.at(-2))).toContain("I keep bees.");
+			expect(JSON.stringify(two.input.at(-2))).toContain("And the maps?");
+			expect(oneNote.startsWith("PERSONALIZATION, CONTINUED")).toBe(true);
+			expect(oneNote).toContain("atlas");
+			expect(oneNote).not.toContain("I keep bees.");
+			expect(twoNote).toContain("globe");
+			expect(twoNote).toContain("<person_memory>");
+			expect(twoNote).toContain("I keep bees.");
+			for (const text of [oneNote, twoNote])
+				expect(text.slice(text.indexOf("</person_language>"))).toBe(
+					"</person_language>\n</personalization>",
+				);
+			// A later step of the turn gives the note again where it was, what the turn wrote after it.
+			const step = bodyOf(second + 1);
+			expect(JSON.stringify(step.input.slice(0, two.input.length))).toBe(
+				JSON.stringify(two.input),
+			);
+			expect(step.input.slice(two.input.length).map((i) => i.type)).toContain(
+				"function_call_output",
+			);
+			// The browser's answers are followed by the note too.
+			expect(answers.input.at(-2)).toMatchObject({
+				type: "function_call_output",
+				call_id: "call_show",
+			});
+			expect(note(answers.input.at(-1))).toContain(
+				"PERSONALIZATION, CONTINUED",
+			);
+			// Never kept, never shown, never learned from.
+			const kept = await history(threadId, who);
+			expect(kept.length).toBeGreaterThan(0);
+			expect(kept.filter((item) => item.role === "developer")).toEqual([]);
+			expect(JSON.stringify(kept)).not.toContain("PERSONALIZATION, CONTINUED");
+			expect(
+				JSON.stringify(await host.readThread(who, threadId)),
+			).not.toContain("PERSONALIZATION, CONTINUED");
+			await factory.settled?.();
+			expect(
+				factory.extractions().some((handed) => handed.includes("CONTINUED")),
+			).toBe(false);
+		} finally {
+			factory.extractor.extract((_, kept) => [
+				...new Set([...kept, REMEMBERED]),
+			]);
+			await host.eraseResource(who);
+		}
+	},
+);
+
+t(
 	"an erase reaches every message of the person's history, every statement the service holds for them, and their index — and the service never held a conversation",
 	async () => {
 		await factory.settled?.();

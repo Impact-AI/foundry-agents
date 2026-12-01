@@ -42,8 +42,20 @@ export interface ReasoningItem {
 	summary: { type: "summary_text"; text: string }[];
 }
 
+/**
+ * A note in the developer's voice, input to one turn and never kept: what a
+ * turn on a prompt-caching model is told after the person's latest message
+ * rather than in its instructions (`placePersonalization`).
+ */
+export interface DeveloperNoteItem {
+	type: "message";
+	role: "developer";
+	content: { type: "input_text"; text: string }[];
+}
+
 export type InputItem =
 	| MessageItem
+	| DeveloperNoteItem
 	| FunctionCallOutputItem
 	| FunctionCallItem
 	| ReasoningItem;

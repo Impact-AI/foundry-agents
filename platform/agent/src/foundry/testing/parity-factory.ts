@@ -73,6 +73,11 @@ export function foundryParityFactory({
 		turns: { burst: 100, refillPerMinute: 100 },
 	};
 	const latest = () => fake?.turns().at(-1);
+	/** A developer note the latest turn read: part three's continuation, after the person's latest message (`placePersonalization`). */
+	const isNote = (item: Record<string, unknown>) =>
+		item.type === "message" && item.role === "developer";
+	const noteText = (item: Record<string, unknown>) =>
+		(item.content as { text?: string }[]).map((p) => p.text ?? "").join("");
 
 	return {
 		name: `foundry, memory on ${memory === "own" ? "the own store" : "the memory store"}, history on ${history === "own" ? "the own store" : "the service's conversations"}`,
@@ -154,8 +159,17 @@ export function foundryParityFactory({
 
 		answer: (text) => fake?.answer(text),
 		script: (...answers) => fake?.script(...answers),
-		instructions: () => latest()?.instructions ?? "",
-		conversation: () => JSON.stringify(latest()?.items ?? []),
+		// The instructions, then the note that continues part three where a turn sends one: everything the model was told beside the conversation.
+		instructions: () => {
+			const seen = latest();
+			if (!seen) return "";
+			return [
+				seen.instructions,
+				...seen.items.filter(isNote).map(noteText),
+			].join("\n\n");
+		},
+		conversation: () =>
+			JSON.stringify((latest()?.items ?? []).filter((item) => !isNote(item))),
 		turns: () => fake?.turns().length ?? 0,
 		extractions: () =>
 			memory === "foundry" ? (fake?.extractions() ?? []) : extractor.handed,
