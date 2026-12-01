@@ -28,7 +28,7 @@ const SERVICE = "storage:blob-service";
  * for most of half a minute. No per-try timeout: the same client writes a
  * library's documents whole, and their size is the library's.
  */
-export const BLOB_RETRY_OPTIONS: StorageRetryOptions = {
+const BLOB_RETRY_OPTIONS: StorageRetryOptions = {
 	retryPolicyType: StorageRetryPolicyType.EXPONENTIAL,
 	maxTries: 3,
 	retryDelayInMs: 200,
