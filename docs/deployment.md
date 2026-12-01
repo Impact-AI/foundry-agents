@@ -316,6 +316,35 @@ Roles and groups are read from the token at sign-in, recorded on the person's ac
 
 What each role grants is in [`platform/identity`](../platform/identity/README.md#granting-access).
 
+### Letting Azure AI Search enforce readers
+
+By default the backend holds every search to a document's readers with its own filter. To have Azure AI Search do it from each person's own token (`access.enforcedBy: searchPermissions`; [security](security.md#azure-ai-search-as-the-enforcer)), do these in order. Each step is safe to stop after: until the last one nothing changes, and a step done out of order refuses searches rather than opening documents.
+
+1. **The delegated permission, consented.** On the sign-in registration: *API permissions* → *Add a permission* → *APIs my organization uses* → *Azure Cognitive Search* (the resource whose identifier is `https://search.azure.com`) → *Delegated permissions* → `user_impersonation`, then *Grant admin consent*. The hooks do not do this: consent for a tenant is an administrator's decision. With the CLI, as someone who may consent:
+
+   ```sh
+   search="$(az ad sp list --filter "servicePrincipalNames/any(n:n eq 'https://search.azure.com')" --query "[0].appId" -o tsv)"
+   scope="$(az ad sp show --id "$search" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"
+   az ad app permission add --id <appId> --api "$search" --api-permissions "$scope=Scope"
+   az ad app permission admin-consent --id <appId>
+   ```
+
+   Without admin consent, each person is asked to consent at their next sign-in, where the tenant lets people consent for themselves; where it does not, their sign-in fails with `AADSTS65001`.
+2. **The frontend asks for the token.** `azd env set AUTH_SEARCH_PERMISSIONS true`, then `azd up`. Sign-in now also asks for `offline_access` and the Search permission. People signed in before this carry no token until they sign in again, at most eight hours later.
+3. **The setting.** Set `enforcedBy` in the `access` document, from inside the network on a private deployment, keeping the other fields as they are:
+
+   ```sh
+   az appconfig kv set --endpoint <APP_CONFIG_ENDPOINT> --auth-mode login --key app/access --content-type application/json --value '{"enforceAccessControl": true, "globalDocumentAccess": true, "enforcedBy": "searchPermissions"}'
+   ```
+
+   From the moment a replica reads it, every search is refused (`index_untrimmed`) until the next step has run.
+4. **The index.** Start the job's `index` step: `az containerapp job start --subscription <AZURE_SUBSCRIPTION_ID> -g <rg> -n <MIGRATE_JOB_NAME> --args src/job.ts index`, or deploy, which runs it. Its line in the job's log says `Azure AI Search trims every query to the person asking`. The index is changed in place and nothing is loaded again. If the step fails saying the index was not given the permission filters, delete the index (`az search index delete`, or the portal) and start the step again: it makes the index with them and refills it from the blobs.
+5. **Check it** with two people ([documents](documents.md#check-readers-on-a-hardened-deployment)).
+
+To go back, set `enforcedBy` to `readersClause` and start the `index` step again. It waits about a minute, so every replica has returned to its own filter, and then switches Search's trimming off. `AUTH_SEARCH_PERMISSIONS` and the permission can stay or go afterward.
+
+With `AUTH_MODE=local` none of this can work, since a local sign-in has no Entra token: the frontend refuses to start with `AUTH_SEARCH_PERMISSIONS` on, and the backend and the job's `settings` and `index` steps refuse an `access` document that names `searchPermissions`.
+
 ## Regions and model quota
 
 The template deploys four Azure OpenAI deployments, pinned in `infra/main.parameters.json`, and a fifth, `knowledge`, only with `KNOWLEDGE_BASE=true` ([the knowledge base's planning model](configuration.md#the-knowledge-bases-planning-model)):

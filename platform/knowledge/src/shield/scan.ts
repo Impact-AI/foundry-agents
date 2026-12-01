@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { knowledgeSettings } from "../config/knowledge";
 import { FIELD } from "../index/definition";
 import { oneOf } from "../index/odata";
+import { jobRead } from "../index/permissions";
 import { walkChunks } from "../index/reads";
 import { type ChunkPatch, mergeChunks } from "../index/writes";
 import { shield } from "./client";
@@ -94,13 +95,18 @@ export async function shieldChunks(
 		if (tolerant) await scanOrWithhold(batch, report);
 		else await scanWindow(batch, report);
 	};
-	for await (const chunk of walkChunks(filter, [
-		FIELD.chunk,
-		FIELD.path,
-		FIELD.library,
-		FIELD.injection,
-		FIELD.shieldedHash,
-	])) {
+	// Every chunk, whoever may read it: an elevated read where Search trims.
+	for await (const chunk of walkChunks(
+		filter,
+		[
+			FIELD.chunk,
+			FIELD.path,
+			FIELD.library,
+			FIELD.injection,
+			FIELD.shieldedHash,
+		],
+		await jobRead(),
+	)) {
 		const text = chunk.chunk ?? "";
 		const hash = textHash(text);
 		if (typeof chunk.injection === "boolean" && chunk.shieldedHash === hash)
@@ -161,7 +167,11 @@ async function currentHashes(
 	// as absent, and so is never stamped.
 	const keys = window.map((c) => c.chunkId).filter((k) => !k.includes("|"));
 	if (keys.length === 0) return now;
-	for await (const chunk of walkChunks(oneOf(FIELD.key, keys), [FIELD.chunk]))
+	for await (const chunk of walkChunks(
+		oneOf(FIELD.key, keys),
+		[FIELD.chunk],
+		await jobRead(),
+	))
 		now.set(chunk.chunkId, textHash(chunk.chunk ?? ""));
 	return now;
 }

@@ -132,6 +132,30 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* [documents](documents.md#a-library), the Sources row; [named-sources.ts](../platform/agent/src/turn/named-sources.ts).
 - *What Agent on Azure does:* A source is always a library document, each chip opening it in the reader. The chips show which documents the reply named or was handed, not that each claim in it is supported by them.
 
+**Search's permissions end with the person's token in a live session.** With `access.enforcedBy` at `searchPermissions`, a live voice session searches with the token its opening carried, and the backend cannot renew it: it holds no credential of the registration's. Once the token has run out, the session's searches are refused.
+
+- *Whose:* Agent on Azure, by design; the token's life is Microsoft Entra ID's.
+- *Evidence:* [Access tokens in the Microsoft identity platform](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens#token-lifetime): the default lifetime is "a random value ranging between 60-90 minutes (75 minutes on average)", and a tenant's token lifetime policy can shorten it.
+- *What Agent on Azure does:* The frontend redeems a fresh token for each session's opening, and the default session lengths (`realtime.maxSessionSeconds`: 30 minutes, 60 on the premium tier) end within it. Past the token's end the search returns nothing under the reason `caller_token_expired`, and the agent is told to say that the sign-in for the library has run out and that a new session restores it; it never searches without the token. A deployment that raises `maxSessionSeconds` past an hour, or shortens token lifetimes, meets this in ordinary use.
+
+**Search's permissions cover the index, not the blobs.** With `access.enforcedBy` at `searchPermissions`, Azure AI Search resolves a person's groups itself for every search, listing and document found in the index. A picture's blob, and a Markdown or text file the reader shows from its blob, are still held to their readers by the backend, from the groups the `groups` claim recorded at sign-in.
+
+- *Whose:* Agent on Azure, by design.
+- *Evidence:* [security](security.md#azure-ai-search-as-the-enforcer), "What stays the backend's".
+- *What Agent on Azure does:* Nothing is opened that either side refuses. A person in a group the claim does not carry (one not assigned to the application, or lost to the claim's overage) finds such a document's passages by search and is refused its pictures and the reader's view of it. Assign the groups `access.json` names to the application, as under the readers clause.
+
+**Under Search's permissions, `all` beside other readers is withheld when global access is off.** With `access.enforcedBy` at `searchPermissions` and `access.globalDocumentAccess` off, a document whose `groups` name `all` and another group is shown to nobody, where the readers clause would still admit the other group.
+
+- *Whose:* Agent on Azure, by design.
+- *Evidence:* To the service `all` opens a document whatever else its fields hold, so the only filter that keeps it shut is one that excludes every document naming it ([security](security.md#azure-ai-search-as-the-enforcer)).
+- *What Agent on Azure does:* Every query carries that filter while global access is off. Name `all` or readers for a file, not both.
+
+**A real person's view under Search's permissions is shown only by a person.** Azure AI Search refuses an application's or a managed identity's token as the person asking, so no automated check of a deployment can ask as somebody.
+
+- *Whose:* The service, as Microsoft Learn describes it.
+- *Evidence:* [Query-time ACL and RBAC enforcement](https://learn.microsoft.com/en-us/azure/search/search-query-access-control-rbac-enforcement#application-token-boundaries): "An application or managed identity authorized to call Search isn't automatically a supported document-permission subject."
+- *What Agent on Azure does:* The job's `index` step and every replica check that the index returns nothing restricted to a query with nobody's token. The two-person check is manual ([documents](documents.md#check-readers-on-a-hardened-deployment)).
+
 ## Documents and the library
 
 How documents enter a library and how the reader shows them.

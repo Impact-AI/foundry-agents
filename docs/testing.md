@@ -140,6 +140,7 @@ The ingestion is Azure's, and the stand-in indexer runs the template's definitio
 - A picture with text in it is found by that text; a picture with none yields no chunk and no failure.
 - On a chunk in the portal's search explorer: `oids`, `groups`, `title`, `summary` and `tags` decoded from the blob's metadata, and `injection: false` after the load.
 - Two people in different Entra groups, with `enforceAccessControl` on, each find their own restricted document and not the other's; a `local` sign-in finds only `all`.
+- With `access.enforcedBy` at `searchPermissions`: the same two-person check, by search and by voice. The stand-in index trims as Microsoft documents the service to, and Search refuses any token that is not a signed-in person's, so what a real person's token returns is shown only by a person signing in ([documents](documents.md#check-readers-on-a-hardened-deployment)).
 - A file deleted from the directory loses its chunks at the next load; an unchanged directory uploads nothing and the indexer reads nothing.
 - In hardened mode, the indexer reaches the private storage account (the trusted-service path) and the Foundry account.
 

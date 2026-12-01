@@ -1,6 +1,5 @@
 import { type BlobEntry, blobProperties } from "@platform/storage";
 import { knowledgeSettings } from "../config/knowledge";
-import { searchClient } from "../index/client";
 import { FIELD } from "../index/definition";
 import { type ChunkDocument, chunkOrdinal } from "../index/documents";
 import { equals } from "../index/odata";
@@ -21,6 +20,7 @@ import {
 	type RetrievalRefusal,
 	readableSettings,
 	readerAdmits,
+	readFor,
 	servedFilter,
 } from "./access";
 import { anyTag } from "./spec";
@@ -78,15 +78,6 @@ const DOCUMENT_ID = /^[0-9a-f]{32}$/;
  * response, a few megabytes of text, not a limit on what the library holds.
  */
 const MAX_PAGES = 1000;
-
-/** The readers clause for a read, or null for one that may read nothing. */
-async function readersFilter(
-	access: CallerAccess | null | undefined,
-): Promise<{ filter: string | null } | null> {
-	const clause = await accessClauseFor(access);
-	if (clause.kind === "refused") return null;
-	return { filter: clause.kind === "filter" ? clause.filter : null };
-}
 
 const and = (...clauses: (string | null)[]) =>
 	clauses.filter(Boolean).join(" and ");
@@ -221,7 +212,11 @@ export async function listDocuments(
 	>();
 	let read = 0;
 	let truncated = false;
-	for await (const doc of walkChunks(filter, [...CARD_FIELDS, FIELD.chunk])) {
+	for await (const doc of walkChunks(
+		filter,
+		[...CARD_FIELDS, FIELD.chunk],
+		readFor(clause),
+	)) {
 		// The chunk past a bound is what says the catalogue goes on.
 		if (
 			read >= LIST_MAX_CHUNKS ||
@@ -248,10 +243,17 @@ export async function readDocument(
 	access: CallerAccess | null | undefined,
 ): Promise<DocumentView | null> {
 	if (!DOCUMENT_ID.test(id)) return null;
-	const readers = await readersFilter(access);
-	if (!readers) return null;
-	const byId = and(equals(FIELD.documentId, id), readers.filter);
-	const found = await searchClient().search("*", {
+	// The readers alone, not the served filter: a person reads a document
+	// whole, flagged passages included.
+	const clause = await accessClauseFor(access);
+	if (clause.kind === "refused") return null;
+	const read = readFor(clause);
+	const byId = and(
+		equals(FIELD.documentId, id),
+		clause.kind === "open" ? null : clause.filter,
+	);
+	const found = await read.client.search("*", {
+		...read.options,
 		filter: byId,
 		select: [...CARD_FIELDS],
 		top: 1,
@@ -309,7 +311,7 @@ export async function readDocument(
 	// A format only the indexer can read, or a text file too large to read
 	// whole here: the reader shows what the indexer cut, in order.
 	const chunks: Pick<ChunkDocument, "chunkId" | "chunk">[] = [];
-	for await (const chunk of walkChunks(byId, [FIELD.chunk])) {
+	for await (const chunk of walkChunks(byId, [FIELD.chunk], read)) {
 		chunks.push(chunk);
 		if (chunks.length >= MAX_PAGES) break;
 	}

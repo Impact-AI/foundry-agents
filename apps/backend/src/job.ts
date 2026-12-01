@@ -26,6 +26,7 @@ import {
 import { llmSettings, requireDeployment } from "@platform/llm";
 import type { PromptSync } from "@platform/prompt/store";
 import { closeRedis } from "@platform/redis";
+import { assertEnforceableSettled } from "./auth/enforcement";
 import {
 	assertCompatible,
 	choicesFromDocuments,
@@ -56,7 +57,10 @@ import { product, prompt, skills } from "./product";
  *   index           AI Search's index, data source, skillset and indexer,
  *                   made or brought up to date — an index that must be
  *                   made again is, and is refilled from the blobs and
- *                   scanned in the same step; the knowledge source and
+ *                   scanned in the same step; its readers fields marked
+ *                   as Azure AI Search's permission filters, and shown to
+ *                   trim, while the `access` document's `enforcedBy` is
+ *                   `searchPermissions`; the knowledge source and
  *                   base over the index too, when the `knowledge`
  *                   document's `retrieval.engine` is `knowledgeBase`
  *   skills          the product's default skills seeded into Cosmos DB, each
@@ -144,6 +148,8 @@ export const STEPS: Record<string, StepRunner> = {
 			console.warn(`[settings] ${line}`);
 		// An edit since the last deploy that cannot work here fails this deploy; the backend's own guards cover one made after it.
 		assertCompatible(choicesFromDocuments(stored), deployment);
+		// So does an `access` document the sign-in mode cannot serve.
+		await assertEnforceableSettled();
 		const persona = personaLine(await prompt.sync());
 		return [
 			written.length > 0
@@ -153,11 +159,13 @@ export const STEPS: Record<string, StepRunner> = {
 		].join("; ");
 	},
 	index: async () => {
-		const { names, rebuilt } = await ensurePipeline();
+		// Before the index is switched to trimming nobody's token can pass.
+		await assertEnforceableSettled();
+		const { names, rebuilt, permissions } = await ensurePipeline();
 		// A rebuilt index is empty: refilled here, since no later step need run the indexer.
 		const refill = rebuilt ? await refillIndex() : null;
 		const base = await ensureKnowledgeBase();
-		return `index "${names.index}", data source, skillset and indexer ensured${refill ? `; the index was rebuilt and refilled: the indexer read ${refill.indexed} file(s), ${refill.failures.length} failed, ${refill.shield.scanned} chunk(s) read by Prompt Shields, ${refill.shield.flagged.length} flagged, ${refill.shield.withheld} left unserved for a later scan` : ""}; ${base.made ? `knowledge base "${base.made}" and its source ensured` : "no knowledge base: the hybrid search answers"}${base.retired.length ? `; retired knowledge base(s) ${base.retired.map((name) => `"${name}"`).join(", ")} deleted` : ""}`;
+		return `index "${names.index}", data source, skillset and indexer ensured${permissions === "enabled" ? "; Azure AI Search trims every query to the person asking (access.enforcedBy is searchPermissions), shown by the probe" : permissions === "disabled" ? "; Azure AI Search's trimming switched off: the readers clause enforces" : ""}${refill ? `; the index was rebuilt and refilled: the indexer read ${refill.indexed} file(s), ${refill.failures.length} failed, ${refill.shield.scanned} chunk(s) read by Prompt Shields, ${refill.shield.flagged.length} flagged, ${refill.shield.withheld} left unserved for a later scan` : ""}; ${base.made ? `knowledge base "${base.made}" and its source ensured` : "no knowledge base: the hybrid search answers"}${base.retired.length ? `; retired knowledge base(s) ${base.retired.map((name) => `"${name}"`).join(", ")} deleted` : ""}`;
 	},
 	skills: async () => {
 		const seeded = await skills.seed();

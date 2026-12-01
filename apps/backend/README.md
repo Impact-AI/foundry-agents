@@ -305,7 +305,12 @@ Two switches in the `access` document in App Configuration decide what that
 means ([configuration](../../docs/configuration.md#access)). Both have a
 compiled-in default. A stored value that is not a boolean takes the closed
 side, and a store that has never been read refuses the search as
-`access_unreadable`.
+`access_unreadable`. A third field, `enforcedBy`, names who enforces:
+the backend's own clause, or Azure AI Search's document permissions, for
+which the gate also reads the person's Search token from the header the
+frontend's server forwards (`searchTokenOf`, `src/auth/caller.ts`) and
+`callerAccess` carries it to the search. That mode under `AUTH_MODE=local`
+is refused at start and by the job (`src/auth/enforcement.ts`).
 
 - `enforceAccessControl` (default `false`) makes every search carry the
   caller's readers clause, and answers a turn nobody verified with no passages

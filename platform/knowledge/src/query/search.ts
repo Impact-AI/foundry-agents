@@ -1,14 +1,19 @@
 import { withDeadline } from "@platform/config";
 import { knowledgeSettings } from "../config/knowledge";
-import { searchClient } from "../index/client";
 import {
 	FIELD,
 	SEARCH_FIELDS,
 	semanticConfigurationName,
 } from "../index/definition";
 import { HIT_FIELDS, type HitDocument, toHit } from "../index/documents";
+import { throwExplained } from "../index/permissions";
 import type { SearchHit } from "../types";
-import { accessClauseFor, type CallerAccess, servedFilter } from "./access";
+import {
+	accessClauseFor,
+	type CallerAccess,
+	readFor,
+	servedFilter,
+} from "./access";
 import { lexicalText } from "./lexical";
 import { buildFilter, type QuerySpec } from "./spec";
 
@@ -42,7 +47,8 @@ export interface SearchOptions extends QuerySpec {
 	/**
 	 * Who is asking, from their verified claims. Read only while access
 	 * control is enforced, when it becomes the readers clause; null then
-	 * means nobody is asking, and nothing is returned.
+	 * means nobody is asking, and nothing is returned. While Search's
+	 * permissions enforce, its `searchToken` rides on the query instead.
 	 */
 	access?: CallerAccess | null;
 	/** The bound on this one request; absent: the `knowledge` document's `retrieval.deadlineMs`. A live session's search passes its `retrieval.voiceDeadlineMs`. */
@@ -85,7 +91,9 @@ export async function searchChunks(opts: SearchOptions): Promise<SearchHit[]> {
 	// question that was nothing else matches on the vector arm alone.
 	const lexical = lexicalText(opts.searchText?.trim() || question) || "*";
 	const spec = buildFilter(opts);
+	const read = readFor(access);
 	const common = {
+		...read.options,
 		filter: spec ? `${servedFilter(access)} and ${spec}` : servedFilter(access),
 		select: [...HIT_FIELDS],
 		searchFields: [...SEARCH_FIELDS],
@@ -109,7 +117,7 @@ export async function searchChunks(opts: SearchOptions): Promise<SearchHit[]> {
 	const response = await withDeadline(
 		(abortSignal) =>
 			semantic
-				? searchClient().search(lexical, {
+				? read.client.search(lexical, {
 						...common,
 						abortSignal,
 						queryType: "semantic",
@@ -121,10 +129,10 @@ export async function searchChunks(opts: SearchOptions): Promise<SearchHit[]> {
 							...(lexical === question ? {} : { semanticQuery: question }),
 						},
 					})
-				: searchClient().search(lexical, { ...common, abortSignal }),
+				: read.client.search(lexical, { ...common, abortSignal }),
 		deadline,
 		() => new Error(`search did not answer within ${deadline}ms`),
-	);
+	).catch(throwExplained);
 
 	const hits: SearchHit[] = [];
 	const perDocument = new Map<string, number>();

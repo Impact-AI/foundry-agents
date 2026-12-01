@@ -231,7 +231,14 @@ does. `AUTH_MODE` picks the one provider the sign-in page registers:
   switch, or `AUTH_REQUIRE_ROLE=1` for a token that must carry `user` or
   `premium`. The token's `groups` claim is recorded on the account at sign-in,
   for access control at the level of a document. What each role does and how
-  to set the registration up is in `platform/identity/README.md`.
+  to set the registration up is in `platform/identity/README.md`. With
+  `AUTH_SEARCH_PERMISSIONS=1`, for a deployment whose documents Azure AI
+  Search itself trims to the person asking, the sign-in also asks for the
+  delegated Search permission and a refresh token. The refresh token stays
+  on the encrypted session token and is never on the session a browser
+  reads; the server redeems it for the person's Search token
+  (`src/search-token.ts`) and forwards that to the backend beside the caller
+  assertion (`src/backend/client.ts`).
 - `local`: for trying Agent on Azure with no app registration yet. It asks for
   a name and no password, and every sign-in is a new person. The name is only
   what the assistant calls you. The account behind it is random, so nobody can

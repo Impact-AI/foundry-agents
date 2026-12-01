@@ -32,6 +32,29 @@ test("a hardened deployment admits by role, and a demo need not", () => {
 	expect(problems({ ...DEPLOYED, AUTH_REQUIRE_ROLE: "" })).toBe("");
 });
 
+test("asking a sign-in for a Search token needs the provider's sign-in: under the local one it is refused at start", () => {
+	for (const on of ["1", "true"])
+		expect(
+			problems({
+				...DEPLOYED,
+				AUTH_MODE: "local",
+				AUTH_SEARCH_PERMISSIONS: on,
+			}),
+		).toContain("AUTH_SEARCH_PERMISSIONS is on and AUTH_MODE is local");
+	expect(
+		problems({ ...DEPLOYED, AUTH_MODE: "entra", AUTH_SEARCH_PERMISSIONS: "1" }),
+	).toBe("");
+	expect(problems({ ...DEPLOYED, AUTH_SEARCH_PERMISSIONS: "1" })).toBe("");
+	for (const off of [undefined, "", "0", "false"])
+		expect(
+			problems({
+				...DEPLOYED,
+				AUTH_MODE: "local",
+				AUTH_SEARCH_PERMISSIONS: off,
+			}),
+		).toBe("");
+});
+
 test("a demo deployment may run the local sign-in; a mode that does not exist is refused", () => {
 	expect(problems({ ...DEPLOYED, AUTH_MODE: "local" })).toBe("");
 	expect(problems({ ...DEPLOYED, HARDENED: "0", AUTH_MODE: "local" })).toBe("");

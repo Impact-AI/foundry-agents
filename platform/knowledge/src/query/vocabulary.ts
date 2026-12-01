@@ -6,8 +6,14 @@ import {
 	withDeadline,
 } from "@platform/config";
 import { knowledgeSettings } from "../config/knowledge";
-import { isSearchConfigured, searchClient } from "../index/client";
-import { accessClauseFor, type CallerAccess, servedFilter } from "./access";
+import { isSearchConfigured, type SearchRead } from "../index/client";
+import {
+	type AccessClause,
+	accessClauseFor,
+	type CallerAccess,
+	readFor,
+	servedFilter,
+} from "./access";
 import { searchDeadlineMs } from "./search";
 
 /**
@@ -24,7 +30,9 @@ import { searchDeadlineMs } from "./search";
  * search carries — the caller's readers clause among them. A tag's name and
  * count say what a document is about, and they reach the planner's prompt, so
  * a caller is told only the tags of documents they may read. One `top: 0`
- * facet query per readers clause, memoised per process; a failed read keeps
+ * facet query per readers clause — per person where Search's permissions
+ * do the trimming, since the filter is then everybody's and the answer is
+ * not — memoised per process; a failed read keeps
  * the last vocabulary, and no vocabulary at all is `[]`, which the planner
  * reads as "you may not filter by tag". A lookup never costs a search.
  */
@@ -52,12 +60,16 @@ const MAX_CLAUSES = 256;
  * One facet query, under the bound every search has and aborted at it; its
  * cap truncates by count, so overflowing loses the rarest tags first.
  */
-async function fetchTags(filter: string): Promise<TagCount[]> {
+async function fetchTags(
+	filter: string,
+	read: SearchRead,
+): Promise<TagCount[]> {
 	const { tagVocabularyMax } = (await knowledgeSettings()).retrieval;
 	const deadline = await searchDeadlineMs();
 	const response = await withDeadline(
 		(abortSignal) =>
-			searchClient().search("*", {
+			read.client.search("*", {
+				...read.options,
 				top: 0,
 				filter,
 				facets: [`tags,count:${tagVocabularyMax}`],
@@ -77,29 +89,49 @@ async function fetchTags(filter: string): Promise<TagCount[]> {
 
 const SINGLETON = "knowledge:tag-vocabulary";
 
-/** The memo for one served filter, most recently asked last. */
-function vocabularyKey(filter: string): ConfigKey<TagCount[]> {
-	const keys = processSingleton(
-		SINGLETON,
-		() => new Map<string, ConfigKey<TagCount[]>>(),
-	);
-	const name = filter;
-	let key = keys.get(name);
-	if (key) keys.delete(name);
-	else
-		key = defineConfigKey<TagCount[]>({
-			key: "knowledge:tag-vocabulary",
-			defaultValue: [],
-			parse: (stored) => (Array.isArray(stored) ? (stored as TagCount[]) : []),
-			ttlMs: VOCABULARY_TTL_MS,
-			read: () => fetchTags(filter),
-		});
-	keys.set(name, key);
-	for (const oldest of keys.keys()) {
-		if (keys.size <= MAX_CLAUSES) break;
-		keys.delete(oldest);
+type ServedClause = Exclude<AccessClause, { kind: "refused" }>;
+
+interface Vocabulary {
+	key: ConfigKey<TagCount[]>;
+	/** The clause the next read is made under: a person's token is replaced as they sign in again. */
+	clause: ServedClause;
+}
+
+/**
+ * The memo for one served filter — and, where Search trims, one person —
+ * most recently asked last.
+ */
+function vocabularyKey(
+	clause: ServedClause,
+	oid: string | undefined,
+): ConfigKey<TagCount[]> {
+	const held = processSingleton(SINGLETON, () => new Map<string, Vocabulary>());
+	const filter = servedFilter(clause);
+	const name = clause.kind === "permissions" ? `${oid}\n${filter}` : filter;
+	let vocabulary = held.get(name);
+	if (vocabulary) {
+		held.delete(name);
+		vocabulary.clause = clause;
+	} else {
+		const made: Vocabulary = {
+			clause,
+			key: defineConfigKey<TagCount[]>({
+				key: "knowledge:tag-vocabulary",
+				defaultValue: [],
+				parse: (stored) =>
+					Array.isArray(stored) ? (stored as TagCount[]) : [],
+				ttlMs: VOCABULARY_TTL_MS,
+				read: () => fetchTags(filter, readFor(made.clause)),
+			}),
+		};
+		vocabulary = made;
 	}
-	return key;
+	held.set(name, vocabulary);
+	for (const oldest of held.keys()) {
+		if (held.size <= MAX_CLAUSES) break;
+		held.delete(oldest);
+	}
+	return vocabulary.key;
 }
 
 /**
@@ -113,7 +145,7 @@ export async function getTagVocabulary(
 	if (!isSearchConfigured()) return [];
 	const clause = await accessClauseFor(access);
 	if (clause.kind === "refused") return [];
-	return vocabularyKey(servedFilter(clause)).read();
+	return vocabularyKey(clause, access?.oid).read();
 }
 
 /** Forget every memo, so the next read sees the index afresh. */

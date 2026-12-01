@@ -1,4 +1,4 @@
-import { searchClient } from "./client";
+import { plainRead, type SearchRead } from "./client";
 import { FIELD } from "./definition";
 import type { ChunkDocument } from "./documents";
 import { odataQuote } from "./odata";
@@ -16,11 +16,14 @@ const PAGE = 1000;
  * the SDK's continuation: a continued `*` search pages by `$skip`, which the
  * service refuses past 100,000, and a walk that stopped there would leave a
  * removed file's chunks searchable. Each page asks for the keys after the
- * last one it saw.
+ * last one it saw. `read` is the client the walk goes through and what its
+ * requests carry: a person's token, or the job's elevated read, on an index
+ * Search trims.
  */
 export async function* walkChunks<K extends keyof ChunkDocument>(
 	filter: string | null,
 	select: readonly K[],
+	read: SearchRead = plainRead(),
 ): AsyncGenerator<Pick<ChunkDocument, K | "chunkId">> {
 	let after: string | null = null;
 	for (;;) {
@@ -28,7 +31,8 @@ export async function* walkChunks<K extends keyof ChunkDocument>(
 			...(filter ? [`(${filter})`] : []),
 			...(after === null ? [] : [`${FIELD.key} gt ${odataQuote(after)}`]),
 		];
-		const res = await searchClient().search("*", {
+		const res = await read.client.search("*", {
+			...read.options,
 			filter: clauses.length ? clauses.join(" and ") : undefined,
 			select: [...new Set<keyof ChunkDocument>([FIELD.key, ...select])],
 			orderBy: [`${FIELD.key} asc`],

@@ -187,6 +187,8 @@ param seedSampleLibrary bool = true
 param authMode string = 'local'
 @description('Refuse a sign-in whose token carries neither of the app roles user, premium. Hardened deployments always refuse one, whatever this says.')
 param authRequireRole bool = false
+@description('Ask every Entra sign-in for the person\'s own Azure AI Search token (a delegated permission on the app registration, with consent) and forward it to the backend, for a deployment whose access document sets enforcedBy to searchPermissions. Only with Entra sign-in.')
+param authSearchPermissions bool = false
 var signInMode = hardened ? 'entra' : authMode
 var roleRequired = hardened || authRequireRole
 
@@ -669,6 +671,7 @@ module frontendApp 'modules/frontend.bicep' = {
     hardened: hardened
     authMode: signInMode
     authRequireRole: roleRequired
+    authSearchPermissions: authSearchPermissions
   }
 }
 

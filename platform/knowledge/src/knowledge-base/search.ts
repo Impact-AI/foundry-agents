@@ -5,11 +5,12 @@ import {
 	withDeadline,
 } from "@platform/config";
 import type { KnowledgeBaseEffort } from "../config/knowledge";
-import { searchBearer, searchClient } from "../index/client";
+import { PERSON_TOKEN_HEADER, searchBearer } from "../index/client";
 import { FIELD } from "../index/definition";
 import { HIT_FIELDS, type HitDocument, toHit } from "../index/documents";
 import { oneOf } from "../index/odata";
-import { accessClauseFor, servedFilter } from "../query/access";
+import { throwExplained } from "../index/permissions";
+import { accessClauseFor, readFor, servedFilter } from "../query/access";
 import { type SearchOptions, searchDeadlineMs } from "../query/search";
 import { buildFilter } from "../query/spec";
 import type { SearchHit } from "../types";
@@ -28,7 +29,10 @@ import { knowledgeBaseRetrieveUrl, knowledgeSourceName } from "./definition";
  * sees it. The chunks are then read from the index by those keys under the
  * same clause again, as defense in depth: a key it does not admit is left
  * out and said once. Over the search private
- * endpoint the backend already queries, as its own identity.
+ * endpoint the backend already queries, as its own identity. While Search's
+ * permissions enforce (`access.enforcedBy`), both requests carry the
+ * person's own token in place of the readers clause, and the service trims
+ * what the base may choose and what is read back.
  */
 
 /** One chunk the base chose, in its order. */
@@ -45,6 +49,8 @@ export interface KnowledgeBaseRetriever {
 		signal: AbortSignal,
 		/** The served filter, with the readers clause under enforcement, as the source's `filterAddOn`. */
 		filter?: string | null,
+		/** The person's own Search token, raw, while Search's permissions enforce: the service ANDs its trimming with the filter. */
+		personToken?: string | null,
 	): Promise<KnowledgeBaseChunk[]>;
 }
 
@@ -120,17 +126,30 @@ export function retrieveRequest(
 	};
 }
 
+/**
+ * What a `retrieve` call carries: the backend's own bearer, which
+ * authorizes the call, and the person's token where Search trims to them,
+ * raw. Nothing else: never the header that lifts the trimming.
+ */
+export function retrieveHeaders(
+	bearer: string,
+	personToken?: string | null,
+): Record<string, string> {
+	return {
+		Authorization: `Bearer ${bearer}`,
+		"Content-Type": "application/json",
+		...(personToken ? { [PERSON_TOKEN_HEADER]: personToken } : {}),
+	};
+}
+
 function knowledgeBaseRetriever(): KnowledgeBaseRetriever {
 	return processSingleton(RETRIEVER, (): KnowledgeBaseRetriever => {
 		const bearer = searchBearer();
 		return {
-			async retrieve(query, effort, signal, filter) {
+			async retrieve(query, effort, signal, filter, personToken) {
 				const response = await fetch(knowledgeBaseRetrieveUrl(), {
 					method: "POST",
-					headers: {
-						Authorization: `Bearer ${await bearer()}`,
-						"Content-Type": "application/json",
-					},
+					headers: retrieveHeaders(await bearer(), personToken),
 					body: JSON.stringify(retrieveRequest(query, effort, filter)),
 					signal,
 				});
@@ -176,19 +195,22 @@ export async function knowledgeBaseSearch(
 				effort,
 				signal,
 				servedFilter(access),
+				access.kind === "permissions" ? access.token : null,
 			),
 		deadline,
 		() => new Error(`knowledge base did not answer within ${deadline}ms`),
-	);
+	).catch(throwExplained);
 	const keys = [...new Set(chosen.map((ref) => ref.key))].filter(
 		(key) => !key.includes("|"),
 	);
 	if (!keys.length) return [];
 	const spec = buildFilter(opts);
 	// The read-back is a second request, under the same bound as the first.
+	const read = readFor(access);
 	const found = await withDeadline(
 		(abortSignal) =>
-			searchClient().search("*", {
+			read.client.search("*", {
+				...read.options,
 				filter: [servedFilter(access), spec, oneOf(FIELD.key, keys)]
 					.filter(Boolean)
 					.join(" and "),
@@ -201,7 +223,7 @@ export async function knowledgeBaseSearch(
 			new Error(
 				`the knowledge base's chunks were not read back within ${deadline}ms`,
 			),
-	);
+	).catch(throwExplained);
 	const byKey = new Map<string, HitDocument>();
 	for await (const hit of found.results)
 		byKey.set(hit.document.chunkId, hit.document as HitDocument);

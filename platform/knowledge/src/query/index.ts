@@ -3,8 +3,11 @@ export {
 	accessClauseFor,
 	accessFilter,
 	type CallerAccess,
+	permissionResidue,
 	type RetrievalRefusal,
+	readableSettings,
 	readerAdmits,
+	readFor,
 	SHIELDED_CLEAN,
 	servedFilter,
 } from "./access";

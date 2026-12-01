@@ -2,9 +2,12 @@ import {
 	type AccessSettings,
 	AccessSettingsUnreadError,
 	accessSettings,
+	searchTrims,
 } from "../config/access";
+import { personRead, plainRead, type SearchRead } from "../index/client";
 import { FIELD } from "../index/definition";
 import { anyOf, group, hasValue } from "../index/odata";
+import { indexTrims } from "../index/permissions";
 import { type DocumentAccess, GLOBAL_ACCESS_GROUP } from "../types";
 
 /**
@@ -21,6 +24,14 @@ import { type DocumentAccess, GLOBAL_ACCESS_GROUP } from "../types";
 export interface CallerAccess {
 	oid: string;
 	groups: readonly string[];
+	/**
+	 * The person's own access token for Azure AI Search, as their sign-in
+	 * issued it and the web app's server forwarded it. Read only while
+	 * Search's permissions enforce (`access.enforcedBy`), when it rides on
+	 * every query as the identity the service trims to. Never logged, never
+	 * stored, and never shown to a model.
+	 */
+	searchToken?: string | null;
 }
 
 /** Why a search returned nothing without being run. */
@@ -28,12 +39,24 @@ export type RetrievalRefusal =
 	/** Enforcement is on and nobody is asking. */
 	| "unidentified_caller"
 	/** The `access` document has never been read, so whether enforcement is on is not known. */
-	| "access_unreadable";
+	| "access_unreadable"
+	/** Search's permissions enforce, and the request carries no token of this person's for Search. */
+	| "caller_token_missing"
+	/** Search's permissions enforce, and this person's token for Search has run out. */
+	| "caller_token_expired"
+	/** Search's permissions enforce, and the index does not trim: the job's `index` step has not run since the setting changed. */
+	| "index_untrimmed";
 
 export type AccessClause =
 	/** Enforcement is off: no clause. */
 	| { kind: "open" }
 	| { kind: "filter"; filter: string }
+	/**
+	 * Search trims to `token`'s person; `filter` is what a token cannot say
+	 * ({@link permissionResidue}). No readers clause: the service resolves
+	 * the person's groups itself.
+	 */
+	| { kind: "permissions"; token: string; filter: string }
 	/** Nothing may be read: nobody is asking under enforcement, or the settings are unread. */
 	| { kind: "refused"; code: RetrievalRefusal };
 
@@ -61,7 +84,10 @@ export function accessFilter(
 export function readerAdmits(
 	readers: DocumentAccess,
 	access: CallerAccess | null | undefined,
-	settings: AccessSettings,
+	settings: Pick<
+		AccessSettings,
+		"enforceAccessControl" | "globalDocumentAccess"
+	>,
 ): boolean {
 	if (!settings.enforceAccessControl) return true;
 	if (!access?.oid) return false;
@@ -97,9 +123,14 @@ const SERVABLE = `${SHIELDED_CLEAN} and ${DESCRIBED}`;
 export function servedFilter(
 	clause: Exclude<AccessClause, { kind: "refused" }>,
 ): string {
-	return clause.kind === "filter"
-		? `${SERVABLE} and ${clause.filter}`
-		: SERVABLE;
+	return clause.kind === "open" ? SERVABLE : `${SERVABLE} and ${clause.filter}`;
+}
+
+/** The client a read under `clause` goes through, with the person's token on it where Search trims. */
+export function readFor(
+	clause: Exclude<AccessClause, { kind: "refused" }>,
+): SearchRead {
+	return clause.kind === "permissions" ? personRead(clause.token) : plainRead();
 }
 
 export async function accessClauseFor(
@@ -109,7 +140,95 @@ export async function accessClauseFor(
 	if (!settings) return refuseUnreadable();
 	if (!settings.enforceAccessControl) return { kind: "open" };
 	if (!access?.oid) return refuseUnidentified();
+	if (searchTrims(settings)) return permissionsClause(access, settings);
 	return { kind: "filter", filter: accessFilter(access, settings) };
+}
+
+/**
+ * What Search's permissions leave to a filter, so the two enforcers admit
+ * the same people. To the service `all` opens a document in either field;
+ * to the readers clause it is a group, honoured only while global document
+ * access is on, and an object id spelled `all` is nobody's. So `all` among
+ * the object ids never opens a document, and with global access off `all`
+ * among the groups does not either — which also withholds a document that
+ * names `all` beside other readers, where the clause would still admit
+ * those readers.
+ */
+export function permissionResidue(
+	settings: Pick<AccessSettings, "globalDocumentAccess">,
+): string {
+	const sealed = (field: string) =>
+		`not ${hasValue(field, GLOBAL_ACCESS_GROUP)}`;
+	return settings.globalDocumentAccess
+		? sealed(FIELD.oids)
+		: `${sealed(FIELD.oids)} and ${sealed(FIELD.groups)}`;
+}
+
+/** A token within this of its end is spent: a request sent with it could outlive it. */
+const TOKEN_MARGIN_MS = 60_000;
+
+/**
+ * What a token says of itself, unverified: Search verifies it, and this
+ * reads only whose it claims to be and when it ends, to refuse early and by
+ * name what the service would refuse late.
+ */
+function tokenClaims(token: string): { oid?: unknown; exp?: unknown } | null {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const claims = JSON.parse(
+			Buffer.from(parts[1] ?? "", "base64url").toString("utf8"),
+		);
+		return typeof claims === "object" && claims !== null ? claims : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The clause while Search's permissions enforce: the person's token, or a
+ * refusal. A token that is absent, unreadable or somebody else's is no
+ * token; one that has run out says so, since a live session outlives its
+ * token and the person must be told why the library stopped answering. A
+ * query is never sent without one: the service would answer it with the
+ * documents open to everyone, as if that were this person's view. And none
+ * is sent to an index that does not trim, which would answer with every
+ * document.
+ */
+async function permissionsClause(
+	access: CallerAccess,
+	settings: AccessSettings,
+): Promise<AccessClause> {
+	const token = access.searchToken;
+	const claims = token ? tokenClaims(token) : null;
+	if (!token || !claims || claims.oid !== access.oid)
+		return refuse(
+			"caller_token_missing",
+			"Search's permissions enforce access and the request carries no Search token of the caller's (the web app forwards one only with AUTH_SEARCH_PERMISSIONS on and a sign-in made since)",
+		);
+	if (
+		typeof claims.exp !== "number" ||
+		claims.exp * 1000 - TOKEN_MARGIN_MS <= Date.now()
+	)
+		return refuse(
+			"caller_token_expired",
+			"Search's permissions enforce access and the caller's Search token has run out",
+		);
+	if (!(await indexTrims()))
+		return refuse(
+			"index_untrimmed",
+			"Search's permissions enforce access and the index does not trim to them: run the job's index step",
+		);
+	return { kind: "permissions", token, filter: permissionResidue(settings) };
+}
+
+/** A refusal, said once on stderr where it happens; the caller carries the code onward. */
+function refuse(
+	code: RetrievalRefusal,
+	why: string,
+): AccessClause & { kind: "refused" } {
+	console.error(`[knowledge] search refused: ${why}`);
+	return { kind: "refused", code };
 }
 
 /** The settings, or null while they have never been read; any other failure is the caller's. */

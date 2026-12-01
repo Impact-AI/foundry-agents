@@ -11,6 +11,7 @@ import {
 } from "../config/access";
 import { FIELD } from "../index/definition";
 import { equals } from "../index/odata";
+import { jobRead } from "../index/permissions";
 import { walkChunks } from "../index/reads";
 import { deleteChunks } from "../index/writes";
 import {
@@ -211,9 +212,11 @@ async function describe(blob: BlobEntry, ctx: Context): Promise<FileResult> {
 /** The chunks of `library` whose file is not among `kept`, deleted. */
 async function prune(library: string, kept: ReadonlySet<string>) {
 	const gone: string[] = [];
-	for await (const chunk of walkChunks(equals(FIELD.library, library), [
-		FIELD.path,
-	]))
+	for await (const chunk of walkChunks(
+		equals(FIELD.library, library),
+		[FIELD.path],
+		await jobRead(),
+	))
 		if (!kept.has(chunk.path)) gone.push(chunk.chunkId);
 	return deleteChunks(gone);
 }
@@ -424,7 +427,11 @@ export async function removeLibrary(
 	for await (const blob of listBlobs(`${library}/`)) names.push(blob.name);
 	for (const name of names) await deleteBlob(name);
 	const keys: string[] = [];
-	for await (const chunk of walkChunks(equals(FIELD.library, library), []))
+	for await (const chunk of walkChunks(
+		equals(FIELD.library, library),
+		[],
+		await jobRead(),
+	))
 		keys.push(chunk.chunkId);
 	return { blobs: names.length, chunks: await deleteChunks(keys) };
 }

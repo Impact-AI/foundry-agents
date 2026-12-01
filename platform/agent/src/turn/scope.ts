@@ -29,6 +29,14 @@ export interface CallerIdentity {
 	oid: string;
 	groups: readonly string[];
 	tier: Tier;
+	/**
+	 * The person's own access token for a service that decides by it who
+	 * reads what (Azure AI Search's document permissions), as the web app's
+	 * server forwarded it; absent where none was. Held for the turn or the
+	 * live session in memory, handed to the tool that sends it, never
+	 * logged or written anywhere.
+	 */
+	searchToken?: string | null;
 }
 
 /** The surface a turn that declared none is on: matches no surface-scoped skill or block. */

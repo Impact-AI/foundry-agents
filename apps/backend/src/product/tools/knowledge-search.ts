@@ -1,8 +1,13 @@
 import { currentTurn, productTool } from "@platform/agent";
-import { knowledgeBaseRetrieval, knowledgeSettings } from "@platform/knowledge";
+import {
+	knowledgeBaseRetrieval,
+	knowledgeSettings,
+	PersonTokenRefusedError,
+	type RetrievalRefusal,
+} from "@platform/knowledge";
 import { z } from "zod";
 import { problems } from "../../problems";
-import { searchLibrary, sourceOf } from "../library";
+import { type LibrarySearch, searchLibrary, sourceOf } from "../library";
 import { SURFACES } from "../surfaces";
 
 export const KNOWLEDGE_SEARCH = "knowledgeSearch";
@@ -18,6 +23,31 @@ export const KNOWLEDGE_SEARCH = "knowledgeSearch";
  * passages whole, each with its id and, per passage, the document and the
  * media paths the stage's library and media sections take as they are.
  */
+const UNAVAILABLE =
+	"The library could not be searched just now, for a reason that is not this person's doing. Say that the search is unavailable; do not say that nothing was found.";
+
+/**
+ * What the model is told when a search did not run because of the person's
+ * own Search token (`access.enforcedBy: "searchPermissions"`), so the
+ * person hears why rather than "nothing found". A live session outlives a
+ * token; the session goes on, and its searches say this until the person
+ * starts a new one.
+ */
+const NOTICES: Partial<Record<RetrievalRefusal, string>> = {
+	caller_token_expired:
+		"The library could not be searched: this person's sign-in for it has run out. Say so, and that signing in again restores it (in a live session: after ending it and starting a new one). Do not say that nothing was found.",
+	caller_token_missing:
+		"The library could not be searched as this person: their sign-in carries no permission for it. Say so, and that signing out and in again may restore it. Do not say that nothing was found.",
+	index_untrimmed: UNAVAILABLE,
+};
+
+const NOTHING: LibrarySearch = {
+	passages: [],
+	documents: [],
+	unmatchedTerms: [],
+	refused: null,
+};
+
 export const knowledgeSearch = productTool({
 	description:
 		"Search the knowledge base. Reach for it first for anything the library might hold — a document, a picture, a fact about the organisation's own material. Returns the best passages, each whole, with its document's id for `openDocument` and media URLs ready for `presentContent`; plus the words of the question none of them contained. Name a document in the answer by its title; a passage id or a citation marker is never written into the text. It finds passages, not the catalogue: for \"what documents do we have\", call `showLibrary` with no query instead.",
@@ -42,21 +72,34 @@ export const knowledgeSearch = productTool({
 			knowledgeBaseRetrieval(voice ? "voice" : "typed"),
 			knowledgeSettings(),
 		]);
+		let notice: string | undefined;
 		const result = await searchLibrary(query, turn.caller, {
 			tags,
 			engine: base ? "knowledgeBase" : "hybrid",
 			effort: base?.effort,
 			deadlineMs: voice ? retrieval.voiceDeadlineMs : undefined,
+		}).catch((err) => {
+			// Search refused the person's token: said where it happened, and here to the model, never an empty answer passing for a miss.
+			if (!(err instanceof PersonTokenRefusedError)) throw err;
+			problems.report("backend.knowledge.refused", {
+				surface: "knowledge",
+				reason: err.code,
+			});
+			notice = UNAVAILABLE;
+			return NOTHING;
 		});
-		if (result.refused)
+		if (result.refused) {
 			problems.report("backend.knowledge.refused", {
 				surface: "knowledge",
 				reason: result.refused,
 			});
+			notice = NOTICES[result.refused];
+		}
 		return {
 			passages: result.passages,
 			documents: result.documents,
 			unmatchedTerms: result.unmatchedTerms,
+			...(notice ? { notice } : {}),
 		};
 	},
 	// The documents the passages came from are the sources under the answer.

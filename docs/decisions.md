@@ -384,3 +384,24 @@ See [Policy](security.md#policy).
 **Verification.** Both runtimes are verified with a spoken task in both modes, hardened mode behind its private endpoints; the opt-in ran on the data-zone model there.
 
 **When to revisit.** When Foundry voice agents are generally available, or Voice Live documents a content-filter policy, an accent or a reasoning effort per session.
+
+## 32. Who enforces a document's readers is a setting: the backend's filter by default, Azure AI Search's permissions as the opt-in
+
+**`access.enforcedBy` is `readersClause` in both modes: the backend puts its own filter on every query (decision 23, [security](security.md#who-may-read-a-document)). `searchPermissions` hands the decision to Azure AI Search's document-level permissions: the index's `oids` and `groups` are marked as its permission filters, every index query and every knowledge-base `retrieve` carries the person's own Search token, and no readers clause is sent. Either way the search is the backend's own function, for a typed turn and a live session alike.** See [Azure AI Search as the enforcer](security.md#azure-ai-search-as-the-enforcer).
+
+**Why it is offered.** The readers clause knows a person's groups from the `groups` claim recorded at sign-in: only groups assigned to the application, none at all past the claim's overage, and a change in Entra only at the next sign-in. Search resolves the person's groups itself at query time, through Microsoft Graph, so membership needs no claim and a removal does not wait for a sign-in. And a deployment whose reviewers ask that the data service itself decide who reads a row can say that it does.
+
+**Why the clause stays the default.** It needs nothing outside the deployment: no permission on the app registration, no administrator's consent, no token of the person's leaving the frontend, and it works under the demo's local sign-in. Its queries run on the API version the SDK is written for. And everything about it is checked by the template's own tests and by an automated run against a deployment; what Search returns for a real person's token can be checked only by a person signing in, because Search refuses an application's token as the person asking.
+
+**How the person's token is acquired.** The frontend's server holds the sign-in, so it redeems the session's refresh token for a Search token and forwards it beside the caller assertion. The registration gains one delegated permission and nothing else.
+
+**What it gives up.** People's sign-ins now carry a refresh token, in the encrypted session cookie, and a Search access token crosses from the frontend to the backend on every call. A live session's searches stop when its token ends, about an hour after it opened ([limitations](limitations.md#retrieval-and-knowledge-bases)). The index queries move to API version `2026-10-01`, which the SDK does not yet speak, so the index is written through a request policy that adds the permission filters. The migrate job reads the index with elevated read, and any identity holding Search Index Data Contributor can do the same.
+
+**Rejected.**
+
+- *The backend exchanging the person's token on-behalf-of.* It would renew a live session's token without the browser. It needs the frontend to forward a token for an API the registration exposes, the backend to hold the registration's credential (today only the frontend does, and the backend never talks to the identity provider), and a second consent path. One more secret on the backend and one more hop, to lengthen sessions that end within the token's life by default.
+- *Keeping the readers clause beside Search's trimming.* The two would have to agree on a person's groups, and the clause's are the claim's: every query would be cut back to what the claim knows, which removes the reason to switch.
+- *Trusting the setting alone.* A replica that read `searchPermissions` before the index was changed would send no clause to an index that does not trim, and return every document. So the index is probed, by the job and by every replica, and a search is refused until it is seen to trim.
+- *Sending a query without the token when there is none.* Search answers it with the documents open to everyone, which would pass for the person's whole view. A missing or spent token returns nothing, as a caller nobody verified does under the clause.
+
+**What would change this.** An SDK release that speaks `2026-10-01`, which removes the request policy. Search accepting a managed identity acting for a named person, which would let the backend ask without any token of the person's and make the opt-in testable end to end. Or live sessions routinely longer than a token, which would justify the on-behalf-of exchange.

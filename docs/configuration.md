@@ -74,6 +74,7 @@ Set with `azd env set NAME value`. azd substitutes each into `infra/main.paramet
 | `SEED_SAMPLE_LIBRARY` | `seedSampleLibrary` | `true` | Load the sample library's documents on every deploy. `false` removes them on the next deploy ([documents](documents.md#the-sample-library)). |
 | `AUTH_MODE` | `authMode` | `local` | `local`: a name and no password, every sign-in a new person. `entra`: Microsoft Entra ID. Hardened mode always runs `entra`. |
 | `AUTH_REQUIRE_ROLE` | `authRequireRole` | `false` | Refuse a sign-in whose token carries neither app role `user` nor `premium`. Hardened mode always requires one. |
+| `AUTH_SEARCH_PERMISSIONS` | `authSearchPermissions` | `false` | Ask every Entra sign-in for the person's own Azure AI Search token and forward it to the backend, for a deployment whose [`access`](#access) document sets `enforcedBy` to `searchPermissions`. The app registration needs the delegated permission and consent first ([deployment](deployment.md#letting-azure-ai-search-enforce-readers)). Only with `AUTH_MODE=entra`. |
 
 **`ENTRA_APP_SETUP`** is read by the hooks, not the parameter file: `true` by default, and `false` stops `preprovision` making the sign-in app registration and `postprovision` adding its redirect URI, for a tenant where somebody else owns registrations. Set `AUTH_MICROSOFT_ENTRA_ID_ID` and `AUTH_MICROSOFT_ENTRA_ID_SECRET` by hand then ([deployment](deployment.md#by-hand)).
 
@@ -247,6 +248,7 @@ The migrate job runs the backend's image with the backend's environment, except 
 | `AUTH_MICROSOFT_ENTRA_ID_SECRET` | Key Vault `entra-client-secret` | Its client secret. |
 | `AUTH_MICROSOFT_ENTRA_ID_ISSUER` | Key Vault `entra-issuer` | `https://login.microsoftonline.com/<tenant-id>/v2.0`. |
 | `AUTH_REQUIRE_ROLE` | `1` or empty | As the backend's. |
+| `AUTH_SEARCH_PERMISSIONS` | `1` or empty | `1`: the Entra sign-in also asks for `offline_access` and the delegated permission `https://search.azure.com/user_impersonation`; the refresh token stays in the encrypted session cookie, and the server redeems it for the person's Search token, which it forwards to the backend on every call (`x-search-authorization`). With `AUTH_MODE=local` the app refuses to start. A session signed in before the switch carries no token until its next sign-in. |
 | `HARDENED` | `true` or `false` | As the backend's. |
 | `SSE_HEARTBEAT_MS` | `15000` | Keep-alive frames on relayed streams; `0` switches them off. |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | the Application Insights resource | Unset: no telemetry. |
@@ -531,6 +533,7 @@ Who may read which document; see [documents](documents.md#who-may-read-a-documen
 | --- | --- | --- | --- |
 | `enforceAccessControl` | `false`; `true` on a hardened deployment (`HARDENED`) | boolean | On, every search carries the caller's readers filter, and a search with no verified caller returns nothing. Off, everyone signed in can find every document. The job seeds the default only where the document is absent, so a deployment that already stores one keeps its value: turn it on there with the command in [deployment](deployment.md#storage-memory-and-deploying-hardened). Stored as anything but a boolean, it is on ([an unreadable store](#an-unreadable-access-document)). |
 | `globalDocumentAccess` | `true`, in both modes | boolean | On, a document loaded with no declared readers is everybody's (the group `all`), and `all` is in every caller's filter. So the sample library, whose `access.json` opens it to `all`, stays open to everyone signed in under enforcement. Off, such a document admits nobody under enforcement, and documents already loaded as `all` are hidden at once. Stored as anything but a boolean, it is off. |
+| `enforcedBy` | `"readersClause"`, in both modes | `readersClause` or `searchPermissions` | Who holds a search to a document's readers while `enforceAccessControl` is on. `readersClause`: the backend, with its own filter on every query. `searchPermissions`: Azure AI Search, from the person's own token, with the index's readers fields marked as its permission filters ([security](security.md#azure-ai-search-as-the-enforcer)). The second needs Entra sign-in with `AUTH_SEARCH_PERMISSIONS`, the delegated permission consented, and a run of the job's `index` step after the change, in that order ([deployment](deployment.md#letting-azure-ai-search-enforce-readers)); until the index trims, every search is refused (`index_untrimmed`). With `AUTH_MODE=local` the job's `settings` and `index` steps and the backend's start fail, naming both settings. Stored as anything else, it is `readersClause`. |
 
 #### An unreadable access document
 

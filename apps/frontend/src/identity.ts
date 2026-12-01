@@ -8,6 +8,7 @@
 export {
 	type CallerClaims,
 	callerAssertion,
+	SEARCH_TOKEN_HEADER,
 } from "@platform/identity/assertions";
 export type { SignInOutcome } from "@platform/identity/claims";
 export { identityDeploymentRules } from "@platform/identity/deployment-rules";

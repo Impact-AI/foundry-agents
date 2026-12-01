@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { resetBlobService } from "@platform/storage";
 import { scopedEnv } from "@platform/test-support";
-import { resetSearchClients, searchIndexerClient } from "../index/client";
+import {
+	resetSearchClients,
+	searchIndexerClient,
+	setPermissionIndexWriter,
+} from "../index/client";
 import { FIELD } from "../index/definition";
+import { PERMISSION_CANARIES, probeTrimming } from "../index/permissions";
 import { ensureKnowledgeBase } from "../knowledge-base/ensure";
+import { textHash } from "../shield/scan";
 import { stagedSettings } from "../testing/fake-config";
 import { chunk } from "../testing/fake-search";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
@@ -140,4 +146,124 @@ test("an index the knowledge base's source names is released before it is made a
 	expect(await ensureKnowledgeBase()).toMatchObject({ made: "chunks-kb" });
 	expect(k.indexer.knowledgeSource?.name).toBe("chunks-source");
 	expect(k.indexer.knowledgeBase?.name).toBe("chunks-kb");
+});
+
+const SEARCH_PERMISSIONS = {
+	access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+};
+
+test("under the readers clause the index is written as before: no write on the permissions version, no probe chunk, no trimming", async () => {
+	const k = standInKnowledge();
+	expect(await ensurePipeline()).toMatchObject({ permissions: null });
+	expect(k.indexer.permissionWrites).toEqual([]);
+	expect(k.index.trimming).toBe(false);
+	expect([...k.index.documents.keys()]).toEqual([]);
+});
+
+test("under the readers clause a look at the index that fails changes nothing and fails nothing", async () => {
+	const k = standInKnowledge();
+	// A first deploy: the job's role on the index's documents has not applied yet.
+	k.index.answer = () => {
+		throw Object.assign(new Error("Forbidden"), { statusCode: 403 });
+	};
+	expect(await ensurePipeline()).toMatchObject({ permissions: null });
+	expect(k.indexer.permissionWrites).toEqual([]);
+});
+
+test("while Search's permissions enforce, the index is written with its permission filters enabled, in place, marked with the probe's two chunks and shown to trim", async () => {
+	const k = standInKnowledge();
+	await ensurePipeline();
+	k.index.documents.set("kept", chunk({ chunkId: "kept", groups: ["crew"] }));
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({
+		rebuilt: false,
+		permissions: "enabled",
+	});
+	expect(k.indexer.permissionWrites).toEqual(["enabled"]);
+	expect(k.indexer.index?.name).toBe("chunks");
+	expect(k.index.trimming).toBe(true);
+	// In place: nothing deleted, nothing indexed again.
+	expect(k.indexer.deleted).toEqual([]);
+	expect(k.indexer.resets).toBe(0);
+	expect(k.index.documents.has("kept")).toBe(true);
+	expect(k.index.documents.get(PERMISSION_CANARIES.open)).toMatchObject({
+		oids: [],
+		groups: ["all"],
+		injection: true,
+	});
+	expect(k.index.documents.get(PERMISSION_CANARIES.sealed)).toMatchObject({
+		oids: ["none"],
+		groups: ["none"],
+		injection: true,
+	});
+	expect(await probeTrimming()).toBe("trimmed");
+	// Neither chunk is a document's, clean, or unread: nothing serves or scans it.
+	for (const key of Object.values(PERMISSION_CANARIES)) {
+		const held = k.index.documents.get(key);
+		expect(held?.documentId).toBeUndefined();
+		expect(held?.shieldedHash).toBe(textHash(held?.chunk ?? ""));
+	}
+	// Run again: the same one write, the same state.
+	expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({
+		permissions: "enabled",
+	});
+	expect(k.indexer.permissionWrites).toEqual(["enabled", "enabled"]);
+});
+
+test("a refusal of the permission filters fails the step by name and says the way on; the index is not deleted for it", async () => {
+	const k = standInKnowledge();
+	await ensurePipeline();
+	k.indexer.permissionRefusal =
+		"Existing field 'oids' cannot be changed to a permission filter.";
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	await expect(ensurePipeline({ settleMs: 0 })).rejects.toThrow(
+		/was not given Search's permission filters .*cannot be changed to a permission filter.*delete the index and run this step again/,
+	);
+	expect(k.indexer.deleted).toEqual([]);
+	expect(k.index.trimming).toBe(false);
+});
+
+test("an index that carries the filters and still returns a chunk nobody may read fails the step: nothing may rely on its trimming", async () => {
+	const k = standInKnowledge();
+	// A service that accepts the option and does not enforce it.
+	setPermissionIndexWriter(async (definition) => {
+		k.indexer.index = definition;
+	});
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	await expect(ensurePipeline({ settleMs: 0 })).rejects.toThrow(
+		/does not trim by them/,
+	);
+});
+
+test("back under the readers clause, an index still trimming has the option disabled, after the replicas' wait, and the marks and chunks stay", async () => {
+	const k = standInKnowledge();
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	await ensurePipeline({ settleMs: 0 });
+	restoreSettings();
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "readersClause" },
+	});
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
+			rebuilt: false,
+			permissions: "disabled",
+		});
+		expect(String(warn.mock.calls.at(-1)?.[0])).toContain(
+			"once every replica has read the setting",
+		);
+	} finally {
+		warn.mockRestore();
+	}
+	expect(k.indexer.permissionWrites).toEqual(["enabled", "disabled"]);
+	expect(k.index.trimming).toBe(false);
+	// The next run finds nothing to switch off.
+	expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
+		permissions: null,
+	});
+	expect(k.indexer.permissionWrites).toEqual(["enabled", "disabled"]);
 });

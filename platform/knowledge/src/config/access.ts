@@ -22,10 +22,21 @@ import { type DocumentAccess, GLOBAL_ACCESS_GROUP } from "../types";
  * both compiled-in, and both read towards the closed side: a stored switch
  * that is not a boolean enforces and withholds, and a store that is
  * configured and has never answered is an error rather than the default,
- * so neither a slip in the portal nor an outage can open a library.
+ * so neither a slip in the portal nor an outage can open a library. Beside
+ * them, who does the enforcing (`enforcedBy`).
  */
 
 export const ACCESS_SETTINGS_KEY = "access";
+
+/**
+ * Who holds a search to a document's readers while access control is
+ * enforced. `readersClause`: the backend, with a filter built from the
+ * account's row on every query. `searchPermissions`: Azure AI Search, from
+ * the person's own token on every query, against the same two fields marked
+ * as its permission filters (`index/permissions.ts`).
+ */
+export const ACCESS_ENFORCERS = ["readersClause", "searchPermissions"] as const;
+export type AccessEnforcer = (typeof ACCESS_ENFORCERS)[number];
 
 export interface AccessSettings {
 	/** Every search carries the caller's readers clause; a search with no caller returns nothing. */
@@ -37,11 +48,14 @@ export interface AccessSettings {
 	 * `all` included, since the clause is where the group is honoured.
 	 */
 	globalDocumentAccess: boolean;
+	/** Who enforces the readers; read only while `enforceAccessControl` is on. */
+	enforcedBy: AccessEnforcer;
 }
 
 export const DEFAULT_ACCESS_SETTINGS: AccessSettings = {
 	enforceAccessControl: false,
 	globalDocumentAccess: true,
+	enforcedBy: "readersClause",
 };
 
 /**
@@ -53,6 +67,7 @@ export const DEFAULT_ACCESS_SETTINGS: AccessSettings = {
 export const HARDENED_ACCESS_SETTINGS: AccessSettings = {
 	enforceAccessControl: true,
 	globalDocumentAccess: true,
+	enforcedBy: "readersClause",
 };
 
 /**
@@ -71,7 +86,11 @@ export function defaultAccessSettings(): AccessSettings {
  * The stored document over `defaults`. A switch that is absent keeps its
  * default; one that is stored as anything but a boolean takes the closed
  * side — enforcement on, global access off — and a document that is not an
- * object closes both, since what the operator meant cannot be told. A
+ * object closes both, since what the operator meant cannot be told. An
+ * `enforcedBy` that names neither enforcer is the readers clause: on an
+ * index Search does not trim it enforces, and on one Search trims it
+ * serves less, where the other reading on an untrimmed index would serve
+ * everything. A
  * document stored as JSON `null` is one of those, which is why the key is
  * read here rather than through the store's reader: that reader answers an
  * absent key and a stored `null` alike.
@@ -81,17 +100,39 @@ export function parseAccessSettings(
 	defaults: AccessSettings,
 ): AccessSettings {
 	if (typeof stored !== "object" || stored === null || Array.isArray(stored))
-		return { enforceAccessControl: true, globalDocumentAccess: false };
+		return {
+			enforceAccessControl: true,
+			globalDocumentAccess: false,
+			enforcedBy: "readersClause",
+		};
 	const fields = stored as Record<string, unknown>;
-	const read = (name: keyof AccessSettings, closed: boolean): boolean => {
+	const read = (
+		name: "enforceAccessControl" | "globalDocumentAccess",
+		closed: boolean,
+	): boolean => {
 		const value = fields[name];
 		if (value === undefined) return defaults[name];
 		return typeof value === "boolean" ? value : closed;
 	};
+	const enforcer = fields.enforcedBy;
 	return {
 		enforceAccessControl: read("enforceAccessControl", true),
 		globalDocumentAccess: read("globalDocumentAccess", false),
+		enforcedBy:
+			enforcer === undefined
+				? defaults.enforcedBy
+				: (ACCESS_ENFORCERS.find((known) => known === enforcer) ??
+					"readersClause"),
 	};
+}
+
+/** Whether Search itself trims every query to the person asking: enforcement on, by its permissions. */
+export function searchTrims(
+	settings: Pick<AccessSettings, "enforceAccessControl" | "enforcedBy">,
+): boolean {
+	return (
+		settings.enforceAccessControl && settings.enforcedBy === "searchPermissions"
+	);
 }
 
 /** The store is configured and has not answered once: who may read what is not known. */

@@ -11,7 +11,12 @@ import {
 import { Hono, type MiddlewareHandler } from "hono";
 import type { AppDeps } from "../app";
 import type { AppEnv } from "../auth/context";
-import { accessOf, requireStanding, stillAdmitted } from "../auth/standing";
+import {
+	accessOf,
+	callerAccess,
+	requireStanding,
+	stillAdmitted,
+} from "../auth/standing";
 import { languageOf } from "../language";
 import { problems } from "../problems";
 
@@ -42,7 +47,7 @@ export function agentRoutes({
 			resourceId: who.sub,
 			surface: product.surfaces.web,
 			languageName: languageOf(product.locales, c.req.raw.headers).name,
-			caller: { oid: who.sub, groups: access.groups, tier: access.tier },
+			caller: { ...callerAccess(c), tier: access.tier },
 			stillAdmitted: stillAdmitted(c),
 		});
 		if (UNSTARTED.has(response.status) && !isUnmetered(access.tier))

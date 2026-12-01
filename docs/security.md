@@ -29,7 +29,7 @@ The session lifetime is what bounds a removed role or group, because the next si
 Every request passes these gates in order, from the browser to the data it reads.
 
 1. **The frontend's proxy** sends a page request without a session to the sign-in page and answers an API call without one with 401. Besides sign-in itself, the health check and the privacy notice, one route answers without a session: `/api/vitals`, which takes a page's web-vitals reading (4 KiB at most, a fixed set of fields) and writes it to the replica's log, behind no limit of its own.
-2. **The frontend's routes** read the caller from the verified session alone and mint a **caller assertion**: an HMAC token under `AUTH_SECRET`, valid 10 minutes, naming the subject, email, roles, groups and tier. The browser never calls the backend and never sees a secret. The provider's tokens stay on the frontend's server: a sign-in is reported to the backend as the provider's name, its roles and groups are the assertion's, and no refresh token is asked for.
+2. **The frontend's routes** read the caller from the verified session alone and mint a **caller assertion**: an HMAC token under `AUTH_SECRET`, valid 10 minutes, naming the subject, email, roles, groups and tier. The browser never calls the backend and never sees a secret. The provider's tokens stay on the frontend's server: a sign-in is reported to the backend as the provider's name, its roles and groups are the assertion's, and no refresh token is asked for. The one exception is a deployment that lets Azure AI Search enforce readers (`AUTH_SEARCH_PERMISSIONS`): its sign-in asks for a refresh token, kept in the encrypted session cookie, and the frontend's server forwards the person's Search token, and no other, beside the assertion ([below](#azure-ai-search-as-the-enforcer)).
 3. **The backend's gate**, the assertion check, runs before any routing. Every route needs a valid assertion except `/health`, `/ready`, `/appearance` and `/appearance/logo` (the deployment's look and its logo, which the sign-in page uses), so an unknown path is 401 before it is 404. The backend has internal ingress only.
 4. **At the point of use**, every spend re-reads the account row: whether it may still spend, its tier and its groups come from the row, never from the assertion or the session's snapshot.
 5. **Scope comes from the caller**, never the request: the account id is the agent's memory scope; a conversation another account owns is absent on a read and refused on a write; the document filter uses the verified object id and the row's groups.
@@ -135,7 +135,9 @@ The rest of the `appearance` document, which an operator edits in App Configurat
 
 ## Who may read a document
 
-A library's `access.json` names each file's readers ([documents](documents.md#who-may-read-a-document)). The migrate job writes them into the file's blob metadata, and AI Search's indexer copies them onto every chunk of the file as two filterable fields, `oids` and `groups`. The search is the backend's own: the `knowledgeSearch` tool and the stage's library run Azure AI Search's **generally available security-filter pattern**, the one Microsoft's own retrieval sample used until it moved to the preview below:
+A library's `access.json` names each file's readers ([documents](documents.md#who-may-read-a-document)). The migrate job writes them into the file's blob metadata, and AI Search's indexer copies them onto every chunk of the file as two filterable fields, `oids` and `groups`. The search is the backend's own, for a typed turn and a live session alike. Who holds it to the readers is a setting, `access.enforcedBy` ([configuration](configuration.md#access)): the backend's own filter (`readersClause`, the default, described first) or Azure AI Search's document permissions ([`searchPermissions`](#azure-ai-search-as-the-enforcer)).
+
+Under `readersClause`, the `knowledgeSearch` tool and the stage's library run Azure AI Search's **generally available security-filter pattern**:
 
 - every query carries `oids/any(t: t eq '<object id>') or groups/any(t: search.in(t, '<group>|…|all', '|'))` (`all` only while `access.globalDocumentAccess` is on). It is built in one module (`query/access.ts`) from the person's **account row** (the verified subject and the groups recorded at their last sign-in), and never from anything a request body, a model or a client says;
 - it is a clause beside the plan, outside the reach of the relaxation ladder that drops a plan's constraints to find rows, so no empty result can widen it;
@@ -148,31 +150,37 @@ A **local sign-in** has no Microsoft identity: no groups, and a `local:` subject
 
 ### Why not Foundry's search tool
 
-The built-in `azure_ai_search` tool of the Foundry Agent Service cannot carry the person asking. Its filter is fixed when the agent version is made, and it does not pass `x-ms-query-source-authorization` ([azure-sdk-for-python #44454](https://github.com/Azure/azure-sdk-for-python/issues/44454), where a maintainer recommends a custom function tool calling Search directly, which is what `knowledgeSearch` is). A Foundry IQ knowledge base reaches the person only when the person calls the agent with their own token and holds roles on Foundry and Search, which does not fit a middle tier calling with its own identity. And Search's own document-level trimming (`permissionFilter` fields, the person's token in `x-ms-query-source-authorization`) is **preview**. So the security boundary uses no preview feature.
+The built-in `azure_ai_search` tool of the Foundry Agent Service cannot carry the person asking. Its filter is fixed when the agent version is made, and it does not pass `x-ms-query-source-authorization` ([azure-sdk-for-python #44454](https://github.com/Azure/azure-sdk-for-python/issues/44454), where a maintainer recommends a custom function tool calling Search directly, which is what `knowledgeSearch` is). A Foundry IQ knowledge base reaches the person only when the person calls the agent with their own token and holds roles on Foundry and Search, which does not fit a middle tier calling with its own identity. Search's own document-level trimming needs neither: the backend's own query carries the person's token ([below](#azure-ai-search-as-the-enforcer)).
 
-### If you need Search to trim by the person's token
+### Azure AI Search as the enforcer
 
-If your deployment must let Search itself decide who reads a document, from the person's own token, these are the pieces to change:
+With `access.enforcedBy` set to `searchPermissions`, Azure AI Search itself decides who reads a chunk, from the person's own token ([document-level access control](https://learn.microsoft.com/en-us/azure/search/search-document-level-access-overview), generally available on the `2026-10-01` data-plane API). The search is still the backend's own function, on both engines and both channels; what changes is who evaluates the readers.
 
-| Piece | How Agent on Azure does it | What to change it to |
+| Piece | `readersClause` | `searchPermissions` |
 | --- | --- | --- |
-| Readers in the index | `oids`, `groups`: filterable collections | the same fields marked `permissionFilter: userIds` / `groupIds`, the index's `permissionFilterOption: enabled` |
-| Filling them | blob metadata through the indexer's field mappings | the same mappings, if Search accepts a permission field as a mapping target; otherwise ADLS Gen2 ACLs or the push API |
-| Who decides | the backend's OData clause from the account row | Search, from the person's token |
-| The agent's tool | `knowledgeSearch` (a function tool) | the built-in `azure_ai_search` tool passing the person's token, or a knowledge base through `UserEntraToken` |
-| Injection scan | the job's Prompt Shields step | the guardrail's tool-response scan, which covers `azure_ai_search` |
-| Identity | the backend's managed identity; people hold no Azure roles | the person's token reaches Search: a delegated `user_impersonation` permission with admin consent, forwarded by the frontend |
+| Readers in the index | `oids`, `groups`: filterable collections | the same two fields, marked `permissionFilter: userIds` and `groupIds`, and the index's `permissionFilterOption: enabled` |
+| Filling them | blob metadata, through the indexer's mappings | the same; nothing is indexed again when the setting changes |
+| Who decides | the backend's OData clause, from the account row | Search, from the person's token in `x-ms-query-source-authorization` on every query and every knowledge-base `retrieve` |
+| A person's groups | the `groups` claim recorded at sign-in | resolved by Search through Microsoft Graph, at query time |
+| What the query's filter carries | the served filter and the readers clause | the served filter and no readers clause; Search ANDs its trimming with it |
+| The person's token | none; people hold no token for any Azure service | a delegated token for `https://search.azure.com`, which the frontend's server redeems and forwards; people still hold no Azure role |
+| API version of the queries | the SDK's own (`2026-04-01`) | `2026-10-01` for index queries; a knowledge base's `retrieve` stays on its preview version, which carries the header too |
 
-The change touches:
+How it is put together:
 
-- the index definition (the permission fields);
-- the frontend, which acquires and forwards a token for Search;
-- the backend, which verifies and passes it;
-- the agent definition, which swaps `knowledgeSearch` for the built-in tool;
-- the `shield` step and `query/access.ts`, which are removed;
-- the app registration, which gains the delegated permission.
+- **The token.** Search evaluates a signed-in person's delegated token and refuses an application's or a managed identity's, so the backend's identity cannot stand in for anybody. With `AUTH_SEARCH_PERMISSIONS`, the Entra sign-in asks for the delegated permission `user_impersonation` on Azure AI Search and a refresh token. The refresh token stays in the encrypted, HTTP-only session cookie and is never on the session object a browser can read. The frontend's server redeems it for the person's Search token and forwards that beside the caller assertion on every call to the backend. The backend holds no client secret and exchanges nothing.
+- **The assertion still says who is calling.** The backend sends a token to Search only when the token names the same object id as the verified assertion. It reads the token's object id and expiry and verifies nothing else: Search verifies the token. The token is never logged, stored or shown to a model.
+- **No token, no search.** A request with no token of the person's, or one that names somebody else, returns nothing (`backend.knowledge.refused`, reason `caller_token_missing`); so does a caller nobody verified, as under the readers clause. A query is never sent without the token: Search would answer it with the documents open to everyone, as if that were the person's whole view. A token Search refuses fails the search (`knowledge.person_token_refused` in the backend's log, with the service's reason) and is never retried without it.
+- **A live session outlives a token.** The session holds the token its opening carried, redeemed afresh for it, and Entra issues tokens of about an hour. A search after the token's end is refused by name (`caller_token_expired`), and the agent is told to say that the sign-in for the library has run out; the session goes on without the library until the person starts a new one ([limitations](limitations.md#retrieval-and-knowledge-bases)).
+- **The index must be seen to trim.** In this mode nothing but Search stands between a query and every document, and whether an index trims is part of its definition, which a serving identity cannot read. So the job's `index` step writes two chunks no search serves, one open to `all` and one to nobody, and checks that a query carrying nobody's token returns the first and not the second. The backend makes the same check, at most every 30 seconds, and refuses every search while it fails (`index_untrimmed`): after the setting changed and before the `index` step ran, or on an index made again without the filters.
+- **`all` means the same in both.** To Search, `all` in either field opens a document. The readers clause honors it as a group, and only while `access.globalDocumentAccess` is on. So every query in this mode also carries `not oids/any(t: t eq 'all')`, and with global access off `not groups/any(t: t eq 'all')` too. A document with no readers admits nobody in both.
+- **Changing the setting.** The `index` step marks the two fields in place and enables the option; Search adds the marks to fields that already hold their values. If the service refuses the marks on an existing index, the step fails and says so: delete the index and run the step again, which makes it with them and refills it from the blobs. Changing back, the step disables the option, after waiting for every replica to have read the setting and returned to its own clause.
 
-Before you rely on it, check that #44454 has shipped in `@azure/ai-projects` and that native trimming is generally available in a REST version without `-preview`. Then run the two-person test through the built-in tool: two people in different groups must each find only their own group's document.
+**Who can read around the trimming.** A caller holding Search Index Data Contributor can send `x-ms-enable-elevated-read: true` and receive every document whatever its permissions. Three identities hold that role on the search service: the migrate job's (it needs it to write Prompt Shields' verdicts and delete a removed file's chunks, and it reads every chunk elevated for the scan), the deploying operator, and the Foundry project's managed identity, which the Agent Service's standard setup is given. The backend holds Search Index Data Reader, which Search refuses elevated read to, and no code path that answers a person sends the header. If Search's permissions are your boundary, treat the project's identity as inside it: no agent tool in this template queries the index as that identity, and one you add would not be trimmed unless it passes the person's token. Reducing that role is not done by the template, since the Agent Service's setup asks for it.
+
+**What stays the backend's.** A picture's blob, and a text file the reader shows whole, are not index queries: the backend holds each to the readers in its blob's metadata, from the account row, as under the readers clause. So a group named in `access.json` must still be one the `groups` claim carries, or its members find a document by search and are refused its picture and its whole text ([limitations](limitations.md#retrieval-and-knowledge-bases)).
+
+Before you rely on it, run the two-person check on the deployment ([documents](documents.md#check-readers-on-a-hardened-deployment)): what the service does for a real person's token is shown only by a person signing in.
 
 ## Model safety
 

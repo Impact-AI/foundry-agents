@@ -12,6 +12,8 @@ import type {
 } from "@azure/search-documents";
 import type { FakeBlob } from "@platform/storage/testing";
 import {
+	type PermissionFilterOption,
+	setPermissionIndexWriter,
 	setSearchIndexClient,
 	setSearchIndexerClient,
 	setSearchRestWriter,
@@ -61,6 +63,10 @@ export interface FakeIndexer {
 	ocr: Map<string, string>;
 	/** The index's definition was deleted: what the job's rebuild does. */
 	deleted: string[];
+	/** The option each write of the index on the permissions version carried, in order. */
+	permissionWrites: PermissionFilterOption[];
+	/** The message the service refuses such a write with; null accepts it. */
+	permissionRefusal: string | null;
 	/**
 	 * Whether a blob gone since the last run has its chunks deleted. That
 	 * the policy reaches a projection's chunks is the real service's to
@@ -126,6 +132,8 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 		endsAs: null,
 		ocr: new Map(),
 		deleted: [],
+		permissionWrites: [],
+		permissionRefusal: null,
 		detectDeletions: true,
 		refreshMs: 0,
 	};
@@ -278,6 +286,7 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 			fake.deleted.push(name);
 			fake.index = null;
 			index.documents.clear();
+			index.trimming = false;
 		},
 		async createOrUpdateKnowledgeSource(definition: KnowledgeSource) {
 			fake.knowledgeSource = definition;
@@ -311,6 +320,17 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 			fake.knowledgeSource = null;
 		},
 	} as unknown as SearchIndexClient);
+	// The index with its permission filters: the option decides whether the
+	// index trims, and a write without one (the client above) keeps it.
+	setPermissionIndexWriter(async (definition, option) => {
+		if (fake.permissionRefusal)
+			throw Object.assign(new Error(fake.permissionRefusal), {
+				statusCode: 400,
+			});
+		fake.index = definition;
+		fake.permissionWrites.push(option);
+		index.trimming = option === "enabled";
+	});
 	setSearchRestWriter({
 		async put(url, body) {
 			fake.knowledgeBaseUrl = url;

@@ -1,5 +1,7 @@
 export {
+	ACCESS_ENFORCERS,
 	ACCESS_SETTINGS_KEY,
+	type AccessEnforcer,
 	type AccessSettings,
 	accessSettings,
 	DEFAULT_ACCESS_SETTINGS,
@@ -8,6 +10,7 @@ export {
 	HARDENED_ACCESS_SETTINGS,
 	parseAccessSettings,
 	resetAccessSettings,
+	searchTrims,
 	settledAccessSettings,
 } from "./access";
 export {

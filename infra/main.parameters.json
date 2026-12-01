@@ -45,6 +45,9 @@
 		"entraClientSecret": { "value": "${AUTH_MICROSOFT_ENTRA_ID_SECRET=}" },
 		"authMode": { "value": "${AUTH_MODE=local}" },
 		"authRequireRole": { "value": "${AUTH_REQUIRE_ROLE=false}" },
+		"authSearchPermissions": {
+			"value": "${AUTH_SEARCH_PERMISSIONS=false}"
+		},
 		"realtimeCapacity": { "value": "${REALTIME_CAPACITY=1}" },
 		"realtimeAlternateCapacity": {
 			"value": "${REALTIME_ALTERNATE_CAPACITY=1}"

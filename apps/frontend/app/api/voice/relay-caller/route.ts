@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { callerHeaders } from "@/src/backend/client";
+import { LIVE_SESSION_TOKEN_LIFE_MS } from "@/src/search-token";
 import { readCaller } from "@/src/session";
 
 export const runtime = "nodejs";
@@ -20,7 +21,9 @@ function fromOwnServer(req: Request): boolean {
 /**
  * The live voice socket's caller (`server/relay.ts`): the session behind
  * the browser's cookies, read as every route reads it, and the headers the
- * backend's upgrade carries for it — the assertion and the language. It
+ * backend's upgrade carries for it — the assertion and the language, and
+ * the person's Search token where the deployment asks for one, redeemed
+ * afresh so the session it opens does not outlive it. It
  * answers only the server hosting this app, which calls it over loopback
  * with a key minted at start and held in that process alone; to anybody
  * else it does not exist. Nothing it returns reaches a browser: the relay
@@ -32,7 +35,9 @@ export async function GET(req: Request): Promise<Response> {
 			{ code: "not_found" },
 			{ status: 404, headers: NO_STORE },
 		);
-	const caller = await readCaller();
+	const caller = await readCaller({
+		searchTokenLifeMs: LIVE_SESSION_TOKEN_LIFE_MS,
+	});
 	if (!caller)
 		return Response.json(
 			{ code: "unauthenticated" },

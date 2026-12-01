@@ -1,13 +1,27 @@
 import type { SearchIndex } from "@azure/search-documents";
-import { isConflict, isNotFound } from "@platform/config";
+import { configTtlMs, isConflict, isNotFound } from "@platform/config";
+import { searchTrims, settledAccessSettings } from "../config/access";
 import { knowledgeSettings } from "../config/knowledge";
-import { searchIndexClient, searchIndexerClient } from "../index/client";
+import {
+	permissionIndexWriter,
+	permissionSearchClient,
+	searchClient,
+	searchIndexClient,
+	searchIndexerClient,
+} from "../index/client";
 import { chunkIndexDefinition, FIELD } from "../index/definition";
+import type { ChunkDocument } from "../index/documents";
+import {
+	PERMISSION_CANARY_READERS,
+	probeTrimming,
+	TRIMMING_PROBE_TTL_MS,
+} from "../index/permissions";
 import {
 	knowledgeBaseDefinition,
 	knowledgeSourceDefinition,
 	retiredKnowledgeBaseNames,
 } from "../knowledge-base/definition";
+import { textHash } from "../shield/scan";
 import {
 	dataSourceDefinition,
 	indexerDefinition,
@@ -28,10 +42,30 @@ import {
  * over the index are deleted first, since the service will not delete an
  * index a source names. That run is the caller's: the
  * job's `index` step refills a rebuilt index at once (`refillIndex`).
+ *
+ * Who enforces a document's readers is part of the definition
+ * (`access.enforcedBy`). While Search's permissions do, the index is
+ * written with its two readers fields marked as permission filters and the
+ * option enabled, in place: the service adds the marks to fields that
+ * already hold their values, so nothing is indexed again. The step then
+ * writes the probe's two chunks and waits until the index answers as a
+ * trimmed one, and fails if it never does. While they do not, an index
+ * still trimming from an earlier setting has the option disabled, once
+ * every replica has had time to read the setting and go back to its own
+ * readers clause (`permissions` below).
  */
-export async function ensurePipeline(): Promise<{
+export interface EnsureOptions {
+	/** How long a probe waits between looks, and how many it takes, for the index to show a change of its option. */
+	settleMs?: number;
+	/** How long replicas are given to read a changed `access` document before trimming is switched off; absent: the settings memo's life and the probe's. */
+	replicasMs?: number;
+}
+
+export async function ensurePipeline(options: EnsureOptions = {}): Promise<{
 	names: ReturnType<typeof pipelineNames>;
 	rebuilt: boolean;
+	/** What this run did to Search's trimming of the index; null when it was and stays off. */
+	permissions: "enabled" | "disabled" | null;
 }> {
 	const names = pipelineNames();
 	const indexes = searchIndexClient();
@@ -41,7 +75,16 @@ export async function ensurePipeline(): Promise<{
 	const rebuilt = await dropIncompatibleIndex(names.index);
 	// After a rebuild the index was just deleted, so a conflict on its PUT can
 	// only be the lost-response retry below: the first PUT made it.
-	await applied(indexes.createOrUpdateIndex(await chunkIndexDefinition()));
+	const definition = await chunkIndexDefinition();
+	let permissions: "enabled" | "disabled" | null = null;
+	if (searchTrims(await settledAccessSettings())) {
+		await enablePermissions(definition, options);
+		permissions = "enabled";
+	} else {
+		await applied(indexes.createOrUpdateIndex(definition));
+		if (!rebuilt && (await disableLeftPermissions(definition, options)))
+			permissions = "disabled";
+	}
 	await applied(
 		indexers.createOrUpdateDataSourceConnection(dataSourceDefinition()),
 	);
@@ -50,7 +93,84 @@ export async function ensurePipeline(): Promise<{
 	);
 	await applied(indexers.createOrUpdateIndexer(indexerDefinition(settings)));
 	if (rebuilt) await indexers.resetIndexer(names.indexer);
-	return { names, rebuilt };
+	return { names, rebuilt, permissions };
+}
+
+/** Looks the probe takes for the index to answer as trimmed after its option changed. */
+const SETTLE_LOOKS = 15;
+
+/**
+ * The index with Search's permission filters, shown to trim. A refusal of
+ * the marks on an index that exists is the service saying its fields cannot
+ * take them in place; the index is a projection of the library, so the way
+ * on is to delete it and run the step again, which makes it with them and
+ * refills it. That is said, not done here: a refusal for any other reason
+ * must not cost an index.
+ */
+async function enablePermissions(
+	definition: SearchIndex,
+	options: EnsureOptions,
+): Promise<void> {
+	try {
+		await applied(permissionIndexWriter()(definition, "enabled"));
+	} catch (err) {
+		throw new Error(
+			`the index "${definition.name}" was not given Search's permission filters (access.enforcedBy is searchPermissions): ${err instanceof Error ? err.message : String(err)}. If the service refuses to mark the fields of an existing index, delete the index and run this step again: it is made with them and refilled from the blobs.`,
+			{ cause: err },
+		);
+	}
+	const hash = textHash("");
+	await permissionSearchClient().mergeOrUploadDocuments(
+		Object.entries(PERMISSION_CANARY_READERS).map(
+			([chunkId, readers]) =>
+				({
+					chunkId,
+					oids: [...readers.oids],
+					groups: [...readers.groups],
+					chunk: "",
+					// Flagged and of no document: no search serves it, and the shield has nothing to read in it.
+					injection: true,
+					shieldedHash: hash,
+				}) as Partial<ChunkDocument> as ChunkDocument,
+		),
+		// Both or neither: the open chunk alone would read as a trimmed index.
+		{ throwOnAnyFailure: true },
+	);
+	const settleMs = options.settleMs ?? 2_000;
+	for (let look = 0; look < SETTLE_LOOKS; look++) {
+		if ((await probeTrimming()) === "trimmed") return;
+		await new Promise((r) => setTimeout(r, settleMs));
+	}
+	throw new Error(
+		`the index "${definition.name}" carries Search's permission filters and does not trim by them: a query with nobody's token still returns a chunk nobody may read. Every search is refused (index_untrimmed) until it does.`,
+	);
+}
+
+/**
+ * An index still trimming while the setting no longer asks for it: every
+ * search under the readers clause would be answered from the documents open
+ * to everyone alone. The option is disabled, the marks kept. Not at once: a
+ * replica that has not read the changed setting yet still sends no readers
+ * clause, and an index that stopped trimming under it would answer with
+ * every document, so the step first waits out the settings memo and the
+ * probe.
+ */
+async function disableLeftPermissions(
+	definition: SearchIndex,
+	options: EnsureOptions,
+): Promise<boolean> {
+	// One look, and a look that fails changes nothing: on a first deploy the
+	// job's own role on the index may not have applied yet, and an index left
+	// trimming only serves less until the next run.
+	const trimming = await probeTrimming(searchClient()).catch(() => null);
+	if (trimming !== "trimmed") return false;
+	const wait = options.replicasMs ?? configTtlMs() + TRIMMING_PROBE_TTL_MS;
+	console.warn(
+		`[index] "${definition.name}" still trims by Search's permissions and access.enforcedBy no longer asks for them: disabling the option in ${Math.round(wait / 1000)}s, once every replica has read the setting`,
+	);
+	await new Promise((r) => setTimeout(r, wait));
+	await applied(permissionIndexWriter()(definition, "disabled"));
+	return true;
 }
 
 /**

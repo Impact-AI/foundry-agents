@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { runInTurnScope, UNSCOPED_TURN } from "@platform/agent/testing";
 import {
 	resetKnowledgeBaseRetriever,
@@ -7,8 +7,11 @@ import {
 } from "@platform/knowledge";
 import {
 	chunk,
+	fakePersonToken,
 	fakeSearchClient,
 	stagedKnowledgeSettings,
+	stagedSettings,
+	trimmed,
 } from "@platform/knowledge/testing";
 import { scopedEnv } from "@platform/test-support";
 import { SURFACES } from "../surfaces";
@@ -135,4 +138,82 @@ test("a live session's search is bounded by voiceDeadlineMs, and a typed turn's 
 		knowledgeSearch.execute({ query: "arrival" }),
 	)) as Result;
 	expect(result.passages.map((p) => p.documentId)).toEqual(["a".repeat(32)]);
+});
+
+const CALLER = { oid: "p-1", groups: [], tier: "base" as const };
+type Noticed = { passages: unknown[]; notice?: string };
+
+/** The tool run for `caller`, with the refusals it says on stderr kept off the test's own. */
+async function searchAs(caller: typeof CALLER & { searchToken?: string }) {
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	const reported = spyOn(console, "log").mockImplementation(() => {});
+	try {
+		return (await runInTurnScope({ ...UNSCOPED_TURN, caller }, () =>
+			knowledgeSearch.execute({ query: "When does the shift lead arrive?" }),
+		)) as Noticed;
+	} finally {
+		said.mockRestore();
+		reported.mockRestore();
+	}
+}
+
+test("while Search's permissions enforce, the search runs as the person whose token the turn carries, on either engine", async () => {
+	for (const engine of ["hybrid", "knowledgeBase"] as const) {
+		restoreSettings();
+		restoreSettings = stagedSettings({
+			access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+			knowledge: { retrieval: { engine }, planner: { enabled: false } },
+		});
+		resetSearchClients();
+		const index = trimmed(fakeSearchClient());
+		index.documents.set(
+			"c_depot_pages_0",
+			chunk({
+				chunkId: "c_depot_pages_0",
+				documentId: "a".repeat(32),
+				title: "Depot checklist",
+				oids: ["p-1"],
+				groups: [],
+			}),
+		);
+		const mine = await searchAs({
+			...CALLER,
+			searchToken: fakePersonToken("p-1"),
+		});
+		expect(mine.passages).toHaveLength(1);
+		expect(mine).not.toHaveProperty("notice");
+		const theirs = await searchAs({
+			...CALLER,
+			oid: "p-2",
+			searchToken: fakePersonToken("p-2"),
+		});
+		expect(theirs.passages).toEqual([]);
+	}
+});
+
+test("a search refused for the person's token tells the model why, so a live session that outlived its token says so instead of finding nothing", async () => {
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+		knowledge: { planner: { enabled: false } },
+	});
+	resetSearchClients();
+	trimmed(fakeSearchClient());
+	const expired = await searchAs({
+		...CALLER,
+		searchToken: fakePersonToken("p-1", {
+			exp: Math.floor(Date.now() / 1000) - 5,
+		}),
+	});
+	expect(expired.passages).toEqual([]);
+	expect(expired.notice).toContain("sign-in for it has run out");
+	expect((await searchAs(CALLER)).notice).toContain(
+		"carries no permission for it",
+	);
+	// A token Search itself refuses: unavailable, said as such.
+	const refused = await searchAs({
+		...CALLER,
+		searchToken: fakePersonToken("p-1", { idtyp: "app" }),
+	});
+	expect(refused.passages).toEqual([]);
+	expect(refused.notice).toContain("do not say that nothing was found");
 });

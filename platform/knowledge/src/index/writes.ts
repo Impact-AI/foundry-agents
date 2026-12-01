@@ -1,6 +1,6 @@
-import { searchClient } from "./client";
 import { FIELD } from "./definition";
 import type { ChunkDocument } from "./documents";
+import { jobRead } from "./permissions";
 
 /**
  * The only writes into the index that are not the indexer's: a removed
@@ -8,6 +8,9 @@ import type { ChunkDocument } from "./documents";
  * A batch at a time rather than fanned out, so a large library does not
  * saturate the service every concurrent query is also using; the service
  * caps a batch at 1000 documents, and these documents are keys and a flag.
+ * Both are the migrate job's, through the client its reads go through
+ * (`jobRead`): on an index Search trims, the version that carries its
+ * permissions.
  */
 
 const BATCH = 1000;
@@ -21,7 +24,7 @@ function batches<T>(items: readonly T[]): T[][] {
 
 /** Delete chunks by key. Returns how many were asked for. */
 export async function deleteChunks(keys: readonly string[]): Promise<number> {
-	const client = searchClient();
+	const { client } = await jobRead();
 	for (const batch of batches(keys))
 		await client.deleteDocuments(FIELD.key, batch, { throwOnAnyFailure: true });
 	return keys.length;
@@ -44,7 +47,7 @@ export type ChunkPatch = Partial<ChunkDocument> & { chunkId: string };
 export async function mergeChunks(
 	patches: readonly ChunkPatch[],
 ): Promise<string[]> {
-	const client = searchClient();
+	const { client } = await jobRead();
 	const gone: string[] = [];
 	for (const batch of batches(patches)) {
 		const { results } = await client.mergeDocuments(batch as ChunkDocument[], {

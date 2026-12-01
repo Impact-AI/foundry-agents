@@ -6,6 +6,7 @@ import {
 	LOCAL_PROVIDER_ID,
 	LOCAL_ROLES,
 	resolveAccess,
+	SEARCH_TOKEN_HEADER,
 } from "@platform/identity";
 import { usageSubject } from "@platform/metering";
 import type { MiddlewareHandler } from "hono";
@@ -54,6 +55,15 @@ export async function callerOf(request: Request): Promise<Caller | null> {
 		return null;
 	const caller = await callerAssertion.verify(token);
 	return caller && holdsUnderMode(caller.sub) ? caller : null;
+}
+
+/**
+ * The person's own Search token, as the web app's server forwarded it
+ * beside the assertion; null where it sent none. Read behind the gate only:
+ * the header means nothing on a request no assertion vouches for.
+ */
+export function searchTokenOf(request: Request): string | null {
+	return request.headers.get(SEARCH_TOKEN_HEADER)?.trim() || null;
 }
 
 /** A caller whose account id cannot key a bucket is no caller: every scoped key is built from it. */
