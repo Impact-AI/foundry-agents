@@ -17,6 +17,16 @@
 # callback to the registration's redirect URIs when it is missing, on the
 # registration this script names and no other.
 #
+# With AUTH_SEARCH_PERMISSIONS=true, either mode also gives that registration
+# what Azure AI Search needs to trim a search to the person asking: the
+# delegated permission user_impersonation on Azure Cognitive Search, added
+# when the registration lacks it, and admin consent for the tenant, asked for
+# when no tenant-wide grant covers it. `redirect` runs at every provision, so
+# an environment registered before the setting was switched on gets both at
+# its next one. Consent is an administrator's to give: a deployer who may not
+# is told what was done, what sign-in does without it and the steps by hand,
+# and nothing fails for it, here or in the callers.
+#
 # Microsoft Graph is tenant-wide and `az ad` asks the tenant of az's selected
 # subscription, so the script stops unless that is the environment's. A
 # pipeline's identity is left alone: the registration is a person's, and a
@@ -77,9 +87,80 @@ try {
 		}
 	}
 
+	# Azure AI Search's delegated permission on the registration, consented for
+	# the tenant, when AUTH_SEARCH_PERMISSIONS is on. Every failure is caught
+	# here, and the caller takes none from it: what could not be done is said
+	# with the steps by hand, and the script goes on.
+	function Set-SearchPermission {
+		if ("$($env:AUTH_SEARCH_PERMISSIONS)".ToLowerInvariant() -ne 'true') { return }
+		$search = ''
+		$has = $false
+		$fresh = $false
+		try {
+			$search = Invoke-Az ad sp list --filter "servicePrincipalNames/any(n:n eq 'https://search.azure.com')" --query '[0].appId' -o tsv
+			$scope = if ($search) { Invoke-Az ad sp show --id $search --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv } else { '' }
+			if ($scope) {
+				$held = @(Invoke-Az ad app show --id $app --query "requiredResourceAccess[?resourceAppId=='$search'].resourceAccess[].id" -o tsv)
+				if ($held -contains $scope) {
+					$has = $true
+				} else {
+					Invoke-Az ad app permission add --id $app --api $search --api-permissions "$($scope)=Scope" --only-show-errors -o none
+					$has = $true
+					$fresh = $true
+					Write-Host "entra: added the delegated permission user_impersonation on Azure Cognitive Search to the registration $name"
+				}
+			}
+		} catch { Write-Warning $_ }
+		if ($has) {
+			# A grant for the whole tenant that names the scope on Search's service
+			# principal is the consent; grants that cannot be read are asked for again.
+			$granted = ''
+			try {
+				$resource = Invoke-Az ad sp show --id $search --query id -o tsv
+				if ($resource) {
+					$granted = Invoke-Az ad app permission list-grants --id $app --query "[?consentType=='AllPrincipals' && resourceId=='$resource' && contains(scope, 'user_impersonation')].id" -o tsv
+				}
+			} catch { $granted = '' }
+			if ($granted) { return }
+			# Consent reads the registration from Graph, which shows a permission
+			# added a moment ago only after some seconds.
+			if ($fresh) { Start-Sleep -Seconds 20 }
+			try {
+				Invoke-Az ad app permission admin-consent --id $app --only-show-errors -o none
+				Write-Host "entra: granted admin consent for user_impersonation on Azure Cognitive Search to the registration $name"
+				return
+			} catch { Write-Warning $_ }
+		}
+		$permission = if ($has) { "is on the registration $name" } else { "could not be added to the registration $name" }
+		$consent = if ($has) { 'was not granted' } else { 'was not attempted' }
+		Write-Warning @"
+entra: admin consent for Azure AI Search (AUTH_SEARCH_PERMISSIONS) is not in
+place, and the deployment carries on. The delegated permission
+user_impersonation on Azure Cognitive Search $permission,
+and admin consent $consent. az is refused when whoever deploys may
+not grant consent for the tenant: that takes an administrator (Application
+Administrator, Cloud Application Administrator or Privileged Role
+Administrator). A registration made moments ago can also be refused until
+Graph shows it; every provision tries again. Without consent, each person is
+asked to consent at their next sign-in where the tenant lets people consent
+for themselves; where it does not, their sign-in fails with AADSTS65001.
+By hand, as someone who may consent (docs/deployment.md, "Letting Azure AI
+Search enforce readers"): App registrations -> $name -> API permissions ->
+Add a permission -> APIs my organization uses -> Azure Cognitive Search ->
+Delegated permissions -> user_impersonation, then Grant admin consent; or
+  search="`$(az ad sp list --filter "servicePrincipalNames/any(n:n eq 'https://search.azure.com')" --query "[0].appId" -o tsv)"
+  scope="`$(az ad sp show --id "`$search" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"
+  az ad app permission add --id $app --api "`$search" --api-permissions "`$scope=Scope"
+  az ad app permission admin-consent --id $app
+"@
+	}
+
 	if ($Mode -eq 'redirect') {
 		# A registration somebody else made and named is theirs to change.
-		if ((Invoke-Az ad app show --id $app --query displayName -o tsv) -eq $name) { Set-Redirect }
+		if ((Invoke-Az ad app show --id $app --query displayName -o tsv) -eq $name) {
+			Set-Redirect
+			Set-SearchPermission
+		}
 		exit 0
 	}
 
@@ -145,6 +226,7 @@ assigned on it, so nothing was made. One of:
 	azd env set AUTH_MICROSOFT_ENTRA_ID_ID $app
 	if ($LASTEXITCODE -ne 0) { throw 'entra: could not set AUTH_MICROSOFT_ENTRA_ID_ID in the azd environment' }
 	$stage = 'assign'
+	Set-SearchPermission
 
 	# The deployer may sign in and tune voice. Assigning is the registration
 	# owner's right, which the deployer is; a refusal here leaves sign-in working
