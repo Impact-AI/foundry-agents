@@ -239,9 +239,12 @@ export async function keepThreadWindow(
  * The memory snapshot cleared on every thread of the person's that holds
  * one: what they removed, corrected or forgot is not sent again, and what
  * they wrote reaches their next turn on any thread. One page of the index
- * at a time; a thread gone meanwhile is nothing to clear.
+ * at a time; a thread gone meanwhile is nothing to clear. A thread whose
+ * clear fails does not stop the rest, which would otherwise keep the text
+ * of what was forgotten at rest; the failures are thrown once, at the end.
  */
 export async function clearMemorySnapshots(resourceId: string): Promise<void> {
+	const failures: unknown[] = [];
 	let cursor: string | undefined;
 	do {
 		const page = await listThreadDocuments(resourceId, {
@@ -250,11 +253,18 @@ export async function clearMemorySnapshots(resourceId: string): Promise<void> {
 		});
 		for (const document of page.documents)
 			if (document.memory)
-				await threads().patch(document.id, resourceId, [
-					{ op: "set", path: "/memory", value: null },
-				]);
+				await threads()
+					.patch(document.id, resourceId, [
+						{ op: "set", path: "/memory", value: null },
+					])
+					.catch((err: unknown) => failures.push(err));
 		cursor = page.next ?? undefined;
 	} while (cursor);
+	if (failures.length)
+		throw new AggregateError(
+			failures,
+			`${failures.length} thread(s) kept a memory snapshot`,
+		);
 }
 
 /**

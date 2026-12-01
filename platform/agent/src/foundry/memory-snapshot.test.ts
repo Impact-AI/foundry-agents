@@ -370,3 +370,50 @@ t(
 			expect(await readThreadDocument(who, id)).toBeNull();
 	},
 );
+
+t(
+	"a clear that fails on one thread still clears every other: the edit stands, and that thread's next turn takes a snapshot afresh",
+	async () => {
+		const { resourceId: who } = await factory.person();
+		rememberWhatIsSaid();
+		const ids = ["thread-1", "thread-2", "thread-3"];
+		try {
+			await run(turn(who, "thread-0", "I keep bees."));
+			for (const id of ids) await run(turn(who, id, "Hello."));
+			for (const id of ids)
+				expect((await readThreadDocument(who, id))?.memory?.block).toContain(
+					"I keep bees.",
+				);
+			const bees = (await host.readMemory(who)).items.find(
+				(item) => item.content === "I keep bees.",
+			);
+
+			const error = spyOn(console, "error").mockImplementation(() => {});
+			const restore = refusePatches(
+				(args) =>
+					args[0] === "thread-2" && JSON.stringify(args).includes('"/memory"'),
+			);
+			try {
+				expect(await host.removeMemoryItem(who, bees?.id ?? "-")).toBe(true);
+				expect(error).toHaveBeenCalledTimes(1);
+			} finally {
+				restore();
+				error.mockRestore();
+			}
+			expect((await readThreadDocument(who, "thread-1"))?.memory).toBeNull();
+			expect((await readThreadDocument(who, "thread-3"))?.memory).toBeNull();
+			expect(
+				(await readThreadDocument(who, "thread-2"))?.memory?.block,
+			).toContain("I keep bees.");
+
+			await run(turn(who, "thread-2", "Anything else?"));
+			expect(told()).not.toContain("I keep bees.");
+			const after = (await readThreadDocument(who, "thread-2"))?.memory;
+			expect(after?.block ?? "").not.toContain("I keep bees.");
+			expect(after?.held).toBeDefined();
+		} finally {
+			restoreExtractor();
+			await host.eraseResource(who);
+		}
+	},
+);
