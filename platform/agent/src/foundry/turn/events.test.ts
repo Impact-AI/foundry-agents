@@ -243,3 +243,46 @@ test("the answer is kept as it was shown: without the citation markers the strea
 		{ type: "message", role: "assistant", content: "Rain tomorrow." },
 	]);
 });
+
+test("the knowledge base's tool, run by the service, is carried to the next request as a function call and its output, once; a failed call carries nothing", async () => {
+	const search = {
+		type: "mcp_call",
+		id: "mcp_1",
+		server_label: "knowledge-base",
+		name: "knowledge_base_retrieve",
+		arguments: '{"queries":["atlas"]}',
+		output: '{"documents":[]}',
+		status: "completed",
+	};
+	const failed = { ...search, id: "mcp_2", output: null, status: "failed" };
+	const { result } = await read([
+		{ type: "response.output_item.done", item: search },
+		{ type: "response.output_item.done", item: failed },
+		{ type: "response.output_item.done", item: call },
+		{
+			type: "response.completed",
+			response: { id: "resp_1", output: [search, failed, call] },
+		},
+	]);
+	expect(result.toolOutputs).toEqual(['{"documents":[]}']);
+	expect(result.calls.map((c) => c.name)).toEqual(["shelf"]);
+	expect(result.items).toEqual([
+		{
+			type: "function_call",
+			call_id: "mcp_1",
+			name: "knowledge_base_retrieve",
+			arguments: '{"queries":["atlas"]}',
+		},
+		{
+			type: "function_call_output",
+			call_id: "mcp_1",
+			output: '{"documents":[]}',
+		},
+		{
+			type: "function_call",
+			call_id: "call_1",
+			name: "shelf",
+			arguments: '{"title":"Atlas"}',
+		},
+	]);
+});

@@ -54,8 +54,9 @@ export interface ResponseRead {
 	/**
 	 * What the response wrote that the next request must be given again, in
 	 * order: the reasoning (opaque, `encrypted_content`), the calls and the
-	 * answer. A tool the service ran inside the response is not among them:
-	 * its result is already in the answer.
+	 * answer. A tool the service ran inside the response is not among them,
+	 * its result being in the answer already — but for the knowledge base's
+	 * (`serviceCallCarried`), whose result the answer may still be waiting on.
 	 */
 	items: InputItem[];
 	/** What each knowledge-base tool call the service ran inside the response returned, as the service wrote it, in order: where the sources under the answer are read from. */
@@ -133,6 +134,36 @@ type Item = {
 	summary?: { type: "summary_text"; text: string }[];
 	output?: unknown;
 };
+
+/**
+ * The knowledge base's tool, run by the service inside a response, as the
+ * next request takes it: a function call and its output. A response that
+ * searched and then called a control ends before its answer, and the next
+ * one, on a thread the service keeps nothing of (`store: false`), reads
+ * only what it is given. Given the `mcp_call` item back as the service
+ * wrote it, the request is accepted and the model reads no result (observed
+ * behavior); given the same result as a function call's output, it does.
+ * A call that failed carries nothing, and the model may search again.
+ */
+function serviceCallCarried(item: Item): InputItem[] {
+	if (
+		item.type !== "mcp_call" ||
+		!item.id ||
+		!item.name ||
+		typeof item.output !== "string"
+	)
+		return [];
+	const call_id = item.id.slice(0, 64);
+	return [
+		{
+			type: "function_call",
+			call_id,
+			name: item.name,
+			arguments: item.arguments ?? "",
+		},
+		{ type: "function_call_output", call_id, output: item.output },
+	];
+}
 
 /** An output item as the next request takes it, or null for one it does not take. */
 function carried(item: Item): InputItem | null {
@@ -241,10 +272,11 @@ export async function readResponse(
 
 	function itemDone(item: Item): void {
 		const key = item.id ?? item.call_id;
-		const next = carried(item);
-		if (next && key && !kept.has(key)) {
+		const own = carried(item);
+		const next = own ? [own] : serviceCallCarried(item);
+		if (next.length && key && !kept.has(key)) {
 			kept.add(key);
-			read.items.push(next);
+			read.items.push(...next);
 		}
 		if (item.type === "function_call") call(item);
 		else if (item.type?.endsWith("_call")) serviceCall(item);

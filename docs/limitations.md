@@ -120,6 +120,12 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* The limits on a result (`maxOutputDocuments`, `maxOutputSizeInTokens`, a reranker threshold) are properties of a `retrieve` request, which the tool's caller does not write. The preview versions persist defaults for them on a base (`retrieveDefaults`, [Create a knowledge base](https://learn.microsoft.com/en-us/azure/search/agentic-retrieval-how-to-create-knowledge-base)); observed, the base's MCP endpoint returns the same result with and without them, on the generally available version and on the preview. On the generally available version one call returned up to ten passages; on a preview version one call with several query variants returned about ten times as much, enough for one answer to exceed a chat deployment's tokens-per-minute quota.
 - *What Agent on Azure does:* The tool is addressed on the generally available version (`KNOWLEDGE_BASE_MCP_API_VERSION`), the smaller of the two, and the base carries no `retrieveDefaults`. A turn that searches several times still spends each result's tokens against the chat deployment's quota: give `models.chat` the capacity for it ([configuration](configuration.md)), or keep `retrieval.tool` at `own`, whose search returns a bounded number of passages.
 
+**The service reads no knowledge-base result it is handed back as its own item.** A turn whose response searched and then called a control continues in a second response, and on a thread the service keeps nothing of (`store: false`) that response reads only its input.
+
+- *Whose:* The service, as observed.
+- *Evidence:* Given the first response's `mcp_call` items back, whole or trimmed, with or without the `mcp_list_tools` item, the request is accepted and the model answers that it found nothing. Given the same result as a function call and its output, it answers from it.
+- *What Agent on Azure does:* The turn carries each result of the knowledge base's tool to the next request, and into the thread's history, as a function call of the tool's name and its output ([events.ts](../platform/agent/src/foundry/turn/events.ts)).
+
 **The service searches as a person only when a person calls it.** The Agent Service names the caller to Azure AI Search; called by an application or a managed identity it names nobody, and the search returns only the documents open to everyone.
 
 - *Whose:* The service, as Microsoft Learn describes it and as observed.
