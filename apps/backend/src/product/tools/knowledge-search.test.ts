@@ -241,7 +241,7 @@ test("the knowledge base is handed to the Agent Service only on retrieval.tool f
 		const handed = await serviceKnowledgeBase();
 		// The sources under an answer, read from the tool's result as the service writes it.
 		expect(
-			handed?.sources?.(
+			await handed?.sources?.(
 				JSON.stringify({
 					documents: [
 						{ content: JSON.stringify({ documentId: "d1", title: "Depot" }) },
@@ -252,7 +252,7 @@ test("the knowledge base is handed to the Agent Service only on retrieval.tool f
 		expect(handed).toMatchObject({
 			replaces: "knowledgeSearch",
 			serverUrl:
-				"https://search.test/knowledgebases/chunks-kb/mcp?api-version=2026-11-01-preview",
+				"https://search.test/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
 			connection: "knowledge-base",
 			raiPolicy: "/subscriptions/s/raiPolicies/tool-results",
 		});

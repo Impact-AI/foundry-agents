@@ -239,6 +239,8 @@ export interface LiveVoiceTools {
 		name: string,
 		args: string,
 	): Promise<{ output: string; sources: DocumentSource[] }>;
+	/** The library documents a result of the service's own knowledge-base tool handed the model, when the session's version carries that tool: the session reports each such result as it arrives. Never throws. */
+	found?(output: string): Promise<DocumentSource[]>;
 }
 
 /**

@@ -75,6 +75,8 @@ const SERVICE_SEARCH: (typeof SERVER_TOOLS)[number] = {
 	key: KNOWLEDGE_SEARCH,
 	name: "the knowledge base search",
 	line: "the knowledge base: passages, each with its document's id, title and path. No media URL comes with them: a picture is shown by opening its document",
+	// A live session's result names each passage's document by title alone.
+	spokenLine: `the knowledge base: passages, each under its document's title. No document id and no media URL comes with them: to put a document up, call ${tick(SHOW_LIBRARY)} with its title, and open it from there`,
 };
 
 function searchRule(

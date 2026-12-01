@@ -26,7 +26,7 @@ const TOOL_POLICY = FAKE_RAI_POLICY.replace("default-indirect", "tool-results");
 const BASE: ServiceKnowledgeBase = {
 	replaces: SEARCH,
 	serverUrl:
-		"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-11-01-preview",
+		"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
 	connection: "knowledge-base",
 	raiPolicy: TOOL_POLICY,
 };

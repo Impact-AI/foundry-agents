@@ -1,5 +1,6 @@
 import {
 	currentTurn,
+	type DocumentSource,
 	productTool,
 	type ServiceKnowledgeBase,
 } from "@platform/agent";
@@ -15,7 +16,12 @@ import {
 } from "@platform/knowledge";
 import { z } from "zod";
 import { problems } from "../../problems";
-import { type LibrarySearch, searchLibrary, sourceOf } from "../library";
+import {
+	type LibrarySearch,
+	listLibrary,
+	searchLibrary,
+	sourceOf,
+} from "../library";
 import { SURFACES } from "../surfaces";
 
 export const KNOWLEDGE_SEARCH = "knowledgeSearch";
@@ -53,12 +59,28 @@ export async function serviceKnowledgeBase(): Promise<ServiceKnowledgeBase | nul
 		connection,
 		raiPolicy: envString("FOUNDRY_TOOL_RAI_POLICY"),
 		// The sources under the answer, from what the service's tool returned: the same chips the function's documents get.
-		sources: (output) =>
-			toolResultDocuments(output).map(({ documentId, title }) => ({
-				id: documentId,
-				title,
-			})),
+		sources: serviceSources,
 	};
+}
+
+/**
+ * The documents a result of the service's tool handed the model, as the
+ * chips under the answer. A typed turn's result names each by id. A live
+ * session's names it by title alone, so those are looked up in the
+ * library's catalogue as the person asking, which Azure AI Search trims to
+ * them: a title that is not theirs to read, or not there, gets no chip.
+ */
+async function serviceSources(output: string): Promise<DocumentSource[]> {
+	const named = toolResultDocuments(output);
+	const titled = named.filter((d) => d.documentId === null);
+	const catalogue = titled.length
+		? (await listLibrary(currentTurn().caller)).documents
+		: [];
+	return named.flatMap((d) => {
+		if (d.documentId !== null) return [{ id: d.documentId, title: d.title }];
+		const card = catalogue.find((c) => c.title === d.title);
+		return card ? [sourceOf(card)] : [];
+	});
 }
 
 const UNAVAILABLE =

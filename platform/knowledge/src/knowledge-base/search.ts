@@ -86,7 +86,8 @@ export function referencedChunks(body: unknown): KnowledgeBaseChunk[] {
 
 /** A document a passage of the base's own tool came from. */
 export interface ToolResultDocument {
-	documentId: string;
+	/** Null where the result names the document by its title alone. */
+	documentId: string | null;
 	title: string;
 }
 
@@ -95,10 +96,13 @@ export interface ToolResultDocument {
  * (`knowledge_base_retrieve`, when the Agent Service runs the search): the
  * Agent Service writes the tool's result as `{"documents": [{"content":
  * …}]}`, each `content` the passage's source data fields as JSON, which are
- * this index's hit fields (`knowledgeSourceDefinition`). Each document once,
- * in the order it first appears; a passage that names no document, and a
- * result of any other shape, yields nothing. Known from how the service
- * behaves: the shape is not a documented contract.
+ * this index's hit fields (`knowledgeSourceDefinition`). A live session is
+ * handed a bare list instead, `[{"ref_id": …, "title": …, "content": …}]`,
+ * the passage's words with its document's title and no id: such a passage
+ * names its document by the title alone. Each document once, in the order
+ * it first appears; a passage that names no document, and a result of any
+ * other shape, yields nothing. Known from how the service behaves: neither
+ * shape is a documented contract.
  */
 export function toolResultDocuments(output: unknown): ToolResultDocument[] {
 	let result: unknown = output;
@@ -121,11 +125,18 @@ export function toolResultDocuments(output: unknown): ToolResultDocument[] {
 			fields = typeof content === "string" ? JSON.parse(content) : null;
 		} catch {}
 		const id = fields?.documentId;
-		if (typeof id !== "string" || !id || found.has(id)) continue;
-		found.set(id, {
-			documentId: id,
-			title: typeof fields?.title === "string" ? fields.title : "",
-		});
+		if (typeof id === "string" && id) {
+			if (!found.has(id))
+				found.set(id, {
+					documentId: id,
+					title: typeof fields?.title === "string" ? fields.title : "",
+				});
+			continue;
+		}
+		const title = (passage as { title?: unknown } | null)?.title;
+		if (fields === null && typeof title === "string" && title)
+			if (!found.has(`title:${title}`))
+				found.set(`title:${title}`, { documentId: null, title });
 	}
 	return [...found.values()];
 }

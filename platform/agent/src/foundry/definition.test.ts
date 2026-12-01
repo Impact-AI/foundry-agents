@@ -50,7 +50,7 @@ test("a prompt agent's version carries the knowledge base as the service's mcp t
 	};
 	const base = {
 		serverUrl:
-			"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-11-01-preview",
+			"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
 		connection: "knowledge-base",
 	};
 	{

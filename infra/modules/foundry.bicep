@@ -120,7 +120,7 @@ resource knowledgeConnection 'Microsoft.CognitiveServices/accounts/projects/conn
   dependsOn: [searchConnection, insightsConnection]
   properties: {
     category: 'RemoteTool'
-    target: 'https://${search.name}.search.windows.net/knowledgebases/${knowledgeBase}/mcp?api-version=2026-11-01-preview'
+    target: 'https://${search.name}.search.windows.net/knowledgebases/${knowledgeBase}/mcp?api-version=2026-10-01'
     authType: 'ProjectManagedIdentity'
     isSharedToAll: true
     audience: 'https://search.azure.com/'

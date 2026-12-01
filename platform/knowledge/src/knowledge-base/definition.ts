@@ -159,14 +159,13 @@ export function knowledgeBaseUrl(): string {
  * The version the base's MCP endpoint is addressed on, by the agents' own
  * knowledge-base tool and by the project connection it runs under
  * (`infra/modules/foundry.bicep` writes the same address as the
- * connection's target). A preview, and the one Microsoft's guide for the
- * tool names: on it the tool's argument is `query_variants`, which is what
- * the Agent Service sends. The generally available version (`2026-10-01`)
- * names the argument `queries` and answers the service's call with an
- * error, which fails the whole response (`tool_user_error`). Known from
- * how the two services behave together.
+ * connection's target): the generally available one. Called straight, the
+ * endpoint names its argument `queries` on this version and
+ * `query_variants` on the previews; an agent is not affected, since the
+ * Agent Service lists the tool with `query_variants` and makes the call
+ * itself on either. Known from how the two services behave together.
  */
-export const KNOWLEDGE_BASE_MCP_API_VERSION = "2026-11-01-preview";
+export const KNOWLEDGE_BASE_MCP_API_VERSION = "2026-10-01";
 
 /** The base as an MCP server: what an agent's version names when the Agent Service runs the search (`retrieval.tool: "foundry"`). */
 export function knowledgeBaseMcpUrl(): string {

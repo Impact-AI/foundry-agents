@@ -88,7 +88,7 @@ import {
 	type SaidMessage,
 	type TurnRequest,
 } from "../turn/input";
-import type { TurnScope } from "../turn/scope";
+import { runInTurnScope, type TurnScope } from "../turn/scope";
 import { type ManagedVoiceModel, managedVoiceModel } from "../voice-models";
 import { Warmer } from "../warmup";
 import {
@@ -1270,10 +1270,22 @@ export class FoundryAgentHost implements AgentHost {
 	 */
 	private liveTools(
 		scope: TurnScope,
-		{ serverTools }: SessionTools,
+		{ serverTools, knowledgeBase }: SessionTools,
 		sessionId: string,
 	): LiveVoiceTools {
+		const sources = knowledgeBase?.sources;
 		return {
+			...(sources
+				? {
+						found: async (output) => {
+							try {
+								return await runInTurnScope(scope, () => sources(output));
+							} catch {
+								return [];
+							}
+						},
+					}
+				: {}),
 			inBrowser: (name) => this.controls.has(name),
 			onServer: (name) => Object.hasOwn(serverTools, name),
 			run: async (name, args) => {

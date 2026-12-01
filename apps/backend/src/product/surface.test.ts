@@ -108,7 +108,11 @@ test("while the Agent Service runs the knowledge search, the block names it in w
 		expect(handed).toContain(
 			"your first act is a search of the knowledge base",
 		);
-		expect(handed).toContain("No media URL comes with them");
+		expect(handed).toContain(
+			channel === "spoken"
+				? "No document id and no media URL comes with them"
+				: "No media URL comes with them",
+		);
 		expect(handed).not.toContain("media URLs");
 		// Everything else is the turn's as before.
 		expect(named(handed)).toContain(LOOKUP_RECORD);

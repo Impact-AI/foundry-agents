@@ -94,8 +94,8 @@ export interface ServiceKnowledgeBase {
 	connection: string;
 	/** The guardrail a voice agent's toolbox screens the tool's results with; none: unscreened. */
 	raiPolicy?: string;
-	/** The library documents one result of the tool handed the model, read from the result as the service wrote it, for the sources under the answer. None: the answer names none. */
-	sources?(output: string): DocumentSource[];
+	/** The library documents one result of the tool handed the model, read from the result as the service wrote it, for the sources under the answer; asked inside the turn's scope, so `currentTurn()` answers. None: the answer names none. */
+	sources?(output: string): DocumentSource[] | Promise<DocumentSource[]>;
 }
 
 export interface AgentProduct {
