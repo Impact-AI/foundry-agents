@@ -93,10 +93,10 @@ test("the base is written, and asked, on the preview that takes its model and it
 	);
 });
 
-test("the base's MCP endpoint, which the agents' own tool and the project connection name, is on the generally available version", () => {
-	expect(KNOWLEDGE_BASE_MCP_API_VERSION).toBe("2026-10-01");
+test("the base's MCP endpoint, which the agents' own tool and the project connection name, is on the preview whose argument the Agent Service sends", () => {
+	expect(KNOWLEDGE_BASE_MCP_API_VERSION).toBe("2026-11-01-preview");
 	expect(knowledgeBaseMcpUrl()).toBe(
-		"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
+		"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-11-01-preview",
 	);
 });
 

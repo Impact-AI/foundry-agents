@@ -252,7 +252,7 @@ test("the knowledge base is handed to the Agent Service only on retrieval.tool f
 		expect(handed).toMatchObject({
 			replaces: "knowledgeSearch",
 			serverUrl:
-				"https://search.test/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
+				"https://search.test/knowledgebases/chunks-kb/mcp?api-version=2026-11-01-preview",
 			connection: "knowledge-base",
 			raiPolicy: "/subscriptions/s/raiPolicies/tool-results",
 		});

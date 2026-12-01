@@ -479,7 +479,7 @@ test("the agent step makes the toolbox and both agents' versions for the route r
 				{
 					type: "mcp",
 					server_url:
-						"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
+						"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-11-01-preview",
 					project_connection_id: "knowledge-base",
 				},
 			],
