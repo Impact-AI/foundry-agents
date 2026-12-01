@@ -259,7 +259,7 @@ Container Apps picks up a changed Key Vault secret on its own within about 30 mi
 [Cost](cost.md) gives list prices and a worked estimate. On a deployment, check the figures it assumes:
 
 - **Tokens per typed turn.** Every model call writes an `llm_usage` line with its `kind`, model, and input, cached and output tokens; the query *Tokens per model deployment, per hour* in [monitoring](#monitoring) sums them.
-- **Tokens per voice minute.** A live session's line (`kind` voice) carries only each response's total input and output tokens, not the audio, text and cached split the meters bill, so measure voice from the bill. Hold a timed session on a deployment nobody else uses, then read the next day's quantities per meter in Cost Management (or the voice agent's traces, which carry estimated-cost attributes) and divide by the minutes. The same bill shows which Voice Live Speech meter applies.
+- **Tokens per voice minute.** A live session's line (`kind` voice) carries each response's input and output tokens, and the cached input when the service reports it, but not the audio and text split the meters bill, so measure voice from the bill. Hold a timed session on a deployment nobody else uses, then read the next day's quantities per meter in Cost Management (or the voice agent's traces, which carry estimated-cost attributes) and divide by the minutes. The same bill shows which Voice Live Speech meter applies.
 - **The Agent Service's Cosmos DB throughput.** `az cosmosdb sql container throughput show` on the `enterprise_memory` containers says whether the service set standard or autoscale throughput.
 - **Memory meters.** In demo mode, look on the bill for the Foundry Agents memory meters [cost](cost.md#memorys-cost) lists.
 

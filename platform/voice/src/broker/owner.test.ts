@@ -55,3 +55,43 @@ test("audio without a response id, before any response or after the last one is 
 		quiet.mockRestore();
 	}
 });
+
+test("a response's usage line carries the cached split the service reported, and nulls where it reported none", () => {
+	const log = spyOn(console, "log").mockImplementation(() => {});
+	try {
+		const o = owner();
+		const finish = (id: string, usage: unknown) => {
+			o.observe(created(id));
+			o.observe({
+				type: "response.done",
+				response: { id, status: "completed", usage },
+			} as unknown as ServerEvent);
+		};
+		finish("resp_cached", {
+			input_tokens: 2_000,
+			output_tokens: 40,
+			total_tokens: 2_040,
+			input_token_details: { cached_tokens: 1_536, cache_write_tokens: 64 },
+		});
+		finish("resp_plain", { input_tokens: 300, output_tokens: 20 });
+		const lines = log.mock.calls.flatMap((call: unknown[]) => {
+			try {
+				const line = JSON.parse(String(call[0])) as Record<string, unknown>;
+				return line.evt === "llm_usage" ? [line] : [];
+			} catch {
+				return [];
+			}
+		});
+		expect(lines).toMatchObject([
+			{
+				kind: "voice",
+				inputTokens: 2_000,
+				cachedInputTokens: 1_536,
+				cacheWriteTokens: 64,
+			},
+			{ kind: "voice", cachedInputTokens: null, cacheWriteTokens: null },
+		]);
+	} finally {
+		log.mockRestore();
+	}
+});
