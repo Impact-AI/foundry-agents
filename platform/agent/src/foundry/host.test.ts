@@ -1173,8 +1173,9 @@ t(
 			expect(oneNote).toContain("atlas");
 			expect(oneNote).not.toContain("I keep bees.");
 			expect(twoNote).toContain("globe");
-			expect(twoNote).toContain("<person_memory>");
-			expect(twoNote).toContain("I keep bees.");
+			// What is remembered rides in the instructions as the thread's first turn read it, though memory has learned since.
+			expect(twoNote).not.toContain("<person_memory>");
+			expect(twoNote).not.toContain("I keep bees.");
 			for (const text of [oneNote, twoNote])
 				expect(text.slice(text.indexOf("</person_language>"))).toBe(
 					"</person_language>\n</personalization>",

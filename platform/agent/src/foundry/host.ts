@@ -1,4 +1,4 @@
-import { type ConfigKey, envString } from "@platform/config";
+import { type ConfigKey, envString, reportFailure } from "@platform/config";
 import { runInUsageScope } from "@platform/observability";
 import type { ReplyChannel, SystemPromptParts } from "@platform/prompt";
 import {
@@ -106,9 +106,12 @@ import {
 } from "./definition";
 import { eraseResource } from "./erase";
 import { boundHistory, HistoryItemTooLarge, removeHistoryOf } from "./history";
+import { chooseMemory, type MemorySnapshot } from "./memory-snapshot";
 import { openThread } from "./open-thread";
 import { spokenRecord } from "./spoken";
 import {
+	clearMemorySnapshots,
+	keepThreadWindow,
 	listThreadDocuments,
 	nameUntitledThread,
 	readThreadDocument,
@@ -551,6 +554,8 @@ export class FoundryAgentHost implements AgentHost {
 				liveContext: input.liveContext ?? [],
 				caller: input.caller ?? null,
 			};
+			// What is remembered as the thread's window holds it, the snapshot taken again where the window starts.
+			let snapshot: MemorySnapshot | undefined;
 			const { parts, turn, gating } = await composeTurnPrompt(
 				this.product,
 				this.prompt,
@@ -559,7 +564,26 @@ export class FoundryAgentHost implements AgentHost {
 					withheld: (await webSearchAvailable(scope.caller))
 						? []
 						: [WEB_SEARCH],
+					memory: (fresh) => {
+						const chosen = chooseMemory(opened.thread.memory, fresh, {
+							started: opened.prepared.windowStart !== undefined,
+							store: this.history.for(opened.thread).kind,
+						});
+						snapshot = chosen.snapshot;
+						return chosen.block;
+					},
 				},
+			);
+			// Not kept costs the cache, never the turn: the next turn cuts, or snapshots, again.
+			await keepThreadWindow(input.resourceId, input.threadId, {
+				historyStart: opened.prepared.windowStart,
+				memory: snapshot,
+			}).catch((err: unknown) =>
+				reportFailure(
+					"agent",
+					"where a thread's window starts was not kept",
+					err,
+				),
 			);
 			const serverTools = await this.turnTools(turn, gating.skillsEnabled);
 			const definition = await this.definitionFor(
@@ -960,20 +984,42 @@ export class FoundryAgentHost implements AgentHost {
 		return this.memory.read(resourceId);
 	}
 
-	updateMemoryItem(
+	async updateMemoryItem(
 		resourceId: string,
 		itemId: string,
 		content: string,
 	): Promise<MemoryItem | null> {
-		return this.memory.update(resourceId, itemId, content);
+		const updated = await this.memory.update(resourceId, itemId, content);
+		if (updated) await this.memoryEdited(resourceId);
+		return updated;
 	}
 
-	removeMemoryItem(resourceId: string, itemId: string): Promise<boolean> {
-		return this.memory.remove(resourceId, itemId);
+	async removeMemoryItem(resourceId: string, itemId: string): Promise<boolean> {
+		const removed = await this.memory.remove(resourceId, itemId);
+		if (removed) await this.memoryEdited(resourceId);
+		return removed;
 	}
 
-	forgetMemory(resourceId: string): Promise<boolean> {
-		return this.memory.forget(resourceId);
+	async forgetMemory(resourceId: string): Promise<boolean> {
+		const forgot = await this.memory.forget(resourceId);
+		if (forgot) await this.memoryEdited(resourceId);
+		return forgot;
+	}
+
+	/**
+	 * The person changed what is remembered: every thread's snapshot of it
+	 * cleared, so their next turn anywhere reads it afresh. Never throws: the
+	 * edit is made, and a snapshot left behind still stands only while every
+	 * statement it was taken from is remembered (`memory-snapshot.ts`).
+	 */
+	private async memoryEdited(resourceId: string): Promise<void> {
+		await clearMemorySnapshots(resourceId).catch((err: unknown) =>
+			reportFailure(
+				"agent",
+				"a thread's memory snapshot was not cleared after an edit",
+				err,
+			),
+		);
 	}
 
 	personChanged(resourceId: string): Promise<void> {

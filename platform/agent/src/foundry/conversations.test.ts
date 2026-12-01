@@ -208,6 +208,63 @@ t(
 );
 
 t(
+	"what is remembered is the thread's snapshot: the same part three while memory learns, taken again on a new UTC day",
+	async () => {
+		const threadId = "thread-snapshot";
+		const told = () =>
+			String(
+				(fake.turns().at(-1)?.body.structured_inputs as Record<string, unknown>)
+					?.personalization,
+			);
+		factory.extractor.extract((messages, kept) => [
+			...new Set([
+				...messages
+					.filter((m) => m.startsWith("user: "))
+					.map((m) => m.slice("user: ".length)),
+				...kept,
+			]),
+		]);
+		try {
+			await run(turn(threadId, "I keep bees."));
+			await factory.settled?.();
+			const first = told();
+			expect(first).not.toContain("I keep bees.");
+			// The snapshot is what the first turn read, and what it sent.
+			const taken = (await document(threadId)).memory?.block;
+			expect(taken).toContain("<person_memory>");
+			expect(first).toContain(taken ?? "-");
+			await run(turn(threadId, "I sail."));
+			await factory.settled?.();
+			expect(told()).toBe(first);
+			// Taken yesterday: the date line in the same instructions moved today, and the snapshot with it.
+			const { memory } = await document(threadId);
+			await cosmosDatabase()
+				.container("threads")
+				.patch(threadId, me, [
+					{
+						op: "set",
+						path: "/memory",
+						value: {
+							...memory,
+							at: new Date(Date.now() - 86_400_000).toISOString(),
+						},
+					},
+				]);
+			await run(turn(threadId, "And the maps?"));
+			expect(told()).toContain("I keep bees.");
+			expect(told()).toContain("I sail.");
+			expect((await document(threadId)).memory?.at.slice(0, 10)).toBe(
+				new Date().toISOString().slice(0, 10),
+			);
+		} finally {
+			factory.extractor.extract((_, kept) => [
+				...new Set([...kept, REMEMBERED]),
+			]);
+		}
+	},
+);
+
+t(
 	"the thread reads back from its conversation, each message with the time the document kept for it, and pages back to its first",
 	async () => {
 		for (const said of ["One.", "Two.", "Three."])

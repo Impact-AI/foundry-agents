@@ -15,7 +15,7 @@ import type {
 	TurnShape,
 } from "../history/interface";
 import type { AgentSettings } from "../settings";
-import { markBlocked, setHistoryStart, touchThread } from "./threads";
+import { markBlocked, touchThread } from "./threads";
 import {
 	asInput,
 	isShown,
@@ -384,16 +384,11 @@ export function ownHistoryStore(): HistoryStore {
 				bound,
 				thread.historyStart,
 			);
-			if (given.start !== undefined && given.start !== thread.historyStart)
-				// Kept only when it moves. Not kept costs the cache, never the turn: the next turn cuts again.
-				await setHistoryStart(thread.resourceId, thread.id, given.start).catch(
-					(err: unknown) =>
-						reportFailure(
-							"agent",
-							"where a thread's history starts was not kept",
-							err,
-						),
-				);
+			// Kept by the host only when it moves, with the memory snapshot the cut refreshes (`keepThreadWindow`).
+			const windowStart =
+				given.start !== undefined && given.start !== thread.historyStart
+					? given.start
+					: undefined;
 			const history = given.items.map(asInput);
 			const window = {
 				items: given.items.length,
@@ -410,6 +405,7 @@ export function ownHistoryStore(): HistoryStore {
 					shape: STATELESS,
 					pictures: false,
 					window,
+					windowStart,
 				};
 			// Read after the history: the closing outputs answer calls it holds.
 			const closing = notAnswered(
@@ -422,6 +418,7 @@ export function ownHistoryStore(): HistoryStore {
 				shape: STATELESS,
 				pictures: kept.length < turn.said.length,
 				window,
+				windowStart,
 			};
 		},
 

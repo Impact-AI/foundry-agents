@@ -94,6 +94,8 @@ export interface PreparedTurn {
 	pictures: boolean;
 	/** How much of the thread's history the turn was given, for its telemetry; absent on a store that bounds nothing itself. */
 	window?: HistoryWindow;
+	/** Where the thread's history starts from this turn on, when the turn moved it (a cut): the host keeps it on the thread document. Absent while the start holds, and on a store that does not cut. */
+	windowStart?: number;
 }
 
 /** The history a turn was given: its items, their characters as JSON, and whether older ones were left out. */

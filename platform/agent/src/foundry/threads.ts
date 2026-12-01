@@ -12,6 +12,7 @@ import {
 } from "../contract/host";
 import type { ConversationRecord, ThreadHistory } from "../history/interface";
 import type { ConversationStamp } from "../person/caches";
+import type { MemorySnapshot } from "./memory-snapshot";
 import type { ItemTime } from "./turn/input";
 
 /**
@@ -57,6 +58,8 @@ export interface ThreadDocument extends CosmosDocument, ThreadHistory {
 	title: string;
 	createdAt: string;
 	updatedAt: string;
+	/** What is remembered as the thread's typed turns send it (`memory-snapshot.ts`); null once an edit of the person's cleared it. Personal data: it goes with the document. */
+	memory?: MemorySnapshot | null;
 }
 
 const threads = () => cosmosDatabase().container(THREADS.name);
@@ -204,15 +207,54 @@ export async function touchThread(
 	]);
 }
 
-/** Where the own store's turns start reading the thread from now (`ThreadHistory.historyStart`). */
-export async function setHistoryStart(
+/**
+ * Where the thread's window starts now, in one patch: the own store's
+ * history start when the turn moved it (`ThreadHistory.historyStart`), and
+ * the memory snapshot the turn took (`memory-snapshot.ts`).
+ */
+export async function keepThreadWindow(
 	resourceId: string,
 	threadId: string,
-	seq: number,
+	window: { historyStart?: number; memory?: MemorySnapshot },
 ): Promise<void> {
-	await threads().patch(threadId, resourceId, [
-		{ op: "set", path: "/historyStart", value: seq },
-	]);
+	const operations = [
+		...(window.historyStart !== undefined
+			? [
+					{
+						op: "set" as const,
+						path: "/historyStart",
+						value: window.historyStart,
+					},
+				]
+			: []),
+		...(window.memory
+			? [{ op: "set" as const, path: "/memory", value: window.memory }]
+			: []),
+	];
+	if (operations.length)
+		await threads().patch(threadId, resourceId, operations);
+}
+
+/**
+ * The memory snapshot cleared on every thread of the person's that holds
+ * one: what they removed, corrected or forgot is not sent again, and what
+ * they wrote reaches their next turn on any thread. One page of the index
+ * at a time; a thread gone meanwhile is nothing to clear.
+ */
+export async function clearMemorySnapshots(resourceId: string): Promise<void> {
+	let cursor: string | undefined;
+	do {
+		const page = await listThreadDocuments(resourceId, {
+			cursor,
+			limit: THREAD_PAGE_MAX,
+		});
+		for (const document of page.documents)
+			if (document.memory)
+				await threads().patch(document.id, resourceId, [
+					{ op: "set", path: "/memory", value: null },
+				]);
+		cursor = page.next ?? undefined;
+	} while (cursor);
 }
 
 /**

@@ -53,6 +53,7 @@ export async function readPersonBlocks(
 	resourceId: string | null,
 	threadId: string | null,
 	channel: ReplyChannel,
+	sent?: MemoryChoice,
 ): Promise<PersonBlocks> {
 	const [person, memory, lastConversationAt, settings] = await Promise.all([
 		readPerson(resourceId, deps.caches.person),
@@ -65,15 +66,28 @@ export async function readPersonBlocks(
 		),
 		agentSettings(),
 	]);
+	const block = memory
+		? renderMemoryBlock(memory, settings.memory.maxChars)
+		: null;
 	return {
 		identity: renderIdentityBlock(person.identity),
 		// What they stated before what is remembered, so where the two
 		// disagree the agent meets their own words first.
 		dossier: renderDossierBlock(person.dossier, channel),
-		memory: memory ? renderMemoryBlock(memory, settings.memory.maxChars) : null,
+		memory: sent ? sent({ statements: memory, block }) : block,
 		lastConversationAt,
 	};
 }
+
+/**
+ * What a turn sends of what is remembered, given what was read just now: a
+ * typed turn's thread snapshot while it stands (`foundry/memory-snapshot.ts`).
+ * Without one, the block read now.
+ */
+export type MemoryChoice = (fresh: {
+	statements: readonly string[] | null;
+	block: string | null;
+}) => string | null;
 
 /** One turn's prompt, split where an agent version ends, with the shape of turn and the switches its tools are drawn by. */
 export interface TurnPrompt {
@@ -88,14 +102,24 @@ export async function composeTurnPrompt(
 	product: AgentProduct,
 	deps: PromptDeps,
 	scope: TurnScope,
-	options: { channel?: ReplyChannel; withheld?: readonly string[] } = {},
+	options: {
+		channel?: ReplyChannel;
+		withheld?: readonly string[];
+		memory?: MemoryChoice;
+	} = {},
 ): Promise<TurnPrompt> {
 	const channel = options.channel ?? "written";
 	const [persona, guardrails, gating, person] = await Promise.all([
 		product.persona(),
 		product.guardrails(channel),
 		deps.gating.read(),
-		readPersonBlocks(deps, scope.resourceId, scope.threadId, channel),
+		readPersonBlocks(
+			deps,
+			scope.resourceId,
+			scope.threadId,
+			channel,
+			options.memory,
+		),
 	]);
 	// A tool withheld from this turn is gone from its version and its words alike.
 	const withheld = options.withheld ?? [];

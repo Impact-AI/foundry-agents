@@ -208,13 +208,13 @@ test("part three splits into what holds for a thread, in the instructions, and w
 			personalization: { today, ...blocks, ...changed },
 		});
 	const { personalization, stable, volatile } = turn("2026-10-20");
-	const thread = ["person_identity", "person_dossier", "2 days ago"];
-	const perTurn = [
-		"TODAY IS 2026-10-20",
+	const thread = [
+		"person_identity",
+		"person_dossier",
 		"person_memory",
-		"live_ui_context",
-		"person_language",
+		"2 days ago",
 	];
+	const perTurn = ["TODAY IS 2026-10-20", "live_ui_context", "person_language"];
 	for (const marker of thread) {
 		expect(stable, marker).toContain(marker);
 		expect(volatile, marker).not.toContain(marker);
@@ -243,7 +243,6 @@ test("part three splits into what holds for a thread, in the instructions, and w
 	);
 	// What changes per turn leaves the instructions' half alone.
 	const next = turn("2026-10-20", {
-		memory: "<person_memory>q</person_memory>",
 		liveContext: "<live_ui_context>y</live_ui_context>",
 		language: "<person_language>de</person_language>",
 	});

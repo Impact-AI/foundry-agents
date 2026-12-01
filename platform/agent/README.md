@@ -334,6 +334,16 @@ run here, and their outputs are the next step's input.
   handed to memory. On the service's conversations, which keep a response's
   input, part three goes whole in the instructions, so nothing that changes
   per turn is written into a conversation.
+- What is remembered rides in the instructions as the thread's snapshot of it
+  (`foundry/memory-snapshot.ts`), kept on the thread's document: taken on the
+  thread's first turn and wherever the own store's history start moves (in the
+  same patch), and on the service's conversations on the first turn of each
+  UTC day, when the date line beside it changes anyway. Memory is still read
+  every turn; a snapshot holding a statement no longer remembered is taken
+  again, and an edit of the person's clears every thread's snapshot, so what
+  they remove, correct or forget is never sent again. A snapshot that cannot
+  be read or kept falls back to the fresh read, and never fails the turn. A
+  live session reads memory when it opens, which is a snapshot already.
 
 `events` reads the stream: text, reasoning by summary part, calls, the web
 search's calls and citations, and the ends a response can have.

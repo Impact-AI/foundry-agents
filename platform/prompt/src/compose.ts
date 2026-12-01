@@ -134,13 +134,14 @@ export function escapeTemplate(text: string): string {
  *
  * Part three also comes split by how long its blocks hold, for a turn whose
  * model caches its prompt by exact prefix. `stable` holds for the life of a
- * thread — who they are, what they wrote, when they last talked before it —
+ * thread's window — who they are, what they wrote, what is remembered (as
+ * the thread's snapshot of it holds it), when they last talked before it —
  * and fills the instructions in place of the whole. `volatile` is what can
- * change from one turn to the next — the date, what is remembered, the
- * thread's tail, the screen, and the language last, so it still closes the
- * prompt and outranks every English block before it — and rides as a note
- * after the person's latest message, so the prefix the model caches
- * (instructions, history, their message) never holds it.
+ * change from one turn to the next — the date, the thread's tail, the
+ * screen, and the language last, so it still closes the prompt and outranks
+ * every English block before it — and rides as a note after the person's
+ * latest message, so the prefix the model caches (instructions, history,
+ * their message) never holds it.
  */
 export interface SystemPromptParts {
 	fixed: string;
@@ -185,11 +186,12 @@ export function composeSystemPromptParts(
 	};
 }
 
-/** Part three's blocks that hold for the life of a thread, in the whole's order. */
+/** Part three's blocks that hold for the life of a thread's window, in the whole's order: what is remembered holds as a typed turn's thread snapshots it. */
 function stableBlocks(p: PersonalizationInput): (string | null | undefined)[] {
 	return [
 		p.identity,
 		p.dossier,
+		p.memory,
 		renderLastConversationBlock(p.lastConversationAt, p.today),
 	];
 }
@@ -200,7 +202,6 @@ function volatileBlocks(
 ): (string | null | undefined)[] {
 	return [
 		p.today ? todayLine(p.today, p.todayNote) : null,
-		p.memory,
 		p.recentConversation,
 		p.liveContext,
 		p.language,
