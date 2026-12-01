@@ -95,12 +95,13 @@ try {
 	# what people meet without the consent. Every failure is caught here, and
 	# the caller takes none from it: what could not be done is said with the
 	# steps by hand, and the script goes on.
-	function Set-DelegatedPermission([string] $uri, [string] $apiName, [string] $purpose, [string] $heading, [string] $without) {
+	function Set-DelegatedPermission([string] $uri, [string] $apiName, [string] $purpose, [string] $heading, [string] $without, [string] $known = '') {
 		$api = ''
 		$has = $false
 		$fresh = $false
 		try {
 			$api = Invoke-Az ad sp list --filter "servicePrincipalNames/any(n:n eq '$uri')" --query '[0].appId' -o tsv
+			if (-not $api -and $known) { $api = Invoke-Az ad sp show --id $known --query appId -o tsv }
 			$scope = if ($api) { Invoke-Az ad sp show --id $api --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv } else { '' }
 			if ($scope) {
 				$held = @(Invoke-Az ad app show --id $app --query "requiredResourceAccess[?resourceAppId=='$api'].resourceAccess[].id" -o tsv)
@@ -135,6 +136,8 @@ try {
 			} catch { Write-Warning $_ }
 		}
 		$permission = if ($has) { "is on the registration $name" } else { "could not be added to the registration $name" }
+		# The by-hand steps name the API by its application id too, where it is known.
+		$fallback = if ($known) { "`n  [ -n `"`$api`" ] || api=$known" } else { '' }
 		$consent = if ($has) { 'was not granted' } else { 'was not attempted' }
 		Write-Warning @"
 entra: admin consent for $purpose is not in
@@ -151,7 +154,7 @@ By hand, as someone who may consent (docs/deployment.md,
 API permissions -> Add a permission -> APIs my organization uses ->
 $apiName -> Delegated permissions -> user_impersonation, then Grant
 admin consent; or
-  api="`$(az ad sp list --filter "servicePrincipalNames/any(n:n eq '$uri')" --query "[0].appId" -o tsv)"
+  api="`$(az ad sp list --filter "servicePrincipalNames/any(n:n eq '$uri')" --query "[0].appId" -o tsv)"$fallback
   scope="`$(az ad sp show --id "`$api" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"
   az ad app permission add --id $app --api "`$api" --api-permissions "`$scope=Scope"
   az ad app permission admin-consent --id $app
@@ -168,9 +171,14 @@ admin consent; or
 				'Without consent, each person is asked to consent at their next sign-in where the tenant lets people consent for themselves; where it does not, their sign-in fails with AADSTS65001.'
 		}
 		if ("$($env:RETRIEVAL_TOOL)" -ceq 'foundry') {
-			Set-DelegatedPermission 'https://ai.azure.com' 'the Foundry API (https://ai.azure.com)' `
+			# The API that issues tokens for https://ai.azure.com, by its application
+			# id: Azure Machine Learning Services, Microsoft's own, the same in every
+			# tenant. A tenant's service principal for it can list only its older
+			# names, so the lookup by the URI finds none there.
+			Set-DelegatedPermission 'https://ai.azure.com' 'Azure Machine Learning Services' `
 				'the Foundry project (RETRIEVAL_TOOL)' 'Letting the Agent Service search as the person' `
-				'Without consent the identity provider issues nobody a token for the Foundry project (AADSTS65001), and every turn and live session is refused (foundry_token_missing).'
+				'Without consent the identity provider issues nobody a token for the Foundry project (AADSTS65001), and every turn and live session is refused (foundry_token_missing).' `
+				'18a66f5f-dbdf-4c17-9dd7-1634712a9cbe'
 		}
 	}
 

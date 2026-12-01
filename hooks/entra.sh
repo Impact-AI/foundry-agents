@@ -138,13 +138,17 @@ ensure_redirect() {
 # A delegated permission, user_impersonation, on one of Microsoft's APIs, on
 # the registration and consented for the tenant: $1 the API's application ID
 # URI, $2 its name, $3 what asks for it, $4 the heading in docs/deployment.md,
-# $5 what people meet without the consent. Every answer is checked where it
+# $5 what people meet without the consent, $6 the API's application id where
+# a tenant's service principal for it does not carry the URI among its names
+# and so is not found by it. Every answer is checked where it
 # is asked, and the caller takes no failure from it: what could not be done
 # is said with the steps by hand, and the script goes on.
 delegated_permission() {
-	local uri="$1" api_name="$2" purpose="$3" heading="$4" without="$5"
+	local uri="$1" api_name="$2" purpose="$3" heading="$4" without="$5" known="${6:-}"
 	local api="" scope="" held="" resource="" granted="" has="" fresh=""
 	api="$(az ad sp list --filter "servicePrincipalNames/any(n:n eq '$uri')" --query "[0].appId" -o tsv)" || api=""
+	[ -n "$api" ] || [ -z "$known" ] ||
+		api="$(az ad sp show --id "$known" --query appId -o tsv)" || api=""
 	[ -z "$api" ] ||
 		scope="$(az ad sp show --id "$api" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)" || scope=""
 	if [ -n "$scope" ] &&
@@ -175,6 +179,9 @@ delegated_permission() {
 	local permission="is on the registration $name" consent="was not granted"
 	[ -n "$has" ] || permission="could not be added to the registration $name"
 	[ -n "$has" ] || consent="was not attempted"
+	# The by-hand steps name the API by its application id too, where it is known.
+	local fallback=""
+	[ -z "$known" ] || fallback=$'\n'"  [ -n \"\$api\" ] || api=$known"
 	cat >&2 <<EOF
 entra: admin consent for $purpose is not in
 place, and the deployment carries on. The delegated permission
@@ -190,12 +197,18 @@ By hand, as someone who may consent (docs/deployment.md,
 API permissions -> Add a permission -> APIs my organization uses ->
 $api_name -> Delegated permissions -> user_impersonation, then Grant
 admin consent; or
-  api="\$(az ad sp list --filter "servicePrincipalNames/any(n:n eq '$uri')" --query "[0].appId" -o tsv)"
+  api="\$(az ad sp list --filter "servicePrincipalNames/any(n:n eq '$uri')" --query "[0].appId" -o tsv)"$fallback
   scope="\$(az ad sp show --id "\$api" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"
   az ad app permission add --id $app --api "\$api" --api-permissions "\$scope=Scope"
   az ad app permission admin-consent --id $app
 EOF
 }
+
+# The API that issues tokens for https://ai.azure.com, by its application id:
+# Azure Machine Learning Services, Microsoft's own, the same in every tenant.
+# A tenant's service principal for it can list only its older names, so the
+# lookup by the URI finds none there.
+foundry_api="18a66f5f-dbdf-4c17-9dd7-1634712a9cbe"
 
 # The permissions the environment asks the registration to carry: Azure AI
 # Search's with AUTH_SEARCH_PERMISSIONS on, and the Foundry API's with
@@ -206,9 +219,10 @@ delegated_permissions() {
 			"Azure AI Search (AUTH_SEARCH_PERMISSIONS)" "Letting Azure AI Search enforce readers" \
 			"Without consent, each person is asked to consent at their next sign-in where the tenant lets people consent for themselves; where it does not, their sign-in fails with AADSTS65001." || true
 	[ "${RETRIEVAL_TOOL:-}" != "foundry" ] ||
-		delegated_permission "https://ai.azure.com" "the Foundry API (https://ai.azure.com)" \
+		delegated_permission "https://ai.azure.com" "Azure Machine Learning Services" \
 			"the Foundry project (RETRIEVAL_TOOL)" "Letting the Agent Service search as the person" \
-			"Without consent the identity provider issues nobody a token for the Foundry project (AADSTS65001), and every turn and live session is refused (foundry_token_missing)." || true
+			"Without consent the identity provider issues nobody a token for the Foundry project (AADSTS65001), and every turn and live session is refused (foundry_token_missing)." \
+			"$foundry_api" || true
 }
 
 if [ "$mode" = "redirect" ]; then

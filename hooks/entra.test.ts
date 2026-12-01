@@ -46,6 +46,8 @@ type Tenant = {
 		assigned?: string[];
 	};
 	refuse?: string;
+	/** The tenant's service principal for the Foundry API does not carry https://ai.azure.com among its names. */
+	foundryByIdOnly?: boolean;
 	/** Azure AI Search's delegated permission, as the tenant holds it. */
 	search?: {
 		/** The tenant has no service principal for Azure AI Search. */
@@ -93,7 +95,9 @@ echo "$line" >> "${calls}"
 case "$*" in
 ${tenant.refuse ? `*"${tenant.refuse}"*) echo "ERROR: Insufficient privileges to complete the operation." >&2; exit 1 ;;` : ""}
 *"--query user.type"*) echo ${tenant.userType ?? "user"} ;;
+"ad sp list"*"https://ai.azure.com"*) ${tenant.foundryByIdOnly ? ":" : "echo search-app"} ;;
 "ad sp list"*) ${tenant.search?.absent ? ":" : "echo search-app"} ;;
+"ad sp show --id 18a66f5f-dbdf-4c17-9dd7-1634712a9cbe --query appId"*) echo search-app ;;
 "ad sp show --id search-app --query oauth2PermissionScopes"*) echo scope-1 ;;
 "ad sp show --id search-app --query id"*) echo search-sp ;;
 *"--query requiredResourceAccess"*) ${tenant.search?.held ? "echo scope-1" : ":"} ;;
@@ -528,7 +532,7 @@ const searchCalls = (app: string, filter = SEARCH_FILTER) => ({
 });
 const permission = (calls: string[]) =>
 	calls.filter((c) =>
-		/^ad (sp list|sp show --id search-app|app permission)|requiredResourceAccess/.test(
+		/^ad (sp list|sp show --id (search-app|18a66f5f)|app permission)|requiredResourceAccess/.test(
 			c,
 		),
 	);
@@ -715,7 +719,7 @@ eachTwin(
 			foundry.consent,
 		]);
 		expect(both.said).toContain(
-			"granted admin consent for user_impersonation on the Foundry API (https://ai.azure.com)",
+			"granted admin consent for user_impersonation on Azure Machine Learning Services",
 		);
 
 		// Without the Search switch the Foundry permission is still asked for.
@@ -772,11 +776,44 @@ eachTwin(
 			"entra: admin consent for the Foundry project (RETRIEVAL_TOOL) is not in\nplace",
 		);
 		expect(said).toContain(
-			"the Foundry API (https://ai.azure.com) is on the registration env-1-sign-in,\nand admin consent was not granted",
+			"Azure Machine Learning Services is on the registration env-1-sign-in,\nand admin consent was not granted",
 		);
 		expect(said).toContain("foundry_token_missing");
 		expect(said).toContain("Letting the Agent Service search as the person");
 		expectStepsByHand(said, "app-1", FOUNDRY_FILTER);
+		expect(said).toContain(
+			'[ -n "$api" ] || api=18a66f5f-dbdf-4c17-9dd7-1634712a9cbe',
+		);
+	},
+);
+
+eachTwin(
+	"where the tenant's service principal for the Foundry API does not carry the URI, the API is found by its application id and the permission and consent follow",
+	(shell) => {
+		const { exitCode, calls, said } = run(
+			shell,
+			{
+				...ENTRA,
+				AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
+				RETRIEVAL_TOOL: "foundry",
+			},
+			"redirect",
+			{
+				existing: { owned: true, roles: [], redirectUris: [CALLBACK] },
+				foundryByIdOnly: true,
+			},
+		);
+		const foundry = searchCalls("app-1", FOUNDRY_FILTER);
+		expect(exitCode).toBe(0);
+		expect(permission(calls)).toEqual([
+			foundry.lookup[0],
+			"ad sp show --id 18a66f5f-dbdf-4c17-9dd7-1634712a9cbe --query appId -o tsv",
+			...foundry.lookup.slice(1),
+			foundry.add,
+			...foundry.grants,
+			foundry.consent,
+		]);
+		expect(said).toContain("granted admin consent");
 	},
 );
 
