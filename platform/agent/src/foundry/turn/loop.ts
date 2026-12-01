@@ -77,6 +77,8 @@ export interface LoopContext {
 	signal?: AbortSignal;
 	/** The person's own bearer for the project, when the turn's knowledge search is the service's tool: every response is then asked as them. */
 	asPerson?: string;
+	/** The documents a result of the service's own knowledge-base tool handed the model, when the turn has that tool. */
+	serviceSources?: (output: string) => DocumentSource[];
 	/** Whether the thread ended under the turn: asked before each further step, and a yes is the turn's end. */
 	ended?: () => Promise<boolean>;
 	/** The version went missing under the turn (a prune): the version to use instead. */
@@ -265,6 +267,10 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		usage.inputTokens += response.usage?.inputTokens ?? 0;
 		usage.outputTokens += response.usage?.outputTokens ?? 0;
 		if (response.text) said.push(response.text);
+		for (const output of response.toolOutputs)
+			try {
+				sources.push(...(ctx.serviceSources?.(output) ?? []));
+			} catch {}
 		if (response.end.kind === "failed")
 			return {
 				kind: "failed",

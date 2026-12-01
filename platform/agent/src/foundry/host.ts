@@ -630,6 +630,9 @@ export class FoundryAgentHost implements AgentHost {
 				registered: new Set(offered.map((t) => t.name)),
 				serverTools,
 				...(asPerson ? { asPerson: asPerson.token } : {}),
+				...(knowledgeBase?.sources
+					? { serviceSources: knowledgeBase.sources }
+					: {}),
 				runId,
 				release,
 				keep,
@@ -753,6 +756,8 @@ export class FoundryAgentHost implements AgentHost {
 			serverTools: ReturnType<AgentProduct["tools"]>;
 			/** The person's bearer the turn's responses are asked with, when the service runs its search. */
 			asPerson?: string;
+			/** How a result of the service's knowledge-base tool names its documents, when the turn has that tool. */
+			serviceSources?: ServiceKnowledgeBase["sources"];
 			runId: string;
 			release: () => Promise<void>;
 			keep: () => () => void;
@@ -821,6 +826,7 @@ export class FoundryAgentHost implements AgentHost {
 								shape: opened.prepared.shape,
 								serverTools: run.serverTools,
 								asPerson: run.asPerson,
+								serviceSources: run.serviceSources,
 								registered: run.registered,
 								controls: this.controls,
 								maxSteps: await maxSteps(),

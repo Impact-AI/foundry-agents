@@ -21,4 +21,6 @@ export {
 	referencedChunks,
 	resetKnowledgeBaseRetriever,
 	setKnowledgeBaseRetriever,
+	type ToolResultDocument,
+	toolResultDocuments,
 } from "./search";

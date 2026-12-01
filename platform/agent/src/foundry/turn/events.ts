@@ -58,6 +58,8 @@ export interface ResponseRead {
 	 * its result is already in the answer.
 	 */
 	items: InputItem[];
+	/** What each knowledge-base tool call the service ran inside the response returned, as the service wrote it, in order: where the sources under the answer are read from. */
+	toolOutputs: string[];
 	end: ResponseEnd;
 }
 
@@ -129,6 +131,7 @@ type Item = {
 	content?: { type?: string; text?: string }[];
 	encrypted_content?: string;
 	summary?: { type: "summary_text"; text: string }[];
+	output?: unknown;
 };
 
 /** An output item as the next request takes it, or null for one it does not take. */
@@ -178,6 +181,7 @@ export async function readResponse(
 		usage: null,
 		text: "",
 		items: [],
+		toolOutputs: [],
 	};
 	let end: ResponseEnd | null = null;
 	const seen = new Set<string>();
@@ -216,6 +220,8 @@ export async function readResponse(
 		if (!item.id || seen.has(item.id)) return;
 		seen.add(item.id);
 		const name = serviceToolName(item.type ?? "");
+		if (item.type === "mcp_call" && typeof item.output === "string")
+			read.toolOutputs.push(item.output);
 		options.emit({
 			type: "tool-call",
 			id: item.id,

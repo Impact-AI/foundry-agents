@@ -84,6 +84,52 @@ export function referencedChunks(body: unknown): KnowledgeBaseChunk[] {
 	);
 }
 
+/** A document a passage of the base's own tool came from. */
+export interface ToolResultDocument {
+	documentId: string;
+	title: string;
+}
+
+/**
+ * The documents behind what the base's MCP tool handed an agent
+ * (`knowledge_base_retrieve`, when the Agent Service runs the search): the
+ * Agent Service writes the tool's result as `{"documents": [{"content":
+ * …}]}`, each `content` the passage's source data fields as JSON, which are
+ * this index's hit fields (`knowledgeSourceDefinition`). Each document once,
+ * in the order it first appears; a passage that names no document, and a
+ * result of any other shape, yields nothing. Known from how the service
+ * behaves: the shape is not a documented contract.
+ */
+export function toolResultDocuments(output: unknown): ToolResultDocument[] {
+	let result: unknown = output;
+	if (typeof output === "string") {
+		try {
+			result = JSON.parse(output);
+		} catch {
+			return [];
+		}
+	}
+	const passages = Array.isArray(result)
+		? result
+		: (result as { documents?: unknown } | null)?.documents;
+	if (!Array.isArray(passages)) return [];
+	const found = new Map<string, ToolResultDocument>();
+	for (const passage of passages) {
+		const content = (passage as { content?: unknown } | null)?.content;
+		let fields: { documentId?: unknown; title?: unknown } | null = null;
+		try {
+			fields = typeof content === "string" ? JSON.parse(content) : null;
+		} catch {}
+		const id = fields?.documentId;
+		if (typeof id !== "string" || !id || found.has(id)) continue;
+		found.set(id, {
+			documentId: id,
+			title: typeof fields?.title === "string" ? fields.title : "",
+		});
+	}
+	return [...found.values()];
+}
+
 /**
  * The request the minimal base is asked, with the effort on the call, which
  * overrides the base's own query by query (Learn, "Set the retrieval

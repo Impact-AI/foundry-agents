@@ -11,6 +11,7 @@ import {
 	PersonTokenRefusedError,
 	type RetrievalRefusal,
 	searchHoldsReaders,
+	toolResultDocuments,
 } from "@platform/knowledge";
 import { z } from "zod";
 import { problems } from "../../problems";
@@ -51,6 +52,12 @@ export async function serviceKnowledgeBase(): Promise<ServiceKnowledgeBase | nul
 		serverUrl: knowledgeBaseMcpUrl(),
 		connection,
 		raiPolicy: envString("FOUNDRY_TOOL_RAI_POLICY"),
+		// The sources under the answer, from what the service's tool returned: the same chips the function's documents get.
+		sources: (output) =>
+			toolResultDocuments(output).map(({ documentId, title }) => ({
+				id: documentId,
+				title,
+			})),
 	};
 }
 

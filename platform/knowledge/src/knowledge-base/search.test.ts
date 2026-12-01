@@ -18,6 +18,7 @@ import {
 	retrieveHeaders,
 	retrieveRequest,
 	setKnowledgeBaseRetriever,
+	toolResultDocuments,
 } from "./search";
 
 let restoreEnv = () => {};
@@ -448,4 +449,31 @@ test("under the readers clause the base is never handed a person's token", async
 		access: { oid: "o", groups: [], searchToken: fakePersonToken("o") },
 	});
 	expect(tokens).toEqual([null]);
+});
+
+test("the documents behind the base's own tool result are read from each passage's fields: each once, in order, and nothing from a result of another shape", () => {
+	const passage = (fields: object) => ({
+		id: crypto.randomUUID(),
+		content: JSON.stringify(fields, null, 2),
+		url: "https://svc.search.windows.net/indexes/chunks/docs/c1?api-version=2026-10-01",
+	});
+	const output = JSON.stringify({
+		documents: [
+			passage({ chunkId: "c1", documentId: "doc-a", title: "Depot checklist" }),
+			passage({ chunkId: "c2", documentId: "doc-a", title: "Depot checklist" }),
+			passage({ chunkId: "c3", documentId: "doc-b", title: "Shift plan" }),
+			// A passage that names no document, and one whose content is not its fields.
+			passage({ chunkId: "c4" }),
+			{ content: "plain words" },
+		],
+	});
+	const expected = [
+		{ documentId: "doc-a", title: "Depot checklist" },
+		{ documentId: "doc-b", title: "Shift plan" },
+	];
+	expect(toolResultDocuments(output)).toEqual(expected);
+	// A bare list of passages, as a live session's tool result is shaped.
+	expect(toolResultDocuments(JSON.parse(output).documents)).toEqual(expected);
+	for (const other of ["not json", "{}", '{"documents":"x"}', null, 3])
+		expect(toolResultDocuments(other)).toEqual([]);
 });

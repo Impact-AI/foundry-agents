@@ -238,7 +238,18 @@ test("the knowledge base is handed to the Agent Service only on retrieval.tool f
 	trimmed(fakeSearchClient());
 	let restore = staged(SEARCH, "foundry", "knowledge-base");
 	try {
-		expect(await serviceKnowledgeBase()).toEqual({
+		const handed = await serviceKnowledgeBase();
+		// The sources under an answer, read from the tool's result as the service writes it.
+		expect(
+			handed?.sources?.(
+				JSON.stringify({
+					documents: [
+						{ content: JSON.stringify({ documentId: "d1", title: "Depot" }) },
+					],
+				}),
+			),
+		).toEqual([{ id: "d1", title: "Depot" }]);
+		expect(handed).toMatchObject({
 			replaces: "knowledgeSearch",
 			serverUrl:
 				"https://search.test/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
