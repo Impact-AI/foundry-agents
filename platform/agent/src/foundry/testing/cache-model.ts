@@ -38,7 +38,7 @@ const MIN_HIT_TOKENS = 1024;
 const EARLIER_POINTS = 20;
 
 /** Characters to tokens: a quarter, rounded up. */
-export const tokens = (text: string): number => Math.ceil(text.length / 4);
+const tokens = (text: string): number => Math.ceil(text.length / 4);
 
 /**
  * An item as the model reads it: its fields in a fixed order, without the
