@@ -141,8 +141,8 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 **A live session on the service's route is opened on one token.** The socket carries the person's token once, at its opening, and Entra issues tokens of about an hour. What the service does with a search after that token's end is not documented.
 
 - *Whose:* The service and the identity provider, as observed.
-- *Evidence:* The token is the socket's bearer; nothing in the protocol renews it.
-- *What Agent on Azure does:* The frontend redeems a fresh token for a session, and the backend opens one only on a token with fifty minutes left, or the session's own length where that is shorter. Treat a session longer than its token as one whose searches may stop; a new session carries a new token.
+- *Evidence:* The token is the socket's bearer; nothing in the protocol renews it. Observed: a session kept busy went on searching as the same person for minutes after its token's end, trimmed as before, so the service does not end a search at the token's expiry; how long it goes on is not known.
+- *What Agent on Azure does:* The frontend redeems a fresh token for a session, and the backend opens one only on a token with fifty minutes left, or the session's own length where that is shorter. Treat a session longer than its token as one whose searches may stop, and treat an open session as holding its person's access to its own end: whether the service asks again, on that socket, for a group or a role taken from them meanwhile is not known. A new session carries a new token.
 
 **On the service's route the sources are what the tool's result names, and no more.** The unmatched terms and the ready media addresses come from the backend's `knowledgeSearch`. With `retrieval.tool` at `foundry` the backend reads only the tool's result as it passes.
 
