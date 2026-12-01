@@ -10,7 +10,6 @@ import type { ChunkDocument } from "./documents";
 import { oneOf } from "./odata";
 import { PERMISSION_CANARIES } from "./permissions";
 import { walkChunks } from "./reads";
-import { deleteChunks } from "./writes";
 
 /**
  * The staging index copied into the one index, while Azure AI Search
@@ -27,9 +26,11 @@ import { deleteChunks } from "./writes";
  * Only a chunk Prompt Shields has read and found clean is copied. The job
  * scans the staging index before this (`library/load.ts`), so every chunk
  * carries its verdict there, and one that is flagged, or has none yet, is
- * not among what the one index should hold: it is not copied, and where the
- * one index holds it — flagged since, or its text changed under its key —
- * it is deleted. The verdict travels with the chunk. So nothing that asks
+ * not copied. A flagged chunk the one index holds is deleted from it, and
+ * stays in the staging index under its verdict. One with no verdict — a
+ * scan that could not ask Prompt Shields withdraws it — leaves the one
+ * index as it is: what that holds was read and found clean, and the next
+ * load reads the staged text again. The verdict travels with the chunk. So nothing that asks
  * the one index can be handed such a chunk, whatever filter it does or does
  * not send: the backend's own search, which filters on the verdict as well,
  * and a knowledge base asked by the Agent Service, which cannot.
@@ -51,6 +52,9 @@ const COPIED = [
 	FIELD.injection,
 	FIELD.shieldedHash,
 ] as const satisfies readonly (keyof ChunkDocument)[];
+
+/** Keys to a delete request, which the service caps at 1000 documents. */
+const DELETE_BATCH = 1000;
 
 /** Chunks to a request: each carries its vector, and the service caps a request's size. */
 export const COPY_BATCH = 100;
@@ -89,8 +93,13 @@ export async function copyStaged(): Promise<{
 	for (const canary of Object.values(PERMISSION_CANARIES)) held.delete(canary);
 	const changed: string[] = [];
 	for await (const chunk of walkChunks(null, COPIED, staging)) {
-		// Flagged, or not read yet: left in `held`, so deleted from the one index where it is there.
-		if (chunk.injection !== false) continue;
+		if (chunk.injection !== false) {
+			// Not read yet (Prompt Shields could not be asked): not copied, and
+			// what the one index holds of it, read and found clean, stays.
+			if (chunk.injection !== true) held.delete(chunk.chunkId);
+			// Flagged: left in `held`, so deleted from the one index where it is there.
+			continue;
+		}
 		if (held.get(chunk.chunkId) !== print(chunk)) changed.push(chunk.chunkId);
 		held.delete(chunk.chunkId);
 	}
@@ -109,8 +118,14 @@ export async function copyStaged(): Promise<{
 				throwOnAnyFailure: true,
 			});
 	}
-	return {
-		copied: changed.length,
-		deleted: await deleteChunks([...held.keys()]),
-	};
+	// From the one index alone: a flagged chunk stays in the staging index,
+	// where its verdict keeps it from the next copy.
+	const gone = [...held.keys()];
+	for (let at = 0; at < gone.length; at += DELETE_BATCH)
+		await permissionSearchClient().deleteDocuments(
+			FIELD.key,
+			gone.slice(at, at + DELETE_BATCH),
+			{ throwOnAnyFailure: true },
+		);
+	return { copied: changed.length, deleted: gone.length };
 }

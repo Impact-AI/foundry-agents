@@ -130,7 +130,7 @@ test("one more chunk than a request carries goes in two requests, none lost", as
 	expect(k.index.documents.size).toBe(COPY_BATCH + 1 + 2);
 });
 
-test("a chunk Prompt Shields flagged, or has not read, is never copied; one the index holds is deleted once it is flagged or its verdict is withdrawn", async () => {
+test("a chunk Prompt Shields flagged, or has not read, is never copied; one the index holds is deleted once it is flagged, from that index alone", async () => {
 	const clean = staged(1);
 	const flagged = staged(2, { injection: true });
 	const unread = staged(3, { injection: null, shieldedHash: null });
@@ -141,11 +141,14 @@ test("a chunk Prompt Shields flagged, or has not read, is never copied; one the 
 	// Read and found clean since: copied now.
 	staged(3);
 	expect(await copyStaged()).toEqual({ copied: 1, deleted: 0 });
-	// Found to carry an attack since, and one whose text changed and has no verdict again: both leave the index.
+	// Found to carry an attack since: it leaves the index, and stays staged under its verdict. One whose verdict was withdrawn keeps the copy that was found clean.
 	staged(1, { injection: true });
-	staged(3, { injection: null, shieldedHash: null });
-	expect(await copyStaged()).toEqual({ copied: 0, deleted: 2 });
-	expect([...k.index.documents.keys()].sort()).toEqual(
-		Object.values(PERMISSION_CANARIES).sort(),
-	);
+	staged(3, { injection: null, shieldedHash: null, chunk: "changed, unread" });
+	expect(await copyStaged()).toEqual({ copied: 0, deleted: 1 });
+	expect(k.index.documents.has(clean.chunkId)).toBe(false);
+	expect(k.indexer.staging.documents.has(clean.chunkId)).toBe(true);
+	expect(k.index.documents.get(unread.chunkId)).toMatchObject({
+		injection: false,
+		chunk: unread.chunk,
+	});
 });
