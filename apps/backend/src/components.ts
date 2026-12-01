@@ -26,7 +26,11 @@ import {
 	VOICE_ENGINES,
 } from "@platform/agent";
 import { envFlag } from "@platform/config";
-import { type KnowledgeSettings, RETRIEVAL_ENGINES } from "@platform/knowledge";
+import {
+	type KnowledgeSettings,
+	RETRIEVAL_ENGINES,
+	RETRIEVAL_TOOLS,
+} from "@platform/knowledge";
 
 export interface Component {
 	/** The azd variable, also the container's environment variable. */
@@ -72,6 +76,13 @@ export const COMPONENTS: readonly Component[] = [
 		field: "retrieval.engine",
 		values: RETRIEVAL_ENGINES,
 		stored: (d) => d.knowledge.retrieval.engine,
+	},
+	{
+		variable: "RETRIEVAL_TOOL",
+		document: "knowledge",
+		field: "retrieval.tool",
+		values: RETRIEVAL_TOOLS,
+		stored: (d) => d.knowledge.retrieval.tool,
 	},
 ];
 

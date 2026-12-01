@@ -536,6 +536,7 @@
 		"handshake_failed": "The voice channel couldn't be opened.",
 		"settings_refused": "The voice service refused this session's audio settings — reopen the channel, and if you changed Voice tuning, try another noise suppression.",
 		"account_deactivated": "This account has been deactivated.",
+		"foundry_token_missing": "The assistant could not act as you: your sign-in carries no permission for it, or it has run out. Sign out and sign in again.",
 		"erase_incomplete": "Not everything could be deleted. Try again to retry the remaining steps. Contact the organization running this app if deletion continues to fail.",
 		"unsupported_type": "That kind of file can't be shown here.",
 		"unavailable": "The service isn't available right now. Try again shortly.",

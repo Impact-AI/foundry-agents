@@ -15,8 +15,10 @@ import {
 import { stagedSettings } from "../testing/fake-config";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
 import {
+	KNOWLEDGE_BASE_MCP_API_VERSION,
 	KNOWLEDGE_BASE_PREVIEW_API_VERSION,
 	knowledgeBaseDefinition,
+	knowledgeBaseMcpUrl,
 	knowledgeBasePlanner,
 	knowledgeBaseRetrieveUrl,
 	knowledgeBaseUrl,
@@ -89,6 +91,28 @@ test("the base is written, and asked, on the preview that takes its model and it
 	expect(knowledgeBaseUrl()).toBe(
 		`https://svc.search.windows.net/knowledgebases/chunks-kb?api-version=${KNOWLEDGE_BASE_PREVIEW_API_VERSION}`,
 	);
+});
+
+test("the base's MCP endpoint, which the agents' own tool and the project connection name, is on the generally available version", () => {
+	expect(KNOWLEDGE_BASE_MCP_API_VERSION).toBe("2026-10-01");
+	expect(knowledgeBaseMcpUrl()).toBe(
+		"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
+	);
+});
+
+test("with the agents' search handed to the Agent Service the job makes the base whichever engine the backend's own search runs on, and the backend still searches on that engine", async () => {
+	const k = standInKnowledge();
+	restoreSettings();
+	restoreSettings = stagedSettings({
+		knowledge: { retrieval: { tool: "foundry" } },
+	});
+	expect(await ensureKnowledgeBase()).toEqual({
+		made: "chunks-kb",
+		retired: [],
+	});
+	expect(k.indexer.knowledgeBase).toEqual(knowledgeBaseDefinition());
+	expect(await retrievalEngine()).toBe("hybrid");
+	expect(await knowledgeBaseRetrieval("typed")).toBeNull();
 });
 
 test("the engine is the hybrid search by default, and the job makes no knowledge base for it", async () => {

@@ -53,6 +53,8 @@ function checkedDefinition(value: unknown): Body {
 		} else if (tool.type === "web_search") {
 			if (!isSearchContextSize(tool))
 				throw new HttpError(400, "web_search names a context size");
+		} else if (tool.type === "mcp") {
+			checkedMcpTool(tool);
 		} else
 			throw new HttpError(
 				400,
@@ -66,6 +68,17 @@ function checkedDefinition(value: unknown): Body {
 	)
 		throw new HttpError(400, `The RAI policy '${String(policy)}' is invalid`);
 	return definition;
+}
+
+/** A remote MCP server as a tool: where it is, the project connection it runs under, and no approval asked of anybody. */
+function checkedMcpTool(tool: Body): Body {
+	text(tool, "server_label");
+	if (!/^https:\/\//.test(text(tool, "server_url")))
+		throw new HttpError(400, "an mcp tool's server_url is https");
+	text(tool, "project_connection_id");
+	if (tool.require_approval !== "never")
+		throw new HttpError(400, "nobody here approves a tool call");
+	return tool;
 }
 
 /** The scope a body names, refused as the service refuses it. */
@@ -167,6 +180,40 @@ export function projectRoutes(state: FakeState): Route[] {
 	};
 	return [
 		{
+			method: "POST",
+			pattern: /^\/toolboxes\/([^/]+)\/versions$/,
+			project: true,
+			handle({ match, body }) {
+				const name = match[1] as string;
+				const tools = body.tools;
+				if (!Array.isArray(tools) || tools.length === 0)
+					throw new HttpError(400, "a toolbox version holds tools");
+				const versions = state.toolboxes.get(name) ?? [];
+				const version = {
+					object: "toolbox.version",
+					id: `${name}:${versions.length + 1}`,
+					name,
+					version: String(versions.length + 1),
+					created_at: seconds(),
+					tools: (tools as Body[]).map(checkedMcpTool),
+					metadata: metadataOf(body.metadata),
+					...(body.policies ? { policies: body.policies } : {}),
+				};
+				state.toolboxes.set(name, [...versions, version]);
+				return ok(version);
+			},
+		},
+		{
+			method: "GET",
+			pattern: /^\/toolboxes\/([^/]+)\/versions$/,
+			project: true,
+			handle({ match, url }) {
+				const versions = state.toolboxes.get(match[1] as string);
+				if (!versions) throw new HttpError(404, `no toolbox ${match[1]}`);
+				return page(versions, (v) => String(v.version), url, "desc");
+			},
+		},
+		{
 			method: "GET",
 			pattern: /^\/agents\/([^/]+)$/,
 			project: true,
@@ -194,7 +241,7 @@ export function projectRoutes(state: FakeState): Route[] {
 				if (versions.length && isVoice(versions) !== voice)
 					throw new HttpError(400, `the agent ${name} cannot change its kind`);
 				const definition = voice
-					? checkedVoiceDefinition(given)
+					? checkedVoiceDefinition(given, state)
 					: checkedDefinition(given);
 				const number = (state.versionSeq.get(name) ?? 0) + 1;
 				state.versionSeq.set(name, number);

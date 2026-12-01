@@ -19,9 +19,11 @@ import {
 	resetShield,
 } from "@platform/knowledge";
 import {
+	fakeSearchClient,
 	PIPELINE_ENV,
 	stagedSettings,
 	standInKnowledge,
+	trimmed,
 } from "@platform/knowledge/testing";
 import { configure } from "@platform/llm/testing";
 import { problemChannel } from "@platform/observability";
@@ -413,6 +415,112 @@ test("the agent step makes a version per engine in use, and with speech-to-speec
 		errors.mockRestore();
 		for (const restore of restores.reverse()) restore();
 		resetAgentSettings();
+		await cosmos.drop();
+		await sweepNamespace(namespace);
+		await closeRedis();
+	}
+});
+
+test("the agent step makes the toolbox and both agents' versions for the route retrieval.tool names: the service's tool in place of knowledgeSearch on foundry, the function back on own, and nothing twice", async () => {
+	const cosmos = await openTestCosmos(promptContainers);
+	const namespace = throwawayNamespace();
+	const documents: Record<string, unknown> = {
+		agent: { memory: { store: "own" }, voice: { engine: "cascade" } },
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+		knowledge: { retrieval: { tool: "foundry" } },
+	};
+	const restores = [
+		scopedEnv({
+			FOUNDRY_PROJECT_ENDPOINT: FAKE_FOUNDRY_ENDPOINT,
+			AGENT_KEY_PREFIX: namespace.prefix,
+			AZURE_SEARCH_ENDPOINT: "https://svc.search.windows.net",
+			AZURE_SEARCH_INDEX: undefined,
+			FOUNDRY_KNOWLEDGE_CONNECTION: "knowledge-base",
+			FOUNDRY_TOOL_RAI_POLICY:
+				"/subscriptions/0/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiPolicies/tool-results",
+		}),
+		configure({
+			AZURE_OPENAI_RESOURCE_NAME: "account",
+			AZURE_OPENAI_CHAT_DEPLOYMENT: "chat",
+			AZURE_OPENAI_SMALL_CHAT_DEPLOYMENT: "small",
+			AZURE_OPENAI_EMBEDDING_DEPLOYMENT: "embed",
+		}),
+		stagedSettings(documents),
+	];
+	resetAgentSettings();
+	// The index as the job's index step leaves it under Search's permissions: seen to trim.
+	resetSearchClients();
+	trimmed(fakeSearchClient());
+	const foundry = fakeFoundry();
+	restores.push(foundry.install());
+	const toolsOf = (agent: string, version: string) => {
+		const held = foundry.state.agents
+			.get(agent)
+			?.find((v) => v.version === version);
+		const { tools = [] } = (held?.definition ?? {}) as {
+			tools?: Record<string, unknown>[];
+		};
+		return tools.map((tool) => String(tool.name ?? tool.type));
+	};
+	const ROUTE =
+		"the knowledge base is the Agent Service's own tool on both agents";
+	try {
+		const handed = await STEPS.agent?.();
+		expect(handed).toContain("version 1 for web; voice 1 (cascade)");
+		expect(handed).toContain(ROUTE);
+		expect(toolsOf("assistant", "1")).toContain("mcp");
+		expect(toolsOf("assistant", "1")).not.toContain("knowledgeSearch");
+		expect(toolsOf("assistant-voice", "1").at(-1)).toBe("toolbox");
+		expect(toolsOf("assistant-voice", "1")).not.toContain("knowledgeSearch");
+		const boxes = foundry.state.toolboxes.get("knowledge-base") ?? [];
+		expect(boxes).toHaveLength(1);
+		expect(boxes[0]).toMatchObject({
+			tools: [
+				{
+					type: "mcp",
+					server_url:
+						"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
+					project_connection_id: "knowledge-base",
+				},
+			],
+			policies: {
+				rai_config: {
+					rai_policy_name: expect.stringMatching(/raiPolicies\/tool-results$/),
+				},
+			},
+		});
+		// Again: the same versions, and no second toolbox version.
+		expect(await STEPS.agent?.()).toBe(handed);
+		expect(foundry.state.toolboxes.get("knowledge-base")).toHaveLength(1);
+
+		// Switched back: versions that hold the backend's function, and no word of the service's tool.
+		documents.knowledge = { retrieval: { tool: "own" } };
+		resetKnowledgeSettings();
+		const own = await STEPS.agent?.();
+		expect(own).toContain("version 2 for web; voice 2 (cascade)");
+		expect(own).not.toContain(ROUTE);
+		expect(toolsOf("assistant", "2")).toContain("knowledgeSearch");
+		expect(toolsOf("assistant", "2")).not.toContain("mcp");
+		expect(toolsOf("assistant-voice", "2")).toContain("knowledgeSearch");
+		expect(toolsOf("assistant-voice", "2")).not.toContain("toolbox");
+
+		// Handed over again, with the search switched off under its key: neither the function nor the service's tool.
+		documents.knowledge = { retrieval: { tool: "foundry" } };
+		documents.tools = { enabled_tools: ["lookupRecord"] };
+		resetKnowledgeSettings();
+		const off = await STEPS.agent?.();
+		expect(off).toContain("version 3 for web; voice 3 (cascade)");
+		for (const agent of ["assistant", "assistant-voice"]) {
+			const tools = toolsOf(agent, "3");
+			expect(tools).toContain("lookupRecord");
+			for (const search of ["knowledgeSearch", "mcp", "toolbox"])
+				expect(tools, agent).not.toContain(search);
+		}
+		expect(foundry.state.toolboxes.get("knowledge-base")).toHaveLength(1);
+	} finally {
+		for (const restore of restores.reverse()) restore();
+		resetAgentSettings();
+		resetSearchClients();
 		await cosmos.drop();
 		await sweepNamespace(namespace);
 		await closeRedis();

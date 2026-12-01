@@ -103,7 +103,29 @@ resource deployments 'Microsoft.CognitiveServices/accounts/deployments@2025-12-0
   }
 ]
 
+// The guardrail a toolbox screens a tool's results with, before the model
+// reads them: indirect-attack detection on what a tool call returned
+// (`PostToolCall`), which an agent version's own guardrail does not apply to
+// the knowledge base's tool. Named by the voice agent's knowledge toolbox
+// alone, so nothing else is screened differently for it. Made after the
+// deployments: the account takes one change at once.
+resource toolGuardrail 'Microsoft.CognitiveServices/accounts/raiPolicies@2025-12-01' = {
+  parent: foundry
+  name: 'tool-results'
+  dependsOn: [deployments]
+  properties: {
+    basePolicyName: 'Microsoft.DefaultV2'
+    contentFilters: [
+      { name: 'Jailbreak', blocking: true, enabled: true, source: 'Prompt' }
+      { name: 'Indirect Attack', blocking: true, enabled: true, source: 'Prompt' }
+      { name: 'Indirect Attack', blocking: true, enabled: true, source: 'PostToolCall' }
+    ]
+  }
+}
+
 output name string = account.outputs.name
 output endpoint string = account.outputs.endpoint
 @description('The guardrail every agent version names in its rai_config, by resource id: the service refuses a bare name there.')
 output guardrail string = guardrail.id
+@description('The guardrail the knowledge toolbox names in its policies, by resource id.')
+output toolGuardrail string = toolGuardrail.id

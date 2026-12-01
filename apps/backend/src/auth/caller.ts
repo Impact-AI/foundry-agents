@@ -2,6 +2,7 @@ import { envString } from "@platform/config";
 import { isProductionRuntime } from "@platform/config/deployment-guard";
 import {
 	callerAssertion,
+	FOUNDRY_TOKEN_HEADER,
 	holdsUnderMode,
 	LOCAL_PROVIDER_ID,
 	LOCAL_ROLES,
@@ -64,6 +65,11 @@ export async function callerOf(request: Request): Promise<Caller | null> {
  */
 export function searchTokenOf(request: Request): string | null {
 	return request.headers.get(SEARCH_TOKEN_HEADER)?.trim() || null;
+}
+
+/** The person's own token for the Foundry project, forwarded and read the same way. */
+export function foundryTokenOf(request: Request): string | null {
+	return request.headers.get(FOUNDRY_TOKEN_HEADER)?.trim() || null;
 }
 
 /** A caller whose account id cannot key a bucket is no caller: every scoped key is built from it. */

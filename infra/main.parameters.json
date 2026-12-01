@@ -24,6 +24,8 @@
 		"memoryStore": { "value": "${MEMORY_STORE=}" },
 		"historyStore": { "value": "${HISTORY_STORE=}" },
 		"retrievalEngine": { "value": "${RETRIEVAL_ENGINE=}" },
+		"retrievalTool": { "value": "${RETRIEVAL_TOOL=}" },
+		"foundryUsersGroupId": { "value": "${FOUNDRY_USERS_GROUP_ID=}" },
 		"voiceEngine": { "value": "${VOICE_ENGINE=}" },
 		"recordsApiUrl": { "value": "${RECORDS_API_URL=}" },
 		"recordsApiScope": { "value": "${RECORDS_API_SCOPE=}" },

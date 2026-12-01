@@ -238,7 +238,10 @@ does. `AUTH_MODE` picks the one provider the sign-in page registers:
   on the encrypted session token and is never on the session a browser
   reads; the server redeems it for the person's Search token
   (`src/search-token.ts`) and forwards that to the backend beside the caller
-  assertion (`src/backend/client.ts`).
+  assertion (`src/backend/client.ts`). With `AUTH_FOUNDRY_DELEGATION=1`, for a
+  deployment whose agents' search the Agent Service runs as the person, the
+  server redeems the same refresh token for the person's token for the
+  Foundry project and forwards it the same way, in a header of its own.
 - `local`: for trying Agent on Azure with no app registration yet. It asks for
   a name and no password, and every sign-in is a new person. The name is only
   what the assistant calls you. The account behind it is random, so nobody can

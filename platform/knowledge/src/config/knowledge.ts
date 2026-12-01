@@ -39,6 +39,16 @@ export const RETRIEVAL_ENGINES = ["hybrid", "knowledgeBase"] as const;
 export type RetrievalEngine = (typeof RETRIEVAL_ENGINES)[number];
 
 /**
+ * Who runs a search the agents make. `own`: the backend, as its function
+ * tool, on the engine above. `foundry`: the Agent Service, as the knowledge
+ * base's own tool (Foundry IQ) on each agent's version, called as the
+ * signed-in person so Azure AI Search trims what it returns to them; the
+ * backend then sees neither the query nor the passages.
+ */
+export const RETRIEVAL_TOOLS = ["own", "foundry"] as const;
+export type RetrievalTool = (typeof RETRIEVAL_TOOLS)[number];
+
+/**
  * How hard the knowledge base works on one question. `minimal` sends the
  * question as it is, with no model of the base's own; `low` has the base's
  * planning model rewrite it into sub-queries searched in parallel, in one
@@ -54,6 +64,8 @@ export interface KnowledgeSettings {
 	retrieval: {
 		/** Which engine a search runs on, typed or spoken. */
 		engine: RetrievalEngine;
+		/** Who runs the agents' search: the backend's function tool, or the knowledge base as the Agent Service's tool, called as the person. */
+		tool: RetrievalTool;
 		/** The knowledge base's reasoning effort for a typed turn's search, and a live session's unless `voiceReasoningEffort` names one, while `engine` is `knowledgeBase`; above `minimal` it needs the base's planning model. */
 		reasoningEffort: KnowledgeBaseEffort;
 		/** A live session's effort, in place of `reasoningEffort`; null is `reasoningEffort`. */
@@ -108,6 +120,7 @@ export interface KnowledgeSettings {
 export const DEFAULT_KNOWLEDGE_SETTINGS: KnowledgeSettings = {
 	retrieval: {
 		engine: "hybrid",
+		tool: "own",
 		reasoningEffort: "minimal",
 		voiceReasoningEffort: null,
 		deadlineMs: 8000,
@@ -132,15 +145,21 @@ export const DEFAULT_KNOWLEDGE_SETTINGS: KnowledgeSettings = {
 
 /**
  * The defaults for this deployment: the shipped ones, with the retrieval
- * engine the deploy chose (`RETRIEVAL_ENGINE`) when it chose one. What the
- * job seeds and what the memo falls back to.
+ * engine and the tool the deploy chose (`RETRIEVAL_ENGINE`,
+ * `RETRIEVAL_TOOL`) when it chose one. What the job seeds and what the memo
+ * falls back to.
  */
 export function defaultKnowledgeSettings(): KnowledgeSettings {
 	const engine = envChoice("RETRIEVAL_ENGINE", RETRIEVAL_ENGINES);
-	if (!engine) return DEFAULT_KNOWLEDGE_SETTINGS;
+	const tool = envChoice("RETRIEVAL_TOOL", RETRIEVAL_TOOLS);
+	if (!engine && !tool) return DEFAULT_KNOWLEDGE_SETTINGS;
 	return {
 		...DEFAULT_KNOWLEDGE_SETTINGS,
-		retrieval: { ...DEFAULT_KNOWLEDGE_SETTINGS.retrieval, engine },
+		retrieval: {
+			...DEFAULT_KNOWLEDGE_SETTINGS.retrieval,
+			...(engine ? { engine } : {}),
+			...(tool ? { tool } : {}),
+		},
 	};
 }
 
@@ -151,6 +170,7 @@ export function defaultKnowledgeSettings(): KnowledgeSettings {
  */
 const ACCEPT: MergeOptions["accept"] = {
 	"retrieval.engine": oneOf(RETRIEVAL_ENGINES),
+	"retrieval.tool": oneOf(RETRIEVAL_TOOLS),
 	"retrieval.reasoningEffort": oneOf(KNOWLEDGE_BASE_EFFORTS),
 	"retrieval.voiceReasoningEffort": oneOf(KNOWLEDGE_BASE_EFFORTS),
 	// A second at least, a minute at most: never unbounded, never zero.

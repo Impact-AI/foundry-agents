@@ -9,12 +9,12 @@ import {
 	knowledgeSourceDefinition,
 	retiredKnowledgeBaseNames,
 } from "./definition";
-import { retrievalEngine } from "./engine";
 
 /**
  * The job's `index` step, continued: the source and then the base that
  * names it, made or brought up to date, when the engine is the knowledge
- * base — carrying the planning model whenever the deployment has one, so
+ * base or the agents' search is the Agent Service's tool
+ * (`retrieval.tool: "foundry"`) — carrying the planning model whenever the deployment has one, so
  * every effort is a call away; nothing when it is not, so a deployment on
  * the hybrid search holds no knowledge base at all. A base already made is
  * updated in place: a change of index name is a new base, and the old one
@@ -37,10 +37,11 @@ export async function ensureKnowledgeBase(): Promise<{
 	retired: string[];
 }> {
 	const retired = await retireKnowledgeBases();
-	if ((await knowledgeSettings()).retrieval.engine === "knowledgeBase")
-		await settledAccessSettings();
-	if ((await retrievalEngine()) !== "knowledgeBase")
+	const { retrieval } = await knowledgeSettings();
+	// The base is also what the Agent Service's own tool asks (`retrieval.tool`), whichever engine the backend's search runs on.
+	if (retrieval.engine !== "knowledgeBase" && retrieval.tool !== "foundry")
 		return { made: null, retired };
+	await settledAccessSettings();
 	const indexes = searchIndexClient();
 	await applied(
 		indexes.createOrUpdateKnowledgeSource(knowledgeSourceDefinition()),

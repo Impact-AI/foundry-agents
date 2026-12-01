@@ -37,6 +37,14 @@ export interface CallerIdentity {
 	 * logged or written anywhere.
 	 */
 	searchToken?: string | null;
+	/**
+	 * The person's own access token for the Foundry project, forwarded the
+	 * same way; absent where none was. What the Agent Service is called with
+	 * when it runs the knowledge base's tool itself, so the search is this
+	 * person's. Held in memory for the turn or the live session, never
+	 * logged, written or shown to a model.
+	 */
+	foundryToken?: string | null;
 }
 
 /** The surface a turn that declared none is on: matches no surface-scoped skill or block. */

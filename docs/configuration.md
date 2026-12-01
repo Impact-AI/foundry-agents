@@ -67,6 +67,8 @@ Set with `azd env set NAME value`. azd substitutes each into `infra/main.paramet
 | `MEMORY_STORE` | `memoryStore` | empty | Where what is remembered is kept: `foundry` or `own`; empty is `foundry`, `own` on a private deployment. A component: the starting value of the `agent` document's `memory.store` ([choose components at deploy time](deployment.md#choose-components-at-deploy-time)). |
 | `HISTORY_STORE` | `historyStore` | empty | Where a new thread's messages are kept: `own` or `foundry`; empty is `own`. The starting value of `history.store`. |
 | `RETRIEVAL_ENGINE` | `retrievalEngine` | empty | What answers a search, typed or spoken: `hybrid` or `knowledgeBase`; empty is `hybrid`. The starting value of the `knowledge` document's `retrieval.engine`. |
+| `RETRIEVAL_TOOL` | `retrievalTool` | empty | Who runs the agents' search: `own`, the backend's function tool, or `foundry`, the knowledge base as the Agent Service's own tool, called as the signed-in person; empty is `own`. The starting value of the `knowledge` document's `retrieval.tool`. `foundry` also makes the project connection the tool runs under, has the frontend redeem each sign-in for the person's token for the Foundry project, and has the provision's hooks add that delegated permission to the app registration and ask for admin consent ([deployment](deployment.md#letting-the-agent-service-search-as-the-person)). Only with `AUTH_MODE=entra` and an [`access`](#access) document whose `enforcedBy` is `searchPermissions`. |
+| `FOUNDRY_USERS_GROUP_ID` | `foundryUsersGroupId` | empty | The object id of a Microsoft Entra group whose members are assigned Foundry User on the Foundry project: the role the Agent Service asks of a person it is called as, with `RETRIEVAL_TOOL=foundry`. Empty: the template assigns nobody, and every person needs the role on the project some other way, or their turns are refused by the service ([security](security.md#the-agent-service-as-the-searcher)). |
 | `VOICE_ENGINE` | `voiceEngine` | empty | What answers a live session: `speechToSpeech` or `cascade`; empty is `speechToSpeech`. The starting value of `voice.engine`. |
 | `RECORDS_API_URL` | `recordsApiUrl` | empty | The base URL of the business system the record tools and the stage's record routes read, given to the backend as `RECORDS_API_URL` ([the records system](#the-records-system)). Empty: the sample records, in memory. |
 | `RECORDS_API_SCOPE` | `recordsApiScope` | empty | The `.default` scope of that system's app registration, which the backend's managed identity requests a token for on every call. Empty: no token is sent. |
@@ -179,6 +181,7 @@ Each app's environment is exactly what its `.env.example` lists ([backend](../ap
 | `MEMORY_STORE` | `MEMORY_STORE`, or empty | The component the deploy chose for `memory.store`: the field's value in the `agent` document the job seeds, and its default while that document is unreadable. Empty is the default. [Choose components at deploy time](deployment.md#choose-components-at-deploy-time). |
 | `HISTORY_STORE` | `HISTORY_STORE`, or empty | The same for `history.store`. |
 | `RETRIEVAL_ENGINE` | `RETRIEVAL_ENGINE`, or empty | The same for the `knowledge` document's `retrieval.engine`. |
+| `RETRIEVAL_TOOL` | `RETRIEVAL_TOOL`, or empty | The same for the `knowledge` document's `retrieval.tool`. |
 | `VOICE_ENGINE` | `VOICE_ENGINE`, or empty | The same for `voice.engine`. |
 | `COSMOS_ENDPOINT` | the Cosmos DB account's endpoint | Where the accounts, the persona's versions and the thread index live, reached as the backend's identity (Cosmos DB Built-in Data Contributor on the database). Unset, nothing that reads an account can run. |
 | `COSMOS_DATABASE` | `app` | The database on that account. |
@@ -188,6 +191,8 @@ Each app's environment is exactly what its `.env.example` lists ([backend](../ap
 | `REDIS_RETRY_COOLDOWN_MS` | empty: `10000` | Wait before redialing after a failure; `0` redials at once. |
 | `FOUNDRY_PROJECT_ENDPOINT` | the Foundry project's endpoint | `https://<account>.services.ai.azure.com/api/projects/agent`: the agent's versions, its conversations and responses, the memory store and the skills, reached as the backend's identity (Foundry User on the project). Unset, no turn can run. |
 | `FOUNDRY_RAI_POLICY` | the `default-indirect` guardrail's resource id | The guardrail every agent version names in its `rai_config`, by resource id: the service refuses a bare name. Unset, a version names none and the deployment's own applies. |
+| `FOUNDRY_KNOWLEDGE_CONNECTION` | `knowledge-base` with `RETRIEVAL_TOOL=foundry`, else empty | The project connection the knowledge base's own tool runs under, which the template makes when the deploy chose the tool: the base's MCP endpoint, reached as the project's identity for Azure AI Search's audience. Empty, a `retrieval.tool` of `foundry` refuses the start and the job's steps. |
+| `FOUNDRY_TOOL_RAI_POLICY` | the `tool-results` guardrail's resource id | The guardrail the voice agent's knowledge toolbox names in its policies, which screens what the knowledge base's tool returned (indirect attacks, after the tool call) before the model reads it. Read only while `retrieval.tool` is `foundry`. Unset, the toolbox names none and the results are unscreened. |
 | `FOUNDRY_MEMORY_STORE` | empty: `person-memory` | The memory store (preview) the job makes and every turn reads and writes while the `agent` document's `memory.store` is `foundry`; nothing reads it while it is `own`. |
 | `FOUNDRY_REQUEST_DEADLINE_MS` | empty: `30000` | One request to the project: its whole answer, or a streamed response's headers. A stream that has begun is held to 300 seconds of silence between its events, a constant. |
 | `AZURE_OPENAI_RESOURCE_NAME` | the Azure OpenAI account | Every model call goes to this account with an Entra token. |
@@ -253,6 +258,7 @@ The migrate job runs the backend's image with the backend's environment, except 
 | `AUTH_MICROSOFT_ENTRA_ID_ISSUER` | Key Vault `entra-issuer` | `https://login.microsoftonline.com/<tenant-id>/v2.0`. |
 | `AUTH_REQUIRE_ROLE` | `1` or empty | As the backend's. |
 | `AUTH_SEARCH_PERMISSIONS` | `1` or empty | `1`: the Entra sign-in also asks for `offline_access` and the delegated permission `https://search.azure.com/user_impersonation`; the refresh token stays in the encrypted session cookie, and the server redeems it for the person's Search token, which it forwards to the backend on every call (`x-search-authorization`). With `AUTH_MODE=local` the app refuses to start. A session signed in before the switch carries no token until its next sign-in. |
+| `AUTH_FOUNDRY_DELEGATION` | `1` with `RETRIEVAL_TOOL=foundry`, else empty | `1`: the server also redeems the session's refresh token for the person's token for the Foundry project (`https://ai.azure.com/user_impersonation`) and forwards it to the backend on every call (`x-foundry-authorization`), which calls the Agent Service with it when `retrieval.tool` is `foundry`. One sign-in request names one resource: with `AUTH_SEARCH_PERMISSIONS` on as well the sign-in asks for the Search permission and this one rests on admin consent; alone, the sign-in asks for this one. With `AUTH_MODE=local` the app refuses to start. |
 | `HARDENED` | `true` or `false` | As the backend's. |
 | `SSE_HEARTBEAT_MS` | `15000` | Keep-alive frames on relayed streams; `0` switches them off. |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | the Application Insights resource | Unset: no telemetry. |
@@ -550,6 +556,7 @@ What a search returns, what the indexer cuts, and how Prompt Shields is asked.
 | Field | Default | Rule | Effect |
 | --- | --- | --- | --- |
 | `retrieval.engine` | `"hybrid"` | one of `hybrid`, `knowledgeBase` | What answers a search, typed or spoken: `hybrid`, the backend's own query over the index, or `knowledgeBase`, the service's knowledge base over the same index ([details](#retrieval-engines)). |
+| `retrieval.tool` | `"own"` | one of `own`, `foundry` | Who runs the agents' search. `own`: the backend, as its `knowledgeSearch` function, on `retrieval.engine`. `foundry`: the Agent Service, as the knowledge base's own tool on each agent's version, called as the signed-in person so Azure AI Search trims the results to them; the backend sees neither the query nor the passages ([details](#who-runs-the-search)). |
 | `retrieval.reasoningEffort` | `"minimal"` | one of `minimal`, `low`, `medium` | How hard the knowledge base works on a typed turn's search, and on a live session's unless `retrieval.voiceReasoningEffort` names one, while `retrieval.engine` is `knowledgeBase` ([details](#retrieval-reasoning-effort)). |
 | `retrieval.voiceReasoningEffort` | `null` | `null`, or one of `minimal`, `low`, `medium` | A live session's effort, in place of `retrieval.reasoningEffort`; `null` is `retrieval.reasoningEffort`. A spoken search is a silence a person hears: weigh it against `retrieval.voiceDeadlineMs`. |
 | `retrieval.deadlineMs` | `8000` | whole, 1000 to 60000 | How long one search request of a typed turn's waits, on either engine, and the tag vocabulary's facet query, before it fails and the turn goes on without it. Planning above `minimal` adds seconds. |
@@ -574,12 +581,31 @@ What a search returns, what the indexer cuts, and how Prompt Shields is asked.
 
 #### Retrieval engines
 
-Both channels run a search through the backend's `knowledgeSearch`.
+While `retrieval.tool` is `own`, both channels run a search through the backend's `knowledgeSearch`, on the engine named here. The stage's library and the reader are the backend's own queries whatever `retrieval.tool` says.
 
 - **`hybrid`**: the backend's own query over the index, with every row of the table above.
 - **`knowledgeBase`**: the service's knowledge base over the same index. The backend asks it on its `retrieve` route and reads the chosen chunks back under the served filter and the readers clause. The reranker floor, the unmatched terms and the backend's planner do not apply.
 
-`knowledgeBase` asks the base with the served filter, and while `access.enforceAccessControl` is on, the caller's readers clause ([documents](documents.md#retrieval-through-a-knowledge-base)). It needs a run of the job's `index` step, which every deploy runs; see [documents](documents.md#retrieval-through-a-knowledge-base). It is never the agent's own `mcp` tool ([decisions](decisions.md), decision 27).
+`knowledgeBase` asks the base with the served filter, and while `access.enforceAccessControl` is on, the caller's readers clause ([documents](documents.md#retrieval-through-a-knowledge-base)). It needs a run of the job's `index` step, which every deploy runs; see [documents](documents.md#retrieval-through-a-knowledge-base). The agent asks the base itself only where `retrieval.tool` is `foundry` ([below](#who-runs-the-search)).
+
+#### Who runs the search
+
+`retrieval.tool` chooses between two routes to the same library ([decisions](decisions.md), decision 27).
+
+- **`own`**: the backend's `knowledgeSearch` function, on `retrieval.engine`, as the backend's identity. The backend filters, screens and names what the model is given, and every row of the table above applies.
+- **`foundry`**: the knowledge base as the Agent Service's own tool (Foundry IQ). The typed agent's version carries it as an `mcp` tool under the project connection; the voice agent's carries it through a toolbox, whose guardrail screens the tool's results. `knowledgeSearch` leaves both versions. The backend makes each turn's responses, and opens each live session's socket, with the person's own token for the Foundry project, so the service searches as that person and Azure AI Search trims the results to them.
+
+Under `foundry`:
+
+- The backend and the job refuse to start unless people sign in with Entra (`AUTH_MODE=entra`), the [`access`](#access) document has `enforceAccessControl` on with `enforcedBy` at `searchPermissions`, and the project has the tool's connection (`FOUNDRY_KNOWLEDGE_CONNECTION`, made with `RETRIEVAL_TOOL=foundry`). Each refusal names what to set.
+- After the start, the search is handed over only while Azure AI Search is seen to hold the index to the person asking: the `access` document as it is read now, and the probe that also guards the backend's own search. Otherwise the backend's `knowledgeSearch` answers the turn, and refuses by name where it cannot search either.
+- A turn or a live session with no token of the person's is refused, `403` with the code `foundry_token_missing` (none forwarded, or one naming somebody else) or `foundry_token_expired` (less than a minute left for a turn, less than fifty minutes or the session's own length for a live session). It is never answered as the backend's identity.
+- The job's `index` step makes the knowledge base whichever engine `retrieval.engine` names, and the `agent` step makes the toolbox and both agents' versions. Switching back to `own` puts `knowledgeSearch` back on the next turn; the versions are found by their content.
+- `retrieval.reasoningEffort`, `retrieval.voiceReasoningEffort`, the two deadlines, the reranker floor, the per-document cap and the planner do not apply to the agents' search: the tool takes a question and nothing else, and the base answers at `minimal`. They still shape the stage's library.
+- Removing `knowledgeSearch` from the [`tools`](#tools) document switches the service's tool off as well.
+- A thread kept in the service's conversations (`history.store` `foundry`) and a live session on Voice Live without a voice agent (`voice.runtime` `voiceLive`) stay on the backend's `knowledgeSearch`.
+
+What the backend no longer does on this route, and what the stage loses, is in [security](security.md#the-agent-service-as-the-searcher) and [limitations](limitations.md#retrieval-and-knowledge-bases).
 
 #### Retrieval reasoning effort
 

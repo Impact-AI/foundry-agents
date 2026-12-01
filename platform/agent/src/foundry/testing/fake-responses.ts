@@ -566,7 +566,7 @@ export function openaiRoutes(state: FakeState): Route[] {
 		{
 			method: "POST",
 			pattern: new RegExp(`^${V1}/responses$`),
-			handle({ body }) {
+			handle({ body, headers }) {
 				if ("agent" in body) throw new HttpError(400, "use agent_reference");
 				if (!("agent_reference" in body) && typeof body.model === "string")
 					return modelResponse(state, body);
@@ -635,6 +635,7 @@ export function openaiRoutes(state: FakeState): Route[] {
 					input,
 					agent: { name: reference.name, version: reference.version },
 					body,
+					bearer: (headers.get("authorization") ?? "").slice("Bearer ".length),
 				};
 				state.turns.push(turn);
 				const answer = nextAnswer(state, turn);

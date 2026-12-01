@@ -65,12 +65,32 @@ const SERVER_TOOLS: readonly {
 
 const tick = (name: string) => `\`${name}\``;
 
-function searchRule(enabled: readonly string[], verb: string): string {
+/**
+ * The knowledge base's entry while the Agent Service runs the search
+ * (`retrieval.tool: "foundry"`): the tool is the service's, under a name
+ * that differs by channel, and what it returns carries no media address, so
+ * it is named in words, as web search is.
+ */
+const SERVICE_SEARCH: (typeof SERVER_TOOLS)[number] = {
+	key: KNOWLEDGE_SEARCH,
+	name: "the knowledge base search",
+	line: "the knowledge base: passages, each with its document's id, title and path. No media URL comes with them: a picture is shown by opening its document",
+};
+
+function searchRule(
+	enabled: readonly string[],
+	verb: string,
+	serviceSearch: boolean,
+): string {
 	const knowledge = enabled.includes(KNOWLEDGE_SEARCH);
 	const web = enabled.includes(WEB_SEARCH);
 	if (!knowledge && !web)
 		return `You have no search on this turn, so you cannot look anything up: ${verb} plainly that you cannot check right now rather than answer from memory, and never invent media.`;
-	const first = knowledge ? tick(KNOWLEDGE_SEARCH) : "a web search";
+	const first = !knowledge
+		? "a web search"
+		: serviceSearch
+			? "a search of the knowledge base"
+			: tick(KNOWLEDGE_SEARCH);
 	const fallback =
 		knowledge && web
 			? " When the knowledge base comes back empty, search the web in the same turn."
@@ -88,19 +108,24 @@ function recordRule(enabled: readonly string[]): string | null {
 }
 
 export function surfaceBlock(
-	turn: Pick<ProductTurn, "enabledTools">,
+	turn: Pick<ProductTurn, "enabledTools" | "handedOver">,
 	channel: ReplyChannel,
 ): string {
+	// Whether the Agent Service runs the knowledge search in place of `knowledgeSearch`.
+	const serviceSearch = turn.handedOver?.includes(KNOWLEDGE_SEARCH) ?? false;
 	const spoken = channel === "spoken";
 	const verb = spoken ? "say" : "write";
 	const controls = STAGE_TOOLS.map(
 		(tool) => `- ${tick(tool.name)} — ${tool.description}`,
 	);
-	const server = SERVER_TOOLS.filter((t) =>
-		turn.enabledTools.includes(t.key),
-	).map(
-		(t) => `- ${t.name ?? tick(t.key)} — ${(spoken && t.spokenLine) || t.line}`,
-	);
+	const server = SERVER_TOOLS.filter((t) => turn.enabledTools.includes(t.key))
+		.map((t) =>
+			serviceSearch && t.key === KNOWLEDGE_SEARCH ? SERVICE_SEARCH : t,
+		)
+		.map(
+			(t) =>
+				`- ${t.name ?? tick(t.key)} — ${(spoken && t.spokenLine) || t.line}`,
+		);
 	return [
 		`THE STAGE. Beside this conversation is a stage you drive: a library of document cards, a reader for one document, a media section for one picture, a chart, a record card, a list of records, and a row of suggestion chips under the composer. Nothing reaches it unless you put it there, and the person sees the stage and hears ${spoken ? "your voice" : "your words"} together.`,
 		`CONTROLS ON THIS TURN. The interface registered these; each one answers you with a status line:\n${controls.join("\n")}`,
@@ -110,7 +135,7 @@ export function surfaceBlock(
 		"HOW YOU DRIVE IT.",
 		`- Act, don't offer. "Shall I show you?" wastes a turn: when a document, a picture, a figure or a record would help, put it up, then ${verb} your line.`,
 		`- Show without being asked. A document you draw on goes in the reader; a record you talk about goes on the record card; a figure over time goes on the chart. Read the live context first: what is already on the stage stays there and is not put up again.`,
-		`- ${searchRule(turn.enabledTools, verb)}`,
+		`- ${searchRule(turn.enabledTools, verb, serviceSearch)}`,
 		`- Never invent media. ${tick(PRESENT_CONTENT)} takes only a URL a search returned on this turn, exactly as returned. No URL is ever ${spoken ? "spoken" : "written in your reply"}: the stage shows it.`,
 		`- Every figure with its unit, ${spoken ? "said out loud" : "in the words"} and on the chart.`,
 		`- Every reply ends with ${tick(SUGGEST_NEXT)} carrying three short things the person might ask next. ${tick(CLEAR_STAGE)} is the one call that takes no line after it.`,

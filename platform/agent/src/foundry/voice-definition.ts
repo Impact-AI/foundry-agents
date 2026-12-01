@@ -96,6 +96,17 @@ export interface VoiceFunctionTool {
 	parameters: Record<string, unknown>;
 }
 
+/**
+ * A toolbox of the project's, at one version: how a voice agent takes a
+ * tool the service runs — the knowledge base's — and the one place a
+ * guardrail screens that tool's results before the model hears them.
+ */
+export interface VoiceToolboxTool {
+	type: "toolbox";
+	toolbox_name: string;
+	toolbox_version: string;
+}
+
 export interface VoiceAgentDefinition {
 	kind: "voice";
 	/** `self_deployed`: a deployment on this account, the chat's, run as a cascade, or a realtime model's, run speech-to-speech. `managed`: a model the service runs, named in `MANAGED_VOICE_MODELS`. */
@@ -119,8 +130,8 @@ export interface VoiceAgentDefinition {
 	output_modalities: ["audio"];
 	/** What the voice says while a tool call runs, written by the service's model in the conversation's language. Absent: nothing is, and never beside an OpenAI voice. */
 	interim_response?: InterimResponse;
-	/** Every control and every server tool the voice surface has, each call reaching the backend's socket. */
-	tools: VoiceFunctionTool[];
+	/** Every control and every server tool the voice surface has, each call reaching the backend's socket; and, when the service runs the knowledge search, the toolbox that holds its tool. */
+	tools: (VoiceFunctionTool | VoiceToolboxTool)[];
 	rai_config?: { rai_policy_name: string };
 	/** Never true: Foundry keeps no transcript and no audio of a session (Q3). */
 	store: false;
@@ -164,6 +175,8 @@ export interface VoiceDefinitionInput {
 	/** The base tier's voice, or the OpenAI voice a speech-to-speech session speaks with: what a session speaks with until its update says otherwise. */
 	voiceName: string;
 	raiPolicy?: string;
+	/** The toolbox version that holds the knowledge base's tool, when the service runs the search; absent: the backend's function does. */
+	toolbox?: { name: string; version: string };
 	/** Whether the voice fills a tool call's wait; false for a voice tester who turned it off. Absent is true. An OpenAI voice never does. */
 	interim?: boolean;
 	/**
@@ -287,6 +300,15 @@ export function voiceAgentDefinition(
 					>,
 				}),
 			),
+			...(input.toolbox
+				? [
+						{
+							type: "toolbox" as const,
+							toolbox_name: input.toolbox.name,
+							toolbox_version: input.toolbox.version,
+						},
+					]
+				: []),
 		],
 		...(input.raiPolicy
 			? { rai_config: { rai_policy_name: input.raiPolicy } }

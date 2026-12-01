@@ -1,11 +1,15 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { scopedEnv } from "@platform/test-support";
 import {
+	FOUNDRY_SCOPE,
+	foundryDelegationOn,
+	foundryTokenFor,
 	LIVE_SESSION_TOKEN_LIFE_MS,
 	resetSearchTokens,
 	SEARCH_SCOPE,
 	searchPermissionsOn,
 	searchTokenFor,
+	signInScope,
 } from "./search-token";
 
 /**
@@ -147,4 +151,53 @@ test("an endpoint that cannot be reached is no token, never a throw into the pag
 		elsewhere();
 		said.mockRestore();
 	}
+});
+
+test("the Foundry switch redeems the same refresh token for the project's permission, held apart from the Search token, and a refusal names it", async () => {
+	expect(foundryDelegationOn()).toBe(false);
+	const on = scopedEnv({ AUTH_FOUNDRY_DELEGATION: "1" });
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		expect(foundryDelegationOn()).toBe(true);
+		answer = issued("search-1", 3600);
+		expect(await searchTokenFor("oid-1", "refresh-1")).toBe("search-1");
+		answer = issued("foundry-1", 3600);
+		expect(await foundryTokenFor("oid-1", "refresh-1")).toBe("foundry-1");
+		expect(asked.map((form) => form.get("scope"))).toEqual([
+			SEARCH_SCOPE,
+			FOUNDRY_SCOPE,
+		]);
+		expect(FOUNDRY_SCOPE).toBe("https://ai.azure.com/user_impersonation");
+		// Each is held under its own resource: neither is handed out as the other.
+		expect(await searchTokenFor("oid-1", "refresh-1")).toBe("search-1");
+		expect(await foundryTokenFor("oid-1", "refresh-1")).toBe("foundry-1");
+		expect(asked).toHaveLength(2);
+		answer = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+		expect(await foundryTokenFor("oid-2", "refresh-2")).toBeNull();
+		expect(String(said.mock.calls.at(-1)?.[0])).toStartWith(
+			"[auth] foundry_token.refused: the identity provider issued no token for the Foundry project (400 invalid_grant)",
+		);
+	} finally {
+		said.mockRestore();
+		on();
+	}
+});
+
+test("one sign-in request names one resource: Search's with its switch on, the Foundry one when only that is, none with neither, and never under the local sign-in", () => {
+	expect(signInScope()).toBe(` offline_access ${SEARCH_SCOPE}`);
+	const both = scopedEnv({ AUTH_FOUNDRY_DELEGATION: "1" });
+	expect(signInScope()).toBe(` offline_access ${SEARCH_SCOPE}`);
+	both();
+	const foundry = scopedEnv({
+		AUTH_SEARCH_PERMISSIONS: undefined,
+		AUTH_FOUNDRY_DELEGATION: "1",
+	});
+	expect(signInScope()).toBe(` offline_access ${FOUNDRY_SCOPE}`);
+	const local = scopedEnv({ AUTH_MODE: "local" });
+	expect(signInScope()).toBe("");
+	local();
+	foundry();
+	const neither = scopedEnv({ AUTH_SEARCH_PERMISSIONS: undefined });
+	expect(signInScope()).toBe("");
+	neither();
 });

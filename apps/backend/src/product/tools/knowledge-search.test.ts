@@ -15,7 +15,7 @@ import {
 } from "@platform/knowledge/testing";
 import { scopedEnv } from "@platform/test-support";
 import { SURFACES } from "../surfaces";
-import { knowledgeSearch } from "./knowledge-search";
+import { knowledgeSearch, serviceKnowledgeBase } from "./knowledge-search";
 
 /**
  * The one decision both channels take: `retrieval.engine` names the engine,
@@ -216,4 +216,57 @@ test("a search refused for the person's token tells the model why, so a live ses
 	});
 	expect(refused.passages).toEqual([]);
 	expect(refused.notice).toContain("do not say that nothing was found");
+});
+
+test("the knowledge base is handed to the Agent Service only on retrieval.tool foundry, with the connection made and Search seen to hold the index to the person: the base's MCP address, the connection and the tool guardrail, in place of knowledgeSearch", async () => {
+	const SEARCH = {
+		enforceAccessControl: true,
+		enforcedBy: "searchPermissions",
+	};
+	const staged = (access: object, tool: string, connection?: string) => {
+		restoreSettings();
+		restoreSettings = stagedSettings({
+			access,
+			knowledge: { retrieval: { tool } },
+		});
+		return scopedEnv({
+			FOUNDRY_KNOWLEDGE_CONNECTION: connection,
+			FOUNDRY_TOOL_RAI_POLICY: "/subscriptions/s/raiPolicies/tool-results",
+		});
+	};
+	resetSearchClients();
+	trimmed(fakeSearchClient());
+	let restore = staged(SEARCH, "foundry", "knowledge-base");
+	try {
+		expect(await serviceKnowledgeBase()).toEqual({
+			replaces: "knowledgeSearch",
+			serverUrl:
+				"https://search.test/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
+			connection: "knowledge-base",
+			raiPolicy: "/subscriptions/s/raiPolicies/tool-results",
+		});
+		// The backend's search by default, and wherever the hand-over cannot be served.
+		for (const [access, tool, connection] of [
+			[SEARCH, "own", "knowledge-base"],
+			[SEARCH, "foundry", undefined],
+			// The readers clause, or no enforcement: the service's tool would return every document.
+			[{ ...SEARCH, enforcedBy: "readersClause" }, "foundry", "knowledge-base"],
+			[{ ...SEARCH, enforceAccessControl: false }, "foundry", "knowledge-base"],
+		] as const) {
+			restore();
+			restore = staged(access, tool, connection);
+			expect(
+				await serviceKnowledgeBase(),
+				JSON.stringify([access, tool]),
+			).toBeNull();
+		}
+		// The settings alone are not trusted: an index that is not seen to trim keeps the backend's search.
+		restore();
+		restore = staged(SEARCH, "foundry", "knowledge-base");
+		resetSearchClients();
+		fakeSearchClient();
+		expect(await serviceKnowledgeBase()).toBeNull();
+	} finally {
+		restore();
+	}
 });

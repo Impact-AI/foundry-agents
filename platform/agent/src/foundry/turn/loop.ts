@@ -75,6 +75,8 @@ export interface LoopContext {
 	controls: ReadonlySet<string>;
 	maxSteps: number;
 	signal?: AbortSignal;
+	/** The person's own bearer for the project, when the turn's knowledge search is the service's tool: every response is then asked as them. */
+	asPerson?: string;
 	/** Whether the thread ended under the turn: asked before each further step, and a yes is the turn's end. */
 	ended?: () => Promise<boolean>;
 	/** The version went missing under the turn (a prune): the version to use instead. */
@@ -173,12 +175,22 @@ async function* stepEvents(
 		structured_inputs: { [PERSONALIZATION_INPUT]: ctx.personalization },
 	});
 	try {
-		yield* streamResponse(body(ctx.agent.version), ctx.signal);
+		yield* streamResponse(
+			body(ctx.agent.version),
+			ctx.signal,
+			undefined,
+			ctx.asPerson,
+		);
 	} catch (err) {
 		// A version pruned under a replica that still pinned it: made again once.
 		if (!hasStatus(err, 404)) throw err;
 		ctx.agent.version = await ctx.reensure();
-		yield* streamResponse(body(ctx.agent.version), ctx.signal);
+		yield* streamResponse(
+			body(ctx.agent.version),
+			ctx.signal,
+			undefined,
+			ctx.asPerson,
+		);
 	}
 }
 

@@ -8,6 +8,7 @@
 export {
 	type CallerClaims,
 	callerAssertion,
+	FOUNDRY_TOKEN_HEADER,
 	SEARCH_TOKEN_HEADER,
 } from "@platform/identity/assertions";
 export type { SignInOutcome } from "@platform/identity/claims";

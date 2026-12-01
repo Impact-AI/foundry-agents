@@ -76,6 +76,7 @@ Everything an operator tunes is the `knowledge` document in App Configuration. I
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `retrieval.engine` | `hybrid` | `hybrid` or `knowledgeBase`; the deploy's `RETRIEVAL_ENGINE` is the default when it is set. |
+| `retrieval.tool` | `own` | Who runs the agents' search: `own`, the backend's function, or `foundry`, the knowledge base as the Agent Service's own tool, called as the signed-in person, which this package serves with the base (made whichever engine is named) and its MCP address (`knowledgeBaseMcpUrl`); the deploy's `RETRIEVAL_TOOL` is the default when it is set. |
 | `retrieval.reasoningEffort` | `minimal` | The effort a typed turn's knowledge-base search asks for: `minimal`, `low` or `medium`. |
 | `retrieval.voiceReasoningEffort` | none | The same for a live session; unset, the typed one. |
 | `retrieval.deadlineMs` | 8000 | The bound on one search request of a typed turn, and on the tag vocabulary's facet query, a second to a minute. |

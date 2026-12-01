@@ -6,6 +6,7 @@ import type { Locale } from "../i18n/locales";
 import {
 	type CallerClaims,
 	callerAssertion,
+	FOUNDRY_TOKEN_HEADER,
 	SEARCH_TOKEN_HEADER,
 } from "../identity";
 
@@ -23,6 +24,8 @@ export interface Caller {
 	locale: Locale;
 	/** The person's own Azure AI Search token, where the deployment asks a sign-in for one (`../search-token`); forwarded as it is. */
 	searchToken?: string;
+	/** The person's own token for the Foundry project, where the deployment redeems one; forwarded as it is. */
+	foundryToken?: string;
 }
 
 export class BackendError extends Error {
@@ -71,7 +74,7 @@ export function isAbort(err: unknown, signal?: AbortSignal): boolean {
 	);
 }
 
-/** The headers every call carries: the assertion and the language — and the person's Search token where there is one — beside any the call adds. */
+/** The headers every call carries: the assertion and the language — and the person's Search and Foundry tokens where there are any — beside any the call adds. */
 export async function callerHeaders(
 	caller: Caller,
 	headers: Record<string, string> = {},
@@ -83,6 +86,9 @@ export async function callerHeaders(
 		"Accept-Language": caller.locale,
 		...(caller.searchToken
 			? { [SEARCH_TOKEN_HEADER]: caller.searchToken }
+			: {}),
+		...(caller.foundryToken
+			? { [FOUNDRY_TOKEN_HEADER]: caller.foundryToken }
 			: {}),
 	};
 }

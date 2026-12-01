@@ -40,6 +40,8 @@ export function stubHost(
 		voiceLive?: { model: string };
 		/** Responses one turn may ask for with the backend's answers. */
 		maxSteps?: number;
+		/** The person's own bearer the binding carries, for a session the service searches as them. */
+		token?: string;
 	} = {},
 ) {
 	const bound: LiveVoiceRequest[] = [];
@@ -59,6 +61,7 @@ export function stubHost(
 					agentName: VOICE_AGENT,
 					version: options.version ?? VOICE_VERSION,
 					maxSteps: options.maxSteps ?? 6,
+					...(options.token ? { token: options.token } : {}),
 					structuredInputs: {
 						personalization: "<person>someone</person>",
 						language: request.locale,

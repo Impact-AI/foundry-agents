@@ -1,6 +1,9 @@
+import { envString } from "@platform/config";
 import { type AuthMode, authMode } from "@platform/identity";
 import {
 	type AccessSettings,
+	type KnowledgeSettings,
+	knowledgeSettings,
 	readableSettings,
 	searchTrims,
 	settledAccessSettings,
@@ -23,18 +26,57 @@ export function enforcementRefusal(
 }
 
 /**
+ * The same for `retrieval.tool: "foundry"`, where the Agent Service runs
+ * the agents' search itself, as the person: it needs a person's Microsoft
+ * Entra token to call the service with, an index Azure AI Search trims by
+ * that person (the service's tool carries no filter of the backend's, so
+ * under the readers clause it would return every document), and the
+ * project connection the tool runs under, which the template makes when
+ * the deploy chose the tool (`RETRIEVAL_TOOL`).
+ */
+export function serviceToolRefusal(
+	tool: KnowledgeSettings["retrieval"]["tool"],
+	access: Pick<AccessSettings, "enforceAccessControl" | "enforcedBy">,
+	mode: AuthMode,
+	connection = envString("FOUNDRY_KNOWLEDGE_CONNECTION"),
+): string | null {
+	if (tool !== "foundry") return null;
+	if (mode === "local")
+		return "retrieval.tool is foundry and AUTH_MODE is local — the Agent Service runs the search as the signed-in person, from their Microsoft Entra token, and a local sign-in has none. Set AUTH_MODE to entra, or retrieval.tool to own.";
+	if (!searchTrims(access))
+		return "retrieval.tool is foundry and Azure AI Search does not enforce the readers — the Agent Service's knowledge-base tool carries no filter of the backend's, so only Search's own permissions hold a search to the person asking. Set access.enforceAccessControl to true and access.enforcedBy to searchPermissions (and run the job's index step), or retrieval.tool to own.";
+	if (!connection)
+		return "retrieval.tool is foundry and FOUNDRY_KNOWLEDGE_CONNECTION is empty — the project has no connection for the knowledge base's tool to run under. Deploy with RETRIEVAL_TOOL=foundry (azd env set RETRIEVAL_TOOL foundry, then azd up), which makes it, or set retrieval.tool to own.";
+	return null;
+}
+
+function refusalOf(
+	access: AccessSettings,
+	knowledge: KnowledgeSettings,
+): string | null {
+	const mode = authMode();
+	return (
+		enforcementRefusal(access, mode) ??
+		serviceToolRefusal(knowledge.retrieval.tool, access, mode)
+	);
+}
+
+/**
  * For the backend's start: refused while the stored settings cannot work
  * under this process's sign-in mode. Settings no store has answered for yet
  * refuse nothing here; every search is refused on them until they are read.
  */
 export async function assertEnforceable(): Promise<void> {
 	const settings = await readableSettings();
-	const refusal = settings && enforcementRefusal(settings, authMode());
+	const refusal = settings && refusalOf(settings, await knowledgeSettings());
 	if (refusal) throw new Error(refusal);
 }
 
 /** For the job's steps, which have no later request to try again on. */
 export async function assertEnforceableSettled(): Promise<void> {
-	const refusal = enforcementRefusal(await settledAccessSettings(), authMode());
+	const refusal = refusalOf(
+		await settledAccessSettings(),
+		await knowledgeSettings(),
+	);
 	if (refusal) throw new Error(refusal);
 }

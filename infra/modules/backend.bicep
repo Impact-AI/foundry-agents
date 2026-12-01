@@ -17,8 +17,8 @@ param vaultUri string
 param settingsEndpoint string
 @description('The Cosmos DB account endpoint and the database on it that holds the accounts, the persona and the thread index.')
 param cosmos { endpoint: string, database: string }
-@description('The Foundry project the agent runs in and the guardrail its versions carry.')
-param foundry { endpoint: string, raiPolicy: string }
+@description('The Foundry project the agent runs in, the guardrail its versions carry, the one a toolbox screens a tool\'s results with, and the connection the knowledge base\'s tool runs under (empty: none was made).')
+param foundry { endpoint: string, raiPolicy: string, toolRaiPolicy: string, knowledgeConnection: string }
 @description('The container every library is uploaded to: the job describes and indexes it, the backend reads its pictures and its text documents.')
 param libraryContainer string
 @description('The container the deployment\'s logo is read from, apart from the library.')
@@ -40,7 +40,7 @@ param privateNetworking bool
 @description('Whether the knowledge base\'s own planning deployment is made (`models.knowledgeBase`): the job then writes it into the base, and the `chat` deployment otherwise, so a search may run above minimal effort either way.')
 param knowledgeBasePlanner bool
 @description('The components the deploy chose, each the starting value of its settings field; empty is the shipped default.')
-param components { memoryStore: string, historyStore: string, retrievalEngine: string, voiceEngine: string }
+param components { memoryStore: string, historyStore: string, retrievalEngine: string, retrievalTool: string, voiceEngine: string }
 @description('The business system the records adapter reads and the scope its token is requested for; an empty URL reads the sample records.')
 param records { url: string, scope: string }
 @description('How people sign in: entra, the identity provider, or local, a named demo sign-in. Hardened forces entra.')
@@ -88,6 +88,7 @@ var env = [
   { name: 'MEMORY_STORE', value: components.memoryStore }
   { name: 'HISTORY_STORE', value: components.historyStore }
   { name: 'RETRIEVAL_ENGINE', value: components.retrievalEngine }
+  { name: 'RETRIEVAL_TOOL', value: components.retrievalTool }
   { name: 'VOICE_ENGINE', value: components.voiceEngine }
   { name: 'COSMOS_ENDPOINT', value: cosmos.endpoint }
   { name: 'COSMOS_DATABASE', value: cosmos.database }
@@ -97,6 +98,8 @@ var env = [
   { name: 'REDIS_RETRY_COOLDOWN_MS', value: '' }
   { name: 'FOUNDRY_PROJECT_ENDPOINT', value: foundry.endpoint }
   { name: 'FOUNDRY_RAI_POLICY', value: foundry.raiPolicy }
+  { name: 'FOUNDRY_KNOWLEDGE_CONNECTION', value: foundry.knowledgeConnection }
+  { name: 'FOUNDRY_TOOL_RAI_POLICY', value: foundry.toolRaiPolicy }
   { name: 'FOUNDRY_MEMORY_STORE', value: '' }
   { name: 'FOUNDRY_REQUEST_DEADLINE_MS', value: '' }
   { name: 'AZURE_OPENAI_RESOURCE_NAME', value: modelsResourceName }

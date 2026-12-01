@@ -25,6 +25,7 @@ $components = [ordered]@{
 	HISTORY_STORE    = @('own', 'foundry')
 	VOICE_ENGINE     = @('cascade', 'speechToSpeech')
 	RETRIEVAL_ENGINE = @('hybrid', 'knowledgeBase')
+	RETRIEVAL_TOOL   = @('own', 'foundry')
 }
 foreach ($name in $components.Keys) {
 	$value = [Environment]::GetEnvironmentVariable($name)

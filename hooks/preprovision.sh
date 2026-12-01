@@ -32,6 +32,7 @@ check_component MEMORY_STORE foundry own
 check_component HISTORY_STORE own foundry
 check_component VOICE_ENGINE cascade speechToSpeech
 check_component RETRIEVAL_ENGINE hybrid knowledgeBase
+check_component RETRIEVAL_TOOL own foundry
 if [ "$private_networking" = "true" ] && [ "${MEMORY_STORE:-}" = "foundry" ]; then
 	refuse "agent.memory.store_unreachable_private: memory.store is foundry on a private deployment (PRIVATE_NETWORKING), where the Foundry memory store extraction calls the account from public Microsoft addresses and is refused 403; Microsoft documents that VNet integration is not supported for memory stores. Set MEMORY_STORE=own (azd env set MEMORY_STORE own), and memory.store to own in the app/agent document if it exists."
 fi

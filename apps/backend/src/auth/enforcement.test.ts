@@ -1,11 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { stagedAccessSettings } from "@platform/knowledge/testing";
+import {
+	stagedAccessSettings,
+	stagedSettings,
+} from "@platform/knowledge/testing";
 import { scopedEnv } from "@platform/test-support";
-import { searchTokenOf } from "./caller";
+import { foundryTokenOf, searchTokenOf } from "./caller";
 import {
 	assertEnforceable,
 	assertEnforceableSettled,
 	enforcementRefusal,
+	serviceToolRefusal,
 } from "./enforcement";
 
 let restoreEnv = () => {};
@@ -74,4 +78,70 @@ test("the person's Search token is the forwarded header, as it came; absent or b
 	);
 	expect(searchTokenOf(request({ "x-search-authorization": "  " }))).toBeNull();
 	expect(searchTokenOf(request({}))).toBeNull();
+});
+
+test("the person's token for the Foundry project is its own forwarded header, read the same way", () => {
+	const request = (headers: Record<string, string>) =>
+		new Request("http://backend.test/agent/run", { headers });
+	expect(foundryTokenOf(request({ "x-foundry-authorization": "d.e.f" }))).toBe(
+		"d.e.f",
+	);
+	expect(
+		foundryTokenOf(request({ "x-foundry-authorization": " " })),
+	).toBeNull();
+	// The Search token is never read as it.
+	expect(
+		foundryTokenOf(request({ "x-search-authorization": "a.b.c" })),
+	).toBeNull();
+});
+
+const READERS = {
+	enforceAccessControl: true,
+	enforcedBy: "readersClause",
+} as const;
+
+test("the Agent Service's own search is refused by name unless people sign in with Entra, Search enforces the readers and the project has the tool's connection", () => {
+	expect(serviceToolRefusal("own", READERS, "local", undefined)).toBeNull();
+	expect(serviceToolRefusal("foundry", SEARCH, "entra", "kb")).toBeNull();
+	expect(serviceToolRefusal("foundry", SEARCH, "local", "kb")).toContain(
+		"retrieval.tool is foundry and AUTH_MODE is local",
+	);
+	// Under the readers clause, or with enforcement off, the service's tool would return every document.
+	for (const access of [READERS, { ...SEARCH, enforceAccessControl: false }])
+		expect(serviceToolRefusal("foundry", access, "entra", "kb")).toContain(
+			"retrieval.tool is foundry and Azure AI Search does not enforce the readers",
+		);
+	expect(serviceToolRefusal("foundry", SEARCH, "entra", undefined)).toContain(
+		"FOUNDRY_KNOWLEDGE_CONNECTION is empty",
+	);
+});
+
+test("the backend's start and the job's steps fail on a stored retrieval.tool the deployment cannot serve, and pass once it can", async () => {
+	const staged = (access: object, connection?: string) => {
+		restoreEnv();
+		restoreSettings();
+		restoreEnv = scopedEnv({
+			APP_CONFIG_ENDPOINT: undefined,
+			AUTH_MODE: "entra",
+			FOUNDRY_KNOWLEDGE_CONNECTION: connection,
+		});
+		restoreSettings = stagedSettings({
+			access,
+			knowledge: { retrieval: { tool: "foundry" } },
+		});
+	};
+	staged(READERS, "knowledge-base");
+	await expect(assertEnforceable()).rejects.toThrow(
+		"Azure AI Search does not enforce the readers",
+	);
+	await expect(assertEnforceableSettled()).rejects.toThrow(
+		"Azure AI Search does not enforce the readers",
+	);
+	staged(SEARCH);
+	await expect(assertEnforceable()).rejects.toThrow(
+		"FOUNDRY_KNOWLEDGE_CONNECTION is empty",
+	);
+	staged(SEARCH, "knowledge-base");
+	await assertEnforceable();
+	await assertEnforceableSettled();
 });

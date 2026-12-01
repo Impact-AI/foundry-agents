@@ -8,7 +8,7 @@ import { type Context, Hono } from "hono";
 import type { AppEnv } from "../auth/context";
 import {
 	accessOf,
-	callerAccess,
+	callerIdentity,
 	requireStanding,
 	stillAdmitted,
 } from "../auth/standing";
@@ -89,7 +89,7 @@ async function liveCallerOf(
 	return {
 		voice: voiceCallerOf(c, product),
 		resourceId: who.sub,
-		identity: { ...callerAccess(c), tier: access.tier },
+		identity: callerIdentity(c),
 		tuning: await sessionTuningOf(c.get("account") ?? null, access.tier),
 		stillAdmitted: stillAdmitted(c),
 	};

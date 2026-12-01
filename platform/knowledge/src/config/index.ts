@@ -23,6 +23,8 @@ export {
 	knowledgeSettings,
 	parseKnowledgeSettings,
 	RETRIEVAL_ENGINES,
+	RETRIEVAL_TOOLS,
 	type RetrievalEngine,
+	type RetrievalTool,
 	resetKnowledgeSettings,
 } from "./knowledge";

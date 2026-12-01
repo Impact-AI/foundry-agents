@@ -9,6 +9,7 @@ export {
 	readerAdmits,
 	readFor,
 	SHIELDED_CLEAN,
+	searchHoldsReaders,
 	servedFilter,
 } from "./access";
 export {

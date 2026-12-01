@@ -155,6 +155,19 @@ export function knowledgeBaseUrl(): string {
 	return `${knowledgeBasePath()}?api-version=${KNOWLEDGE_BASE_PREVIEW_API_VERSION}`;
 }
 
+/**
+ * The version the base's MCP endpoint is addressed on, by the agents' own
+ * knowledge-base tool and by the project connection it runs under
+ * (`infra/modules/foundry.bicep` writes the same address as the
+ * connection's target).
+ */
+export const KNOWLEDGE_BASE_MCP_API_VERSION = "2026-10-01";
+
+/** The base as an MCP server: what an agent's version names when the Agent Service runs the search (`retrieval.tool: "foundry"`). */
+export function knowledgeBaseMcpUrl(): string {
+	return `${knowledgeBasePath()}/mcp?api-version=${KNOWLEDGE_BASE_MCP_API_VERSION}`;
+}
+
 /** The base's `retrieve` route, which `knowledgeSearch` calls with the backend as the caller (`search.ts`). */
 export function knowledgeBaseRetrieveUrl(): string {
 	return `${knowledgeBasePath()}/retrieve?api-version=${KNOWLEDGE_BASE_PREVIEW_API_VERSION}`;

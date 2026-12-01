@@ -1,9 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { unreadableConfigStore } from "@platform/config/testing";
+import { scopedEnv } from "@platform/test-support";
 import { searchDeadlineMs } from "../query/search";
 import { stagedKnowledgeSettings } from "../testing/fake-config";
 import {
 	DEFAULT_KNOWLEDGE_SETTINGS,
+	defaultKnowledgeSettings,
 	knowledgeSettings,
 	parseKnowledgeSettings,
 	resetKnowledgeSettings,
@@ -40,6 +42,7 @@ test("a stored document is merged leaf by leaf: a fraction, a list and a zero wh
 	expect(settings).toEqual({
 		retrieval: {
 			engine: "hybrid",
+			tool: "own",
 			reasoningEffort: "minimal",
 			voiceReasoningEffort: null,
 			deadlineMs: 8000,
@@ -204,6 +207,33 @@ test("the engine is one of the two named, hybrid unless the document says the ot
 				DEFAULT_KNOWLEDGE_SETTINGS,
 			).retrieval.engine,
 		).toBe("hybrid");
+});
+
+test("who runs the agents' search is the backend unless the document, or the deploy's variable, names the Agent Service", () => {
+	expect(DEFAULT_KNOWLEDGE_SETTINGS.retrieval.tool).toBe("own");
+	const stored = (tool: unknown) =>
+		parseKnowledgeSettings({ retrieval: { tool } }, DEFAULT_KNOWLEDGE_SETTINGS)
+			.retrieval.tool;
+	expect(stored("foundry")).toBe("foundry");
+	for (const tool of ["Foundry", "", 1, null]) expect(stored(tool)).toBe("own");
+	const chosen = scopedEnv({
+		RETRIEVAL_TOOL: "foundry",
+		RETRIEVAL_ENGINE: undefined,
+	});
+	try {
+		expect(defaultKnowledgeSettings().retrieval).toMatchObject({
+			tool: "foundry",
+			engine: "hybrid",
+		});
+	} finally {
+		chosen();
+	}
+	const unknown = scopedEnv({ RETRIEVAL_TOOL: "bogus" });
+	try {
+		expect(defaultKnowledgeSettings().retrieval.tool).toBe("own");
+	} finally {
+		unknown();
+	}
 });
 
 test("the memo serves the default before a store answers, and what the store says after", async () => {

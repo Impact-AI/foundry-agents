@@ -60,7 +60,14 @@ describes them.
     inside the turn's scope, and `sources`, the documents a result named. Each
     tool has a key the operator switches it off by. `WEB_SEARCH` is among those
     keys; it is the service's `web_search` tool rather than one of the
-    product's.
+    product's. A product may also hand one of its tools' work to a knowledge
+    base the service asks itself (`knowledgeBase()`, a
+    `ServiceKnowledgeBase`): the host then takes that tool out of the
+    versions, puts the service's tool in (through a toolbox on the voice
+    agent), and asks the service as the signed-in person, refusing a turn
+    that carries no token of theirs (`foundry/person-token.ts`). The turn the
+    product is asked about names such a tool's key in `handedOver`, so its
+    words can name the work without the tool.
   - `messages` is the wire format in both directions, with no SDK type on
     either side. It carries text, reasoning (a new id is a new summary part),
     and tool calls and results, each marked with where the tool ran (`server`,

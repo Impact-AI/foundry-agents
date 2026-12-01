@@ -15,7 +15,11 @@ import type { NextAuthConfig, Session } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { LOCAL_PROVIDER_ID } from "./src/auth-providers";
-import { SEARCH_SIGN_IN_SCOPE, searchPermissionsOn } from "./src/search-token";
+import {
+	foundryDelegationOn,
+	searchPermissionsOn,
+	signInScope,
+} from "./src/search-token";
 
 /**
  * Edge-safe Auth.js config: providers and callbacks only, no Node-only
@@ -79,13 +83,12 @@ function providerFor(mode: AuthMode) {
 		// `select_account` is what makes signing out mean anything: the
 		// provider keeps its own browser session, and without a prompt the next
 		// request is answered silently with the account just signed out of.
-		// With `AUTH_SEARCH_PERMISSIONS`, the delegated permission on Azure AI
-		// Search and a refresh token as well (`src/search-token.ts`).
+		// With `AUTH_SEARCH_PERMISSIONS` or `AUTH_FOUNDRY_DELEGATION`, a
+		// delegated permission and a refresh token as well
+		// (`src/search-token.ts`).
 		authorization: {
 			params: {
-				scope: searchPermissionsOn()
-					? `openid profile email ${SEARCH_SIGN_IN_SCOPE}`
-					: "openid profile email",
+				scope: `openid profile email${signInScope()}`,
 				prompt: "select_account",
 			},
 		},
@@ -128,7 +131,10 @@ export function buildAuthConfig(mode: AuthMode) {
 					token.signedInAt = nowSeconds();
 					// Kept on the encrypted token alone: the session callback
 					// below never copies it, so no page and no browser reads it.
-					if (searchPermissionsOn() && account.refresh_token)
+					if (
+						(searchPermissionsOn() || foundryDelegationOn()) &&
+						account.refresh_token
+					)
 						token.searchRefreshToken = account.refresh_token;
 					return token;
 				}

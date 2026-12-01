@@ -13,7 +13,7 @@ import type { AppDeps } from "../app";
 import type { AppEnv } from "../auth/context";
 import {
 	accessOf,
-	callerAccess,
+	callerIdentity,
 	requireStanding,
 	stillAdmitted,
 } from "../auth/standing";
@@ -47,7 +47,7 @@ export function agentRoutes({
 			resourceId: who.sub,
 			surface: product.surfaces.web,
 			languageName: languageOf(product.locales, c.req.raw.headers).name,
-			caller: { ...callerAccess(c), tier: access.tier },
+			caller: callerIdentity(c),
 			stillAdmitted: stillAdmitted(c),
 		});
 		if (UNSTARTED.has(response.status) && !isUnmetered(access.tier))

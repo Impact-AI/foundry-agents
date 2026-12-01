@@ -54,13 +54,14 @@ A library is loaded through the job's own steps: described into blob metadata, i
 
 ### The agent on Foundry
 
-The fake Foundry stands in for agents and versions, conversations and their items, streamed responses, and memory stores and their long-running update. It is strict, refusing what the service refuses. The suites cover:
+The fake Foundry stands in for agents and versions, toolboxes and their versions, conversations and their items, streamed responses, and memory stores and their long-running update. It is strict, refusing what the service refuses. The suites cover:
 
 - the version a turn runs on and what it holds;
 - the requests sent and never sent;
 - the tool loop with the browser's controls and a mixed response, and the step limit;
 - web search and its charge;
 - pictures deleted, and the skill reader in the version a turn runs on;
+- the knowledge base as the service's own tool (`foundry/service-knowledge.test.ts`): what each agent's version and the toolbox hold on each route, whose bearer a turn's responses and a live session's socket are asked with, and a turn with no token of the person's refused before a model is asked;
 - the job's steps, and everything an erase reaches.
 
 ### Template
@@ -141,6 +142,7 @@ The ingestion is Azure's, and the stand-in indexer runs the template's definitio
 - On a chunk in the portal's search explorer: `oids`, `groups`, `title`, `summary` and `tags` decoded from the blob's metadata, and `injection: false` after the load.
 - Two people in different Entra groups, with `enforceAccessControl` on, each find their own restricted document and not the other's; a `local` sign-in finds only `all`.
 - With `access.enforcedBy` at `searchPermissions`: the same two-person check, by search and by voice. The stand-in index trims as Microsoft documents the service to, and Search refuses any token that is not a signed-in person's, so what a real person's token returns is shown only by a person signing in ([documents](documents.md#check-readers-on-a-hardened-deployment)).
+- With `retrieval.tool` at `foundry`: the same two-person check by a typed question and by voice, each person holding Foundry User on the project; a person outside the group refused by the service; a session signed in before the permission refused with `foundry_token_missing`; the job's `agent` step making the toolbox and both versions once, and a second run changing nothing; a spoken search and a stage control in one live session; and on a private deployment, the voice session listing the base's tool rather than `mcp_list_tools.failed`. The stand-in service accepts the definitions as the template writes them and records whose bearer a response was asked with; it does not search, trim or screen.
 - A file deleted from the directory loses its chunks at the next load; an unchanged directory uploads nothing and the indexer reads nothing.
 - In hardened mode, the indexer reaches the private storage account (the trusted-service path) and the Foundry account.
 

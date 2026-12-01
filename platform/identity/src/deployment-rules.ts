@@ -49,6 +49,20 @@ const searchPermissions: DeploymentRule = {
 			: null,
 };
 
+/**
+ * `AUTH_FOUNDRY_DELEGATION` asks every sign-in for the person's own token
+ * for the Foundry project, which only the identity provider issues: under
+ * the local sign-in there is none, and every turn that needs one would be
+ * refused.
+ */
+const foundryDelegation: DeploymentRule = {
+	check: (env) =>
+		isOn(env.AUTH_FOUNDRY_DELEGATION) &&
+		parseAuthMode(env.AUTH_MODE?.trim()) === "local"
+			? "AUTH_FOUNDRY_DELEGATION is on and AUTH_MODE is local — a person's token for the Foundry project comes from the identity provider's sign-in, and a local sign-in has none; set AUTH_MODE to entra, or deploy with RETRIEVAL_TOOL unset."
+			: null,
+};
+
 /** Shorter than this a secret is a guess away: the template generates 64 characters. */
 const AUTH_SECRET_MIN_LENGTH = 32;
 
@@ -112,4 +126,5 @@ export const identityDeploymentRules: readonly DeploymentRule[] = [
 	roleGatedAdmission,
 	providerSignIn,
 	searchPermissions,
+	foundryDelegation,
 ];

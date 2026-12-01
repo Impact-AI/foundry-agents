@@ -7,12 +7,15 @@
  * it to them after the project's identity has its roles on the three stores,
  * and the narrower roles follow them. Hardened injects the agent into a
  * subnet of its own, which creates the account's capability host; the demo
- * makes that host itself. People who sign in hold no Azure role, and no key
- * leaves the resource that issued it.
+ * makes that host itself. People who sign in hold no Azure role unless the
+ * deployment names a group for the project, and no key leaves the resource
+ * that issued it. With `retrievalTool` at `foundry` the project also holds
+ * the knowledge base's MCP endpoint as a connection.
  */
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { KNOWLEDGE_BASE_MCP_API_VERSION } from "../platform/knowledge/src/knowledge-base/definition";
 import {
 	allResources,
 	compiledMain,
@@ -133,9 +136,10 @@ for (const hardened of [false, true]) {
 
 function guardedDeployments(overrides: Record<string, unknown>) {
 	const d = deployment(overrides);
-	const policies = ofType(d, RAI);
-	expect(policies).toHaveLength(1);
-	const name = String(policies[0]?.name).split("/").pop();
+	// The deployments' guardrail, and the one a toolbox screens a tool's results with.
+	const policies = ofType(d, RAI).map((p) => String(p.name).split("/").pop());
+	expect(policies.sort()).toEqual(["default-indirect", "tool-results"]);
+	const name = "default-indirect";
 	const deployments = ofType(d, DEPLOYMENT);
 	for (const each of deployments)
 		expect(
@@ -190,7 +194,11 @@ it("the guardrail is DefaultV2 with indirect attacks blocked, and keeps every de
 			blocking: boolean;
 			severityThreshold?: string;
 		}[];
-	}>(ofType(deployment(), RAI)[0]);
+	}>(
+		ofType(deployment(), RAI).find((p) =>
+			String(p.name).endsWith("/default-indirect"),
+		),
+	);
 	expect(policy.basePolicyName).toBe("Microsoft.DefaultV2");
 	const filter = (name: string, source: string) =>
 		policy.contentFilters.find((f) => f.name === name && f.source === source);
@@ -212,6 +220,31 @@ it("the guardrail is DefaultV2 with indirect attacks blocked, and keeps every de
 	expect(policy.contentFilters.every((f) => f.enabled && f.blocking)).toBe(
 		true,
 	);
+});
+
+it("a second guardrail screens what a tool call returned, for the knowledge toolbox alone, made after the deployments", () => {
+	const models = nested(deployment(), "modelAccount");
+	const policy = models.resources.find(
+		(r) => r.type === RAI && String(r.name).endsWith("/tool-results"),
+	);
+	expect(
+		props<{ contentFilters: { name: string; source: string }[] }>(
+			policy,
+		).contentFilters.map((f) => `${f.name} ${f.source}`),
+	).toEqual([
+		"Jailbreak Prompt",
+		"Indirect Attack Prompt",
+		"Indirect Attack PostToolCall",
+	]);
+	expect(policy?.dependsOn).toContain("deployments");
+	expect(String(models.outputs.toolGuardrail)).toMatch(
+		/raiPolicies\/.+\/tool-results$/,
+	);
+	// No deployment and no agent version carries it.
+	for (const each of ofType(deployment(), DEPLOYMENT))
+		expect(props<{ raiPolicyName: string }>(each).raiPolicyName).not.toBe(
+			"tool-results",
+		);
 });
 
 it("agent versions name the guardrail by its resource id, which the service requires", () => {
@@ -508,11 +541,65 @@ it("the project's endpoint is an output for the steps that follow, and nothing n
 	);
 });
 
-it("no project connection reaches a knowledge base: the backend asks the base itself, with or without the planning model", () => {
-	for (const overrides of [{}, { knowledgeBase: true }])
+it("no project connection reaches a knowledge base while the backend asks the base itself, with or without the planning model", () => {
+	for (const overrides of [
+		{},
+		{ knowledgeBase: true },
+		{ retrievalTool: "own" },
+	])
 		expect(
 			ofType(deployment(overrides), CONNECTION)
 				.map((c) => props<{ category: string }>(c).category)
 				.filter((category) => category === "RemoteTool"),
 		).toEqual([]);
+});
+
+it("with retrievalTool foundry the project gains the knowledge base's MCP endpoint as a connection, on the project's identity for Search's audience, last in the chain; the apps are told", () => {
+	const d = deployment({ retrievalTool: "foundry", agentTracing: true });
+	const foundry = nested(d, "foundry");
+	const made = foundry.resources.filter(
+		(r) =>
+			r.type === CONNECTION &&
+			props<{ category: string }>(r).category === "RemoteTool",
+	);
+	expect(made).toHaveLength(1);
+	expect(String(made[0]?.name)).toEndWith("/knowledge-base");
+	const p = props<Record<string, unknown>>(made[0]);
+	expect(p).toMatchObject({
+		authType: "ProjectManagedIdentity",
+		audience: "https://search.azure.com/",
+		isSharedToAll: true,
+	});
+	// The address the agents' tool names (`knowledgeBaseMcpUrl`): the index's base, on the same version.
+	expect(String(p.target)).toEndWith(
+		`.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=${KNOWLEDGE_BASE_MCP_API_VERSION}`,
+	);
+	expect(p).not.toHaveProperty("credentials");
+	expect(made[0]?.dependsOn).toEqual(
+		expect.arrayContaining(["searchConnection", "insightsConnection"]),
+	);
+	expect(foundry.outputs.knowledgeConnection).toBe("knowledge-base");
+	expect(nested(deployment(), "foundry").outputs.knowledgeConnection).toBe("");
+	const envOf = (symbol: string, name: string) =>
+		JSON.stringify(nested(d, symbol)).includes(`"name":"${name}"`);
+	expect(envOf("backendApp", "FOUNDRY_KNOWLEDGE_CONNECTION")).toBe(true);
+	expect(envOf("backendApp", "FOUNDRY_TOOL_RAI_POLICY")).toBe(true);
+	expect(envOf("frontendApp", "AUTH_FOUNDRY_DELEGATION")).toBe(true);
+});
+
+it("a group named in foundryUsersGroupId holds Foundry User on the project and nothing else; unset, nobody who signs in holds a role", () => {
+	const GROUP = "99999999-8888-7777-6666-555555555555";
+	const groups = (overrides: Record<string, unknown>) =>
+		assignments(deployment(overrides)).filter(
+			(a) => a.principalType === "Group",
+		);
+	expect(groups({ retrievalTool: "foundry" })).toEqual([]);
+	const held = groups({ foundryUsersGroupId: GROUP });
+	expect(held).toHaveLength(1);
+	expect(held[0]).toMatchObject({
+		holder: `unknown: ${GROUP}`,
+		role: "Foundry User",
+		module: "foundry",
+	});
+	expect(held[0]?.on).toContain("/projects/");
 });

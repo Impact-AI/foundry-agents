@@ -39,3 +39,38 @@ test("web search is the service's tool, and every backend tool is a function too
 		"lookup",
 	]);
 });
+
+test("a prompt agent's version carries the knowledge base as the service's mcp tool under the connection, with no header naming who asks; without it, none", async () => {
+	const input = {
+		fixed: "Be brief.",
+		clientTools: [],
+		serverTools: { lookup },
+		webSearch: true,
+		settings: DEFAULT_AGENT_SETTINGS,
+	};
+	const base = {
+		serverUrl:
+			"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
+		connection: "knowledge-base",
+	};
+	{
+		const handed = await agentDefinition({ ...input, knowledgeBase: base });
+		expect(handed.tools.map((t) => ("name" in t ? t.name : t.type))).toEqual([
+			"web_search",
+			"mcp",
+			"lookup",
+		]);
+		expect(handed.tools.find((t) => t.type === "mcp")).toEqual({
+			type: "mcp",
+			server_label: "knowledge-base",
+			server_url: base.serverUrl,
+			require_approval: "never",
+			allowed_tools: ["knowledge_base_retrieve"],
+			project_connection_id: "knowledge-base",
+		});
+		// The person's part of the prompt is the one structured input: no token is one.
+		expect(Object.keys(handed.structured_inputs)).toEqual(["personalization"]);
+		const own = await agentDefinition(input);
+		expect(own.tools.map((t) => t.type)).not.toContain("mcp");
+	}
+});

@@ -1,4 +1,4 @@
-import type { CallerRefusal } from "@platform/agent";
+import type { CallerIdentity, CallerRefusal } from "@platform/agent";
 import {
 	ACCOUNT_ERASED,
 	type AccountAccess,
@@ -11,7 +11,7 @@ import type { CallerAccess } from "@platform/knowledge";
 import type { Context, MiddlewareHandler } from "hono";
 import { problems } from "../problems";
 import { refuse } from "../routes/reply";
-import { callerGateOpen, searchTokenOf } from "./caller";
+import { callerGateOpen, foundryTokenOf, searchTokenOf } from "./caller";
 import type { AppEnv } from "./context";
 
 /**
@@ -250,5 +250,19 @@ export function callerAccess(c: Context<AppEnv>): CallerAccess {
 		oid: c.get("caller").sub,
 		groups: accessOf(c).groups,
 		searchToken: searchTokenOf(c.req.raw),
+	};
+}
+
+/**
+ * The person behind a turn or a live session: who is asking, the tier from
+ * the row, and their own token for the Foundry project where the web app
+ * forwarded one — what the Agent Service is called with when it runs the
+ * search itself. Only behind `requireStanding`.
+ */
+export function callerIdentity(c: Context<AppEnv>): CallerIdentity {
+	return {
+		...callerAccess(c),
+		tier: accessOf(c).tier,
+		foundryToken: foundryTokenOf(c.req.raw),
 	};
 }

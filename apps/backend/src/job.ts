@@ -73,7 +73,11 @@ import { product, prompt, skills } from "./product";
  *                   traffic does; the voice agent's version (preview) for
  *                   each engine some tier is answered by — speech-to-speech
  *                   falling back to the cascade, under a code, while no
- *                   realtime deployment is configured; all but the newest
+ *                   realtime deployment is configured; each carrying the
+ *                   knowledge base as the Agent Service's own tool in
+ *                   place of the backend's search, the voice agent's
+ *                   through a toolbox the step makes, when the `knowledge`
+ *                   document's `retrieval.tool` is `foundry`; all but the newest
  *                   versions of each pruned, every engine's current one
  *                   kept; and, when
  *                   `history.store` is `foundry`, a warning that the
@@ -151,7 +155,7 @@ export const STEPS: Record<string, StepRunner> = {
 			console.warn(`[settings] ${line}`);
 		// An edit since the last deploy that cannot work here fails this deploy; the backend's own guards cover one made after it.
 		assertCompatible(choicesFromDocuments(stored), deployment);
-		// So does an `access` document the sign-in mode cannot serve.
+		// So does an `access` document the sign-in mode cannot serve, or a search the Agent Service cannot run as the person.
 		await assertEnforceableSettled();
 		const persona = personaLine(await prompt.sync());
 		return [
@@ -214,7 +218,11 @@ export const STEPS: Record<string, StepRunner> = {
 			.map(([engine, version]) => `${version} (${engine})`)
 			.join(", ");
 		const warnings = notes.map((note) => `; ${note}`).join("");
-		return `${store}; version ${versions.join(", ")} for ${typed.join(", ")}; voice ${spoken}; ${pruned} old version(s) pruned${threads}${warnings}`;
+		// Which search the versions just made carry: the backend's function, or the service's own tool.
+		const search = (await product.knowledgeBase?.())
+			? "; the knowledge base is the Agent Service's own tool on both agents, called as the signed-in person (retrieval.tool is foundry)"
+			: "";
+		return `${store}; version ${versions.join(", ")} for ${typed.join(", ")}; voice ${spoken}; ${pruned} old version(s) pruned${threads}${search}${warnings}`;
 	},
 	library: async (name) => {
 		if (name) return summary(await loadLibrary(name, { onFile: logFile }));

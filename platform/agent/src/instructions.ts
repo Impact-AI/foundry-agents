@@ -12,7 +12,11 @@ import {
 	todayUtc,
 } from "@platform/prompt";
 import type { PersonBlocks } from "./contract/host";
-import type { AgentProduct, ProductTurn } from "./contract/product";
+import type {
+	AgentProduct,
+	ProductTurn,
+	ServiceKnowledgeBase,
+} from "./contract/product";
 import type { PersonCaches } from "./person/caches";
 import {
 	type RecentStamps,
@@ -82,13 +86,20 @@ export interface TurnPrompt {
 	blocks: PersonalizationInput;
 	turn: ProductTurn;
 	gating: ToolGatingConfig;
+	/** The knowledge base the service asks itself on this turn, in place of the tool it names; null: the product's own tools search. */
+	handedOver: ServiceKnowledgeBase | null;
 }
 
 export async function composeTurnPrompt(
 	product: AgentProduct,
 	deps: PromptDeps,
 	scope: TurnScope,
-	options: { channel?: ReplyChannel; withheld?: readonly string[] } = {},
+	options: {
+		channel?: ReplyChannel;
+		withheld?: readonly string[];
+		/** A knowledge base the product hands to the service: taken up only while the tool it replaces is enabled. */
+		handedOver?: ServiceKnowledgeBase | null;
+	} = {},
 ): Promise<TurnPrompt> {
 	const channel = options.channel ?? "written";
 	const [persona, guardrails, gating, person] = await Promise.all([
@@ -99,9 +110,18 @@ export async function composeTurnPrompt(
 	]);
 	// A tool withheld from this turn is gone from its version and its words alike.
 	const withheld = options.withheld ?? [];
+	const enabledTools = gating.enabledTools.filter(
+		(key) => !withheld.includes(key),
+	);
+	// Switched off under its key, neither the product's search nor the service's is offered.
+	const handedOver =
+		options.handedOver && enabledTools.includes(options.handedOver.replaces)
+			? options.handedOver
+			: null;
 	const turn: ProductTurn = {
 		surface: scope.surface,
-		enabledTools: gating.enabledTools.filter((key) => !withheld.includes(key)),
+		enabledTools,
+		...(handedOver ? { handedOver: [handedOver.replaces] } : {}),
 	};
 	const blocks: PersonalizationInput = {
 		today: todayUtc(),
@@ -116,6 +136,7 @@ export async function composeTurnPrompt(
 	return {
 		turn,
 		gating,
+		handedOver,
 		blocks,
 		parts: composeSystemPromptParts({
 			guardrails,

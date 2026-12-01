@@ -1,9 +1,16 @@
-import { currentTurn, productTool } from "@platform/agent";
 import {
+	currentTurn,
+	productTool,
+	type ServiceKnowledgeBase,
+} from "@platform/agent";
+import { envString } from "@platform/config";
+import {
+	knowledgeBaseMcpUrl,
 	knowledgeBaseRetrieval,
 	knowledgeSettings,
 	PersonTokenRefusedError,
 	type RetrievalRefusal,
+	searchHoldsReaders,
 } from "@platform/knowledge";
 import { z } from "zod";
 import { problems } from "../../problems";
@@ -16,13 +23,37 @@ export const KNOWLEDGE_SEARCH = "knowledgeSearch";
  * The search is the caller's, on the engine `retrieval.engine` names: the
  * hybrid query, or the knowledge base with the backend as its caller, at
  * the effort the channel's setting names, for a typed turn and a live
- * session alike: the agent never calls the base itself. A live session's search is
+ * session alike: the agent calls the base itself only where `retrieval.tool`
+ * hands the search over (`serviceKnowledgeBase`). A live session's search is
  * bounded by `retrieval.voiceDeadlineMs`, a typed turn's by
  * `retrieval.deadlineMs`. Who is asking rides from the verified
  * assertion through the turn to the readers clause. The answer carries the
  * passages whole, each with its id and, per passage, the document and the
  * media paths the stage's library and media sections take as they are.
  */
+/**
+ * The other route, by the `knowledge` document's `retrieval.tool`: set to
+ * `foundry`, the tool below leaves the agents' versions and the Agent
+ * Service asks the knowledge base itself, as the person, under the project
+ * connection the template made. The backend then sees neither the query nor
+ * the passages: nothing here filters, screens or names them. So it is
+ * handed over only while Azure AI Search itself holds the index to the
+ * person asking, by the settings and as the index is seen to behave.
+ */
+export async function serviceKnowledgeBase(): Promise<ServiceKnowledgeBase | null> {
+	const connection = envString("FOUNDRY_KNOWLEDGE_CONNECTION");
+	if ((await knowledgeSettings()).retrieval.tool !== "foundry" || !connection)
+		return null;
+	// Asked each turn, not only at the start: on an index Search does not trim, the service's tool would return every document, so the backend's search stays, which refuses by name.
+	if (!(await searchHoldsReaders())) return null;
+	return {
+		replaces: KNOWLEDGE_SEARCH,
+		serverUrl: knowledgeBaseMcpUrl(),
+		connection,
+		raiPolicy: envString("FOUNDRY_TOOL_RAI_POLICY"),
+	};
+}
+
 const UNAVAILABLE =
 	"The library could not be searched just now, for a reason that is not this person's doing. Say that the search is unavailable; do not say that nothing was found.";
 

@@ -222,6 +222,18 @@ async function permissionsClause(
 	return { kind: "permissions", token, filter: permissionResidue(settings) };
 }
 
+/**
+ * Whether Azure AI Search itself holds every query on this index to the
+ * person asking: the settings say its permissions enforce, and the index is
+ * seen to trim. What a search no filter of the backend's reaches — the
+ * Agent Service's own knowledge-base tool — may be offered on, and nothing
+ * else: on an index that does not trim it would return every document.
+ */
+export async function searchHoldsReaders(): Promise<boolean> {
+	const settings = await readableSettings();
+	return Boolean(settings && searchTrims(settings)) && (await indexTrims());
+}
+
 /** A refusal, said once on stderr where it happens; the caller carries the code onward. */
 function refuse(
 	code: RetrievalRefusal,

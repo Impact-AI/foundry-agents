@@ -510,10 +510,12 @@ const SEARCHING = { ...ENTRA, AUTH_SEARCH_PERMISSIONS: "true" };
 const REGISTERED = { ...SEARCHING, AUTH_MICROSOFT_ENTRA_ID_ID: "app-1" };
 const SEARCH_FILTER =
 	"servicePrincipalNames/any(n:n eq 'https://search.azure.com')";
-/** What the script asks of, and does to, Azure AI Search's permission on `app`. */
-const searchCalls = (app: string) => ({
+const FOUNDRY_FILTER =
+	"servicePrincipalNames/any(n:n eq 'https://ai.azure.com')";
+/** What the script asks of, and does to, an API's permission on `app`: Azure AI Search's unless `filter` names another. */
+const searchCalls = (app: string, filter = SEARCH_FILTER) => ({
 	lookup: [
-		`ad sp list --filter ${SEARCH_FILTER} --query [0].appId -o tsv`,
+		`ad sp list --filter ${filter} --query [0].appId -o tsv`,
 		"ad sp show --id search-app --query oauth2PermissionScopes[?value=='user_impersonation'].id -o tsv",
 		`ad app show --id ${app} --query requiredResourceAccess[?resourceAppId=='search-app'].resourceAccess[].id -o tsv`,
 	],
@@ -531,17 +533,17 @@ const permission = (calls: string[]) =>
 		),
 	);
 /** The steps by hand, with the registration's id filled in. */
-function expectStepsByHand(said: string, app: string) {
+function expectStepsByHand(said: string, app: string, filter = SEARCH_FILTER) {
 	expect(said).toContain("AADSTS65001");
-	expect(said).toContain("Grant admin consent");
+	expect(said).toContain("then Grant\nadmin consent");
 	expect(said).toContain(
-		`search="$(az ad sp list --filter "${SEARCH_FILTER}" --query "[0].appId" -o tsv)"`,
+		`api="$(az ad sp list --filter "${filter}" --query "[0].appId" -o tsv)"`,
 	);
 	expect(said).toContain(
-		`scope="$(az ad sp show --id "$search" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"`,
+		`scope="$(az ad sp show --id "$api" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"`,
 	);
 	expect(said).toContain(
-		`az ad app permission add --id ${app} --api "$search" --api-permissions "$scope=Scope"`,
+		`az ad app permission add --id ${app} --api "$api" --api-permissions "$scope=Scope"`,
 	);
 	expect(said).toContain(`az ad app permission admin-consent --id ${app}`);
 	// Not the report of a registration that failed: the deployment has its sign-in.
@@ -686,6 +688,95 @@ eachTwin(
 			);
 			expectStepsByHand(said, "app-1");
 		}
+	},
+);
+
+eachTwin(
+	"with RETRIEVAL_TOOL at foundry the registration gets the Foundry API's delegated permission and admin consent too, after Azure AI Search's and on its own; any other value asks for nothing",
+	(shell) => {
+		const existing = { owned: true, roles: [], redirectUris: [CALLBACK] };
+		const both = run(
+			shell,
+			{ ...REGISTERED, RETRIEVAL_TOOL: "foundry" },
+			"redirect",
+			{ existing },
+		);
+		const search = searchCalls("app-1");
+		const foundry = searchCalls("app-1", FOUNDRY_FILTER);
+		expect(both.exitCode).toBe(0);
+		expect(permission(both.calls)).toEqual([
+			...search.lookup,
+			search.add,
+			...search.grants,
+			search.consent,
+			...foundry.lookup,
+			foundry.add,
+			...foundry.grants,
+			foundry.consent,
+		]);
+		expect(both.said).toContain(
+			"granted admin consent for user_impersonation on the Foundry API (https://ai.azure.com)",
+		);
+
+		// Without the Search switch the Foundry permission is still asked for.
+		const alone = run(
+			shell,
+			{
+				...ENTRA,
+				AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
+				RETRIEVAL_TOOL: "foundry",
+			},
+			"redirect",
+			{ existing },
+		);
+		expect(permission(alone.calls)).toEqual([
+			...foundry.lookup,
+			foundry.add,
+			...foundry.grants,
+			foundry.consent,
+		]);
+		for (const other of ["own", "Foundry", ""]) {
+			const none = run(
+				shell,
+				{
+					...ENTRA,
+					AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
+					RETRIEVAL_TOOL: other,
+				},
+				"redirect",
+				{ existing },
+			);
+			expect(permission(none.calls), other).toEqual([]);
+		}
+	},
+);
+
+eachTwin(
+	"a deployer who may not consent to the Foundry permission is told what that costs — every turn refused, not a failed sign-in — with the steps by hand, and nothing fails",
+	(shell) => {
+		const { exitCode, said } = run(
+			shell,
+			{
+				...ENTRA,
+				AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
+				RETRIEVAL_TOOL: "foundry",
+			},
+			"redirect",
+			{
+				existing: { owned: true, roles: [], redirectUris: [CALLBACK] },
+				refuse: "permission admin-consent",
+			},
+		);
+		expect(exitCode).toBe(0);
+		expect(said).toContain(
+			"entra: admin consent for the Foundry project (RETRIEVAL_TOOL) is not in\nplace",
+		);
+		expect(said).toContain(
+			"the Foundry API (https://ai.azure.com) is on the registration env-1-sign-in,\nand admin consent was not granted",
+		);
+		expect(said).toContain("foundry_token_missing");
+		expect(said).toContain("Letting the Agent Service search as the person");
+		expectStepsByHand(said, "app-1", FOUNDRY_FILTER);
 	},
 );
 

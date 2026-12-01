@@ -32,6 +32,38 @@ export interface WebSearchToolDefinition {
 	search_context_size: SearchContextSize;
 }
 
+/**
+ * A knowledge base as the service's own tool: its MCP endpoint, under a
+ * project connection, the one tool the base serves, never asking for
+ * approval. No header names who is asking: the service sets that itself
+ * from whoever called it, which is why the call is made as the person.
+ */
+export interface McpToolDefinition {
+	type: "mcp";
+	server_label: string;
+	server_url: string;
+	require_approval: "never";
+	allowed_tools: string[];
+	project_connection_id: string;
+}
+
+/** The one tool a knowledge base's MCP endpoint serves an agent. */
+const KNOWLEDGE_BASE_RETRIEVE = "knowledge_base_retrieve";
+
+export function knowledgeBaseTool(base: {
+	serverUrl: string;
+	connection: string;
+}): McpToolDefinition {
+	return {
+		type: "mcp",
+		server_label: "knowledge-base",
+		server_url: base.serverUrl,
+		require_approval: "never",
+		allowed_tools: [KNOWLEDGE_BASE_RETRIEVE],
+		project_connection_id: base.connection,
+	};
+}
+
 export interface PromptAgentDefinition {
 	kind: "prompt";
 	model: string;
@@ -40,7 +72,11 @@ export interface PromptAgentDefinition {
 		string,
 		{ description: string; schema: { type: "string" }; required: true }
 	>;
-	tools: (FunctionToolDefinition | WebSearchToolDefinition)[];
+	tools: (
+		| FunctionToolDefinition
+		| WebSearchToolDefinition
+		| McpToolDefinition
+	)[];
 	reasoning: {
 		effort: AgentSettings["reasoningEffort"];
 		summary: AgentSettings["reasoningSummary"];
@@ -55,6 +91,8 @@ export interface DefinitionInput {
 	clientTools: readonly ClientTool[];
 	/** The backend's tools this turn's shape enables. */
 	serverTools: ProductTools;
+	/** The knowledge base as the service's own tool, in place of the backend's; none: the backend's tools search. */
+	knowledgeBase?: { serverUrl: string; connection: string } | null;
 	/** Whether the operator left web search on. */
 	webSearch: boolean;
 	settings: Pick<
@@ -185,6 +223,7 @@ export async function agentDefinition(
 				functionTool(t.name, t.description, t.parameters),
 			),
 			...webSearchTool(input.webSearch, input.settings.webSearch.contextSize),
+			...(input.knowledgeBase ? [knowledgeBaseTool(input.knowledgeBase)] : []),
 			...server,
 		],
 		reasoning: {

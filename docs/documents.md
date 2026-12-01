@@ -119,6 +119,7 @@ With `access.enforcedBy` at `searchPermissions`, run the same steps, with these 
 - Repeat steps 3 and 4 in a live voice session: the same question, spoken, is answered for Ann and not for Bob.
 - The backend's log holds no `backend.knowledge.refused` and no `knowledge.person_token_refused` line for either of them.
 - In step 6, Ann's access by search ends when Search next resolves her groups, which can be before her next sign-in; the reader and the pictures follow her next sign-in, as before.
+- With `retrieval.tool` at `foundry` as well: the migrate job's log must hold the `agent` step's line `the knowledge base is the Agent Service's own tool on both agents`, and Ann, Bob and the third person each hold Foundry User on the project (the group in `FOUNDRY_USERS_GROUP_ID`). Steps 3 and 4 are answered by the service's own search, typed and spoken, with no source chip under either answer; the library, the reader and the picture behave as above. The backend's log holds no `agent.turn.person_token` line for any of them. A person outside the group is refused by the service, and a person signed in before the Foundry permission was consented is told to sign in again ([deployment](deployment.md#letting-the-agent-service-search-as-the-person)).
 - Last, sign in as a third person who holds the `user` role and is in no group the library names: they find `open.md` and nothing else, which is what a query with no token would also return, so it shows nothing alone and completes the other two.
 
 ## Load a library
