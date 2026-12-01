@@ -36,7 +36,7 @@ jobs:
       # digest: what this job keeps accounts and the persona on, where every
       # other run keeps them in the in-memory stand-in held to it.
       cosmos:
-        image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-EN20261008@sha256:0bd6dbab98295718c85399ad27c38d45733060086528711594a7d52bafcb3447
+        image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-EN20261123@sha256:c274ac17c19a5f74dbadbc99f259bc49a8640a03f6789f54d7f76cbfc33ff6b6
         env:
           ENABLE_EXPLORER: "false"
           ENABLE_TELEMETRY: "false"
@@ -166,7 +166,7 @@ jobs:
       # digest: what this job keeps accounts and the persona on, where every
       # other run keeps them in the in-memory stand-in held to it.
       cosmos:
-        image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-EN20261008@sha256:0bd6dbab98295718c85399ad27c38d45733060086528711594a7d52bafcb3447
+        image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-EN20261123@sha256:c274ac17c19a5f74dbadbc99f259bc49a8640a03f6789f54d7f76cbfc33ff6b6
         env:
           ENABLE_EXPLORER: "false"
           ENABLE_TELEMETRY: "false"
