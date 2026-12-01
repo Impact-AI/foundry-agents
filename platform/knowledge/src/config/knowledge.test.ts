@@ -17,7 +17,7 @@ afterEach(() => {
 	resetKnowledgeSettings();
 });
 
-test("a stored document is merged leaf by leaf: a fraction, a list and a zero where each is allowed, the default elsewhere", () => {
+test("a stored document is merged leaf by leaf: a fraction and a zero where each is allowed, the default elsewhere", () => {
 	const settings = parseKnowledgeSettings(
 		{
 			retrieval: {
@@ -25,12 +25,6 @@ test("a stored document is merged leaf by leaf: a fraction, a list and a zero wh
 				vectorWeight: 0.5,
 				semanticRanker: false,
 				candidateMultiplier: 4,
-			},
-			planner: {
-				gate: false,
-				tagSelectivity: 0.25,
-				subjectTags: ["agency", "dispatch"],
-				tagsShown: 40,
 			},
 			indexer: { chunkChars: 1200, overlapChars: 0, ocr: false },
 			shield: { batchDocuments: 2 },
@@ -49,14 +43,6 @@ test("a stored document is merged leaf by leaf: a fraction, a list and a zero wh
 			maxPerDocument: 3,
 			vectorWeight: 0.5,
 			semanticRanker: false,
-			tagVocabularyMax: 300,
-		},
-		planner: {
-			enabled: true,
-			gate: false,
-			tagsShown: 40,
-			tagSelectivity: 0.25,
-			subjectTags: ["agency", "dispatch"],
 		},
 		indexer: { chunkChars: 1200, overlapChars: 0, ocr: false, waitMinutes: 25 },
 		shield: { batchChars: 10_000, batchDocuments: 2 },
@@ -79,12 +65,6 @@ test("a leaf of the wrong shape or outside its window keeps the default, so a po
 				maxPerDocument: 2.5,
 				semanticRanker: "no",
 				candidateMultiplier: 0,
-			},
-			planner: {
-				tagSelectivity: 1.5,
-				subjectTags: ["ok", 3],
-				tagsShown: "many",
-				enabled: 0,
 			},
 			indexer: {
 				chunkChars: 50,
@@ -208,9 +188,9 @@ test("the engine is one of the two named, hybrid unless the document says the ot
 
 test("the memo serves the default before a store answers, and what the store says after", async () => {
 	expect(await knowledgeSettings()).toEqual(DEFAULT_KNOWLEDGE_SETTINGS);
-	restore = stagedKnowledgeSettings({ planner: { enabled: false } });
+	restore = stagedKnowledgeSettings({ shield: { batchDocuments: 2 } });
 	const settings = await knowledgeSettings();
-	expect(settings.planner.enabled).toBe(false);
+	expect(settings.shield.batchDocuments).toBe(2);
 	expect(settings.retrieval).toEqual(DEFAULT_KNOWLEDGE_SETTINGS.retrieval);
 });
 

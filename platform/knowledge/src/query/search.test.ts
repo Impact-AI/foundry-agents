@@ -41,12 +41,11 @@ test("one request carries the question as the vector arm's text, the lexical tex
 	const fake = staged([]);
 	await searchChunks({
 		query: "what did the camera see?",
-		searchText: '"narrow camera"',
 		tags: ["nfc"],
 		topK: 4,
 	});
 	const [request] = fake.searches;
-	expect(request?.text).toBe('"narrow camera"');
+	expect(request?.text).toBe("what did the camera see");
 	expect(request?.options).toMatchObject({
 		filter:
 			"injection eq false and documentId ne null and tags/any(t: search.in(t, 'nfc', '|'))",
@@ -176,14 +175,12 @@ test("with enforcement on and nobody asking, nothing is sent and nothing comes b
 	}
 });
 
-test("the lexical arm never carries an operator, whatever the caller passed; text that was nothing else matches everything and the vector arm ranks", async () => {
+test("the lexical arm never carries an operator; text that was nothing else matches everything and the vector arm ranks", async () => {
 	const fake = staged([]);
 	await searchChunks({ query: "-refunds *policy* (2024)?" });
-	await searchChunks({ query: "what is this", searchText: "+nfc | -headland" });
 	await searchChunks({ query: "***" });
 	expect(fake.searches.map((s) => s.text)).toEqual([
 		"refunds policy 2024",
-		"nfc headland",
 		"*",
 	]);
 });

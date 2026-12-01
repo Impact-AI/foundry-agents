@@ -27,14 +27,8 @@ import { buildFilter, type QuerySpec } from "./spec";
  */
 
 export interface SearchOptions extends QuerySpec {
-	/** The question: the reranker's input, the vector arm's, and the lexical arm's unless `searchText` differs. */
+	/** The question: the reranker's input, the vector arm's, and the lexical arm's once its operators are stripped. */
 	query: string;
-	/**
-	 * The lexical arm's input when it should differ from the question. BM25
-	 * wants distinctive terms and quoted phrases; the reranker is a
-	 * cross-encoder that wants the question as asked.
-	 */
-	searchText?: string;
 	topK?: number;
 	/** Reranker-score floor, 0–4. */
 	minScore?: number;
@@ -81,9 +75,9 @@ export async function searchChunks(opts: SearchOptions): Promise<SearchHit[]> {
 	if (access.kind === "refused") return [];
 
 	const question = opts.query.trim();
-	// Whatever the caller passed, the lexical arm carries no operator; a
-	// question that was nothing else matches on the vector arm alone.
-	const lexical = lexicalText(opts.searchText?.trim() || question) || "*";
+	// The lexical arm carries no operator; a question that was nothing else
+	// matches on the vector arm alone.
+	const lexical = lexicalText(question) || "*";
 	const spec = buildFilter(opts);
 	const common = {
 		filter: spec ? `${servedFilter(access)} and ${spec}` : servedFilter(access),

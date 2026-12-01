@@ -45,8 +45,6 @@ beforeEach(async () => {
 	});
 	restoreSettings = stagedSettings({
 		access: { enforceAccessControl: true },
-		// The planner's model is not the subject; the filter it rides beside is.
-		knowledge: { planner: { enabled: false } },
 	});
 	k = standInKnowledge();
 	await ensurePipeline();
@@ -199,9 +197,7 @@ describe("a hardened deployment with nothing stored enforces the readers", () =>
 	test("with no access document, HARDENED holds Bob to the readers: the pay review is not found, not read and its picture not served, while the open handbook still is", async () => {
 		restoreSettings();
 		const hardened = scopedEnv({ HARDENED: "true" });
-		restoreSettings = stagedSettings({
-			knowledge: { planner: { enabled: false } },
-		});
+		restoreSettings = stagedSettings({});
 		try {
 			expect(await titles(BOB)).toEqual([
 				"Field rollout",
@@ -246,7 +242,6 @@ describe("under enforcement, a document that declares no readers follows globalD
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, globalDocumentAccess: false },
-			knowledge: { planner: { enabled: false } },
 		});
 		expect(await memo(BOB)).toBe(false);
 		expect(await memo(ANN)).toBe(false);
@@ -257,7 +252,6 @@ describe("under enforcement, a document that declares no readers follows globalD
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, globalDocumentAccess: false },
-			knowledge: { planner: { enabled: false } },
 		});
 		await loadPlain();
 		expect(await memo(ANN)).toBe(false);

@@ -90,7 +90,7 @@ const DESCRIBED = `${FIELD.documentId} ne null`;
 const SERVABLE = `${SHIELDED_CLEAN} and ${DESCRIBED}`;
 
 /**
- * What every search, and every tag count a planner is shown, carries: clean
+ * What every search carries: clean
  * chunks of described files only, and under enforcement the caller's readers
  * clause beside it.
  */

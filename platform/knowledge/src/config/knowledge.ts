@@ -11,12 +11,11 @@ import {
 	positiveInteger,
 	processSingleton,
 	resetSingleton,
-	stringList,
 } from "@platform/config";
 
 /**
- * What an operator tunes about retrieval, planning, the indexer and the
- * injection scan, as one document under the `knowledge` key: every knob
+ * What an operator tunes about retrieval, the indexer and the injection
+ * scan, as one document under the `knowledge` key: every knob
  * that shapes what a search returns or what the indexer cuts, rather than
  * how this replica runs. Merged leaf by leaf over the defaults and refusing
  * anything of the wrong shape, so a portal edit can retune a bound and
@@ -58,7 +57,7 @@ export interface KnowledgeSettings {
 		reasoningEffort: KnowledgeBaseEffort;
 		/** A live session's effort, in place of `reasoningEffort`; null is `reasoningEffort`. */
 		voiceReasoningEffort: KnowledgeBaseEffort | null;
-		/** The bound on one search request of a typed turn's, on either engine, and on the tag vocabulary's facet query. */
+		/** The bound on one search request of a typed turn's, on either engine. */
 		deadlineMs: number;
 		/** The bound on one search a live session's `knowledgeSearch` runs, on either engine: what a person waits in silence for. */
 		voiceDeadlineMs: number;
@@ -72,20 +71,6 @@ export interface KnowledgeSettings {
 		vectorWeight: number;
 		/** Whether the service's reranker runs; off, the search is vector + BM25 with no score to floor on. */
 		semanticRanker: boolean;
-		/** Tags the planner is told exist, commonest first; the facet truncates by count. */
-		tagVocabularyMax: number;
-	};
-	planner: {
-		/** Off, every question is the fallback plan: byte for byte the search that preceded the planner. */
-		enabled: boolean;
-		/** Off, every question is planned; on, only one holding something a filter could act on. */
-		gate: boolean;
-		/** Tags shown to the model, commonest first. */
-		tagsShown: number;
-		/** How common a tag may be, as a fraction of the commonest tag's count, and still count as signal. */
-		tagSelectivity: number;
-		/** Tags that name the corpus itself and so carry no intent, beside the product's own. */
-		subjectTags: string[];
 	};
 	indexer: {
 		/** The text split skill's page, in characters; about 2000 is roughly 500 tokens. Read when the job makes the skillset. */
@@ -117,14 +102,6 @@ export const DEFAULT_KNOWLEDGE_SETTINGS: KnowledgeSettings = {
 		maxPerDocument: 3,
 		vectorWeight: 1,
 		semanticRanker: true,
-		tagVocabularyMax: 300,
-	},
-	planner: {
-		enabled: true,
-		gate: true,
-		tagsShown: 120,
-		tagSelectivity: 0.5,
-		subjectTags: [],
 	},
 	indexer: { chunkChars: 2000, overlapChars: 200, ocr: true, waitMinutes: 25 },
 	shield: { batchChars: 10_000, batchDocuments: 5 },
@@ -145,8 +122,8 @@ export function defaultKnowledgeSettings(): KnowledgeSettings {
 }
 
 /**
- * A whole number for every count; the two scores are fractions on their own
- * scales; a page has a floor and a ceiling, and a Prompt Shields request the
+ * A whole number for every count; the reranker floor and the vector weight
+ * are fractions on their own scales; a page has a floor and a ceiling, and a Prompt Shields request the
  * service's own limits.
  */
 const ACCEPT: MergeOptions["accept"] = {
@@ -159,9 +136,6 @@ const ACCEPT: MergeOptions["accept"] = {
 	"retrieval.rerankerFloor": numberBetween(0, 4),
 	"retrieval.vectorWeight": (value) =>
 		typeof value === "number" && Number.isFinite(value) && value > 0,
-	"planner.tagSelectivity": (value) =>
-		typeof value === "number" && value > 0 && value <= 1,
-	"planner.subjectTags": stringList,
 	"indexer.chunkChars": integerBetween(300, 8000),
 	"indexer.overlapChars": nonNegativeInteger,
 	"indexer.waitMinutes": integerBetween(1, 120),

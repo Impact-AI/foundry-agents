@@ -187,7 +187,7 @@ Each app's environment is exactly what its `.env.example` lists ([backend](../ap
 | `FOUNDRY_REQUEST_DEADLINE_MS` | empty: `30000` | One request to the project: its whole answer, or a streamed response's headers. A stream that has begun is held to 300 seconds of silence between its events, a constant. |
 | `AZURE_OPENAI_RESOURCE_NAME` | the Azure OpenAI account | Every model call goes to this account with an Entra token. |
 | `AZURE_OPENAI_CHAT_DEPLOYMENT` | `chat` | The agent's model, which every agent version names. |
-| `AZURE_OPENAI_SMALL_CHAT_DEPLOYMENT` | `small` | Titles, the search planner, and the memory's extraction on either store. |
+| `AZURE_OPENAI_SMALL_CHAT_DEPLOYMENT` | `small` | Titles, and the memory's extraction on either store. |
 | `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` | `embedding` | The deployment AI Search's skillset embeds every chunk with and its vectorizer every query, and the Foundry memory store's embeddings. |
 | `AZURE_OPENAI_EMBEDDING_DIMENSIONS` | empty: `3072` | The vector width the search index is built at. Changing it means rebuilding the index. |
 | `AZURE_OPENAI_EMBEDDING_MODEL` | `text-embedding-3-large` | The model behind the embedding deployment, which the skillset and the vectorizer name beside it. |
@@ -199,8 +199,6 @@ Each app's environment is exactly what its `.env.example` lists ([backend](../ap
 | `AZURE_OPENAI_KNOWLEDGE_BASE_MODEL` | `models.knowledgeBase`'s model with `KNOWLEDGE_BASE=true`; empty otherwise | The model behind it, which a knowledge base names beside the deployment. |
 | `AZURE_SEARCH_ENDPOINT` | the AI Search endpoint | Unset: no knowledge search. |
 | `AZURE_SEARCH_INDEX` | `chunks` | The one index. |
-| `KNOWLEDGE_PLANNER_DEADLINE_MS` | empty: `8000` | One query plan, model call included. |
-| `KNOWLEDGE_PLANNER_INFLIGHT` | empty: `6` | Plans in flight on a replica; over it the plain search runs. |
 | `AZURE_STORAGE_ACCOUNT` | the storage account | Blob storage, keyless. |
 | `AZURE_STORAGE_ENDPOINT` | empty | Overrides the blob origin, for an emulator. |
 | `AZURE_STORAGE_CONTAINER` | `library` | The library container: every library under its name, each file's description in its metadata. |
@@ -337,7 +335,7 @@ Every bound on the model calls. The deployments are environment variables; a sto
 | `retry.backoffFactor` | `2` | a number ≥ 1 | Multiplier between retries. |
 | `retry.maxHonouredDelayMs` | `60000` | whole | Longest `Retry-After` the provider can ask for and get; a longer one ends the call. |
 | `concurrency.chat` | `16` | whole | Agent responses streaming at once per replica. |
-| `concurrency.smallChat` | `8` | whole | Small-model calls (titles, search plans) in flight per replica. |
+| `concurrency.smallChat` | `8` | whole | Small-model calls (titles, memory extraction) in flight per replica. |
 | `embeddings.dimensions` | `3072` | ignored when stored | Shown for completeness: the width is `AZURE_OPENAI_EMBEDDING_DIMENSIONS`, because it must equal the index's vector field. The job seeds the compiled-in `3072` whatever the variable says, so on a deployment that overrides the variable the stored number is not the one in force. |
 
 ### `voice`
@@ -545,19 +543,13 @@ What a search returns, what the indexer cuts, and how Prompt Shields is asked.
 | `retrieval.engine` | `"hybrid"` | one of `hybrid`, `knowledgeBase` | What answers a search, typed or spoken: `hybrid`, the backend's own query over the index, or `knowledgeBase`, the service's knowledge base over the same index ([details](#retrieval-engines)). |
 | `retrieval.reasoningEffort` | `"minimal"` | one of `minimal`, `low`, `medium` | How hard the knowledge base works on a typed turn's search, and on a live session's unless `retrieval.voiceReasoningEffort` names one, while `retrieval.engine` is `knowledgeBase` ([details](#retrieval-reasoning-effort)). |
 | `retrieval.voiceReasoningEffort` | `null` | `null`, or one of `minimal`, `low`, `medium` | A live session's effort, in place of `retrieval.reasoningEffort`; `null` is `retrieval.reasoningEffort`. A spoken search is a silence a person hears: weigh it against `retrieval.voiceDeadlineMs`. |
-| `retrieval.deadlineMs` | `8000` | whole, 1000 to 60000 | How long one search request of a typed turn's waits, on either engine, and the tag vocabulary's facet query, before it fails and the turn goes on without it. Planning above `minimal` adds seconds. |
+| `retrieval.deadlineMs` | `8000` | whole, 1000 to 60000 | How long one search request of a typed turn's waits, on either engine, before it fails and the turn goes on without it. Planning above `minimal` adds seconds. |
 | `retrieval.voiceDeadlineMs` | `8000` | whole, 1000 to 60000 | How long a live session's search waits, on either engine, before it fails as a slow index does and the answer goes on without it. Planning above `minimal` adds seconds. A typed turn's search waits `retrieval.deadlineMs`. |
 | `retrieval.candidateMultiplier` | `10` | whole | Candidates pulled per result asked for, before flooring and diversifying, and never more than 50 in all, the most the service reranks per query: with six results asked for, a multiplier above 8 changes nothing. |
 | `retrieval.rerankerFloor` | `1.9` | 0 to 4 | The minimum semantic reranker score a result needs. |
 | `retrieval.maxPerDocument` | `3` | whole | Results one document may hold. |
 | `retrieval.vectorWeight` | `1` | positive | The vector search's weight against the keyword search's fixed 1. |
 | `retrieval.semanticRanker` | `true` | boolean | Whether the service's semantic reranker runs; off, there is no score to floor on. |
-| `retrieval.tagVocabularyMax` | `300` | whole | Tags the planner is told exist, commonest first. |
-| `planner.enabled` | `true` | boolean | Off, every question runs the plain hybrid search. |
-| `planner.gate` | `true` | boolean | Off, every question is planned, whether or not it holds anything a filter could act on. |
-| `planner.tagsShown` | `120` | whole | Tags shown to the planning model. |
-| `planner.tagSelectivity` | `0.5` | above 0, at most 1 | How common a tag may be, as a fraction of the commonest, and still count as a filter. Where that would leave no tag at all — a library whose tags are used about evenly — every tag counts. |
-| `planner.subjectTags` | `[]` | a list of text | Tags that name the whole corpus and so filter nothing. |
 | `indexer.chunkChars` | `2000` | whole, 300 to 8000 | The text split skill's page, in characters, and so the size of one passage: `knowledgeSearch` hands the model each chunk whole, never cut. Read when the job's `index` step makes the skillset; a change reaches a file when it is next indexed (reset the indexer to cut every file again). |
 | `indexer.overlapChars` | `200` | ≥ 0, below `indexer.chunkChars` | Characters each page repeats from the end of the one before. A stored pair whose overlap is not below the page keeps both defaults. |
 | `indexer.ocr` | `true` | boolean | Whether pictures, and pictures inside documents, are read by OCR, billed per image through the Foundry account. |
@@ -570,7 +562,7 @@ What a search returns, what the indexer cuts, and how Prompt Shields is asked.
 Both channels run a search through the backend's `knowledgeSearch`.
 
 - **`hybrid`**: the backend's own query over the index, with every row of the table above.
-- **`knowledgeBase`**: the service's knowledge base over the same index. The backend asks it on its `retrieve` route and reads the chosen chunks back under the served filter and the readers clause. The reranker floor, the unmatched terms and the backend's planner do not apply.
+- **`knowledgeBase`**: the service's knowledge base over the same index. The backend asks it on its `retrieve` route and reads the chosen chunks back under the served filter and the readers clause. The reranker floor and the unmatched terms do not apply.
 
 `knowledgeBase` asks the base with the served filter, and while `access.enforceAccessControl` is on, the caller's readers clause ([documents](documents.md#retrieval-through-a-knowledge-base)). It needs a run of the job's `index` step, which every deploy runs; see [documents](documents.md#retrieval-through-a-knowledge-base). It is never the agent's own `mcp` tool ([decisions](decisions.md), decision 27).
 
