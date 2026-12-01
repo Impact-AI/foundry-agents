@@ -85,11 +85,49 @@ export function searchIndexClient(): SearchIndexClient {
 	);
 }
 
+/**
+ * An indexer's status as `@azure/search-documents` 13.0.0 can read it. The
+ * service answers `"limits": null` for an indexer that has no limits to
+ * report, and the SDK reads a field of `limits` without asking whether it
+ * is there, so the whole read throws and the run it was waiting for is
+ * lost. An absent `limits` is given back as an empty one; everything else
+ * is the service's. Known from how the service behaves.
+ */
+export function readableIndexerStatus(body: string): string {
+	let status: unknown;
+	try {
+		status = JSON.parse(body);
+	} catch {
+		return body;
+	}
+	if (
+		!status ||
+		typeof status !== "object" ||
+		!("limits" in status) ||
+		status.limits != null
+	)
+		return body;
+	return JSON.stringify({ ...status, limits: {} });
+}
+
 export function searchIndexerClient(): SearchIndexerClient {
-	return processSingleton(
-		INDEXER_CLIENT,
-		() => new SearchIndexerClient(searchEndpoint(), azureCredential()),
-	);
+	return processSingleton(INDEXER_CLIENT, () => {
+		const client = new SearchIndexerClient(searchEndpoint(), azureCredential());
+		client.pipeline.addPolicy({
+			name: "indexerStatusLimits",
+			async sendRequest(request, next) {
+				const response = await next(request);
+				if (
+					request.method === "GET" &&
+					request.url.includes("/search.status") &&
+					response.bodyAsText
+				)
+					response.bodyAsText = readableIndexerStatus(response.bodyAsText);
+				return response;
+			},
+		});
+		return client;
+	});
 }
 
 /**

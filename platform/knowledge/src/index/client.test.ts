@@ -7,6 +7,7 @@ import {
 	permissionSearchClient,
 	personRead,
 	plainRead,
+	readableIndexerStatus,
 	resetSearchClients,
 } from "./client";
 import { chunkIndexDefinition } from "./definition";
@@ -176,4 +177,25 @@ test("the index is written on the permissions version in one PUT: the definition
 			definition.fields.map((field) => field.name),
 		);
 	}
+});
+
+test("an indexer status with no limits is given an empty one, so the SDK reads the run it reports; any other body is the service's own", () => {
+	const status = {
+		name: "chunks-indexer",
+		status: "running",
+		lastResult: { status: "success", itemsProcessed: 3 },
+		executionHistory: [],
+	};
+	expect(
+		JSON.parse(
+			readableIndexerStatus(JSON.stringify({ ...status, limits: null })),
+		),
+	).toEqual({ ...status, limits: {} });
+	const held = JSON.stringify({ ...status, limits: { maxRunTime: "PT2H" } });
+	expect(readableIndexerStatus(held)).toBe(held);
+	// No `limits` at all, and what is not a status, pass as they came.
+	expect(readableIndexerStatus(JSON.stringify(status))).toBe(
+		JSON.stringify(status),
+	);
+	expect(readableIndexerStatus("not json")).toBe("not json");
 });
