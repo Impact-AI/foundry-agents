@@ -1,3 +1,4 @@
+import { LIVE_CONTEXT_TAG } from "@platform/prompt";
 import { withoutCitationMarkers } from "./citation-markers";
 
 /**
@@ -12,8 +13,20 @@ export interface MessageItem {
 	role: "user" | "assistant";
 	content:
 		| string
-		| { type: "input_image"; image_url: string; detail: "auto" }[];
+		| { type: "input_image"; image_url: string; detail: "auto" }[]
+		| ScreenedWords;
 }
+
+/**
+ * The person's words, then the screen's block as a second text part: their
+ * message on a turn whose conversation keeps the screen, and only when it
+ * changed (`placePersonalization`). The block is never their words: every
+ * reader of a message's words leaves it out ({@link itemText}).
+ */
+export type ScreenedWords = [
+	{ type: "input_text"; text: string },
+	{ type: "input_text"; text: string },
+];
 
 export interface FunctionCallOutputItem {
 	type: "function_call_output";
@@ -50,7 +63,12 @@ export interface ReasoningItem {
 export interface DeveloperNoteItem {
 	type: "message";
 	role: "developer";
-	content: { type: "input_text"; text: string }[];
+	content: {
+		type: "input_text";
+		text: string;
+		/** The end of this part written to the model's prompt cache, beside the one the service chooses itself. */
+		prompt_cache_breakpoint?: { mode: "explicit" };
+	}[];
 }
 
 export type InputItem =
@@ -88,14 +106,21 @@ export interface DatedItem {
 	at: string;
 }
 
-/** The words of a message item, whichever part type the service stored them as. */
+/** Whether a text part of a message is the screen's block a host added after the person's words ({@link ScreenedWords}), not their words. */
+function isScreenPart(text: string, index: number): boolean {
+	return index > 0 && text.startsWith(LIVE_CONTEXT_TAG);
+}
+
+/** The words of a message item, whichever part type the service stored them as, without the screen's block a host added to them. */
 export function itemText(item: StoredItem): string {
 	if (typeof item.content === "string") return item.content;
 	if (!Array.isArray(item.content)) return "";
 	return withoutCitationMarkers(
 		item.content
-			.map((part: { type?: string; text?: unknown }) =>
-				typeof part?.text === "string" ? part.text : "",
+			.map((part: { type?: string; text?: unknown }, index: number) =>
+				typeof part?.text === "string" && !isScreenPart(part.text, index)
+					? part.text
+					: "",
 			)
 			.join(""),
 	);

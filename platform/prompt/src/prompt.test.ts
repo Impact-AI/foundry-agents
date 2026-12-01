@@ -7,6 +7,7 @@ import {
 	renderLastConversationBlock,
 	renderLiveContextBlock,
 	type SystemPromptInput,
+	todayLine,
 	todayUtc,
 } from "./compose";
 import {
@@ -192,14 +193,16 @@ test("the typed agent's two halves are the prompt, split where a version ends an
 	).toBe("");
 });
 
-test("part three splits into what holds for a thread, in the instructions, and what changes per turn, in a note that ends with the language", () => {
+test("part three splits into the date and the language for the instructions, what holds for the thread, and what changes per turn in a note the language's reminder closes", () => {
 	const blocks = {
 		identity: "<person_identity>Ada</person_identity>",
 		dossier: "<person_dossier>{{secret}}</person_dossier>",
 		lastConversationAt: "2026-10-18T10:00:00Z",
 		memory: "<person_memory>p</person_memory>",
+		recentConversation: "<recent>r</recent>",
 		liveContext: "<live_ui_context>x</live_ui_context>",
-		language: "<person_language>fr</person_language>",
+		language: "<person_language>{{fr}}</person_language>",
+		languageName: "French",
 	};
 	const turn = (today: string, changed: Partial<typeof blocks> = {}) =>
 		composeSystemPromptParts({
@@ -207,55 +210,94 @@ test("part three splits into what holds for a thread, in the instructions, and w
 			persona: "p",
 			personalization: { today, ...blocks, ...changed },
 		});
-	const { personalization, stable, volatile } = turn("2026-10-20");
+	const { personalization, leading, stable, volatile, unscreened, screen } =
+		turn("2026-10-20");
+	// The instructions' part three: the date and the language, the language last, and nothing of the person's.
+	expect(leading).toBe(
+		`<personalization>\n${todayLine("2026-10-20")}\n\n<person_language>{ {fr}}</person_language>\n</personalization>`,
+	);
 	const thread = [
 		"person_identity",
 		"person_dossier",
 		"person_memory",
 		"2 days ago",
 	];
-	const perTurn = ["TODAY IS 2026-10-20", "live_ui_context", "person_language"];
+	const perTurn = ["<recent>", "live_ui_context"];
 	for (const marker of thread) {
 		expect(stable, marker).toContain(marker);
 		expect(volatile, marker).not.toContain(marker);
+		expect(leading, marker).not.toContain(marker);
 	}
 	for (const marker of perTurn) {
 		expect(volatile, marker).toContain(marker);
 		expect(stable, marker).not.toContain(marker);
+		expect(leading, marker).not.toContain(marker);
 	}
-	// Each keeps the whole's order, and every block of the whole is in one of the two.
-	for (const [half, markers] of [
-		[stable, thread],
-		[volatile, perTurn],
-	] as const) {
+	for (const half of [stable, volatile]) {
+		expect(half).not.toContain("TODAY IS");
+		expect(half).not.toContain("person_language");
+	}
+	// Each keeps the whole's order.
+	for (const markers of [thread, perTurn]) {
+		const half = markers === thread ? stable : volatile;
 		const at = markers.map((m) => half.indexOf(m));
 		expect([...at].sort((a, b) => a - b)).toEqual(at);
 		const inWhole = markers.map((m) => personalization.indexOf(m));
 		expect([...inWhole].sort((a, b) => a - b)).toEqual(inWhole);
 	}
-	// The stable half fills a template and is escaped; it says where the rest is.
-	expect(stable).toContain("{ {secret}}");
-	expect(stable).toContain("PERSONALIZATION, CONTINUED");
-	// The note says what it is first, and the language still closes it.
-	expect(volatile.startsWith("PERSONALIZATION, CONTINUED")).toBe(true);
-	expect(volatile.slice(volatile.indexOf("</person_language>"))).toBe(
-		"</person_language>\n</personalization>",
-	);
-	// What changes per turn leaves the instructions' half alone.
+	// What holds is input, not a template: as written.
+	expect(stable).toContain("{{secret}}");
+	expect(stable.startsWith("<personalization>")).toBe(true);
+	// The note says what it is first, and the language's reminder closes it.
+	expect(volatile.startsWith("PERSONALIZATION, FOR THIS TURN")).toBe(true);
+	expect(
+		volatile.endsWith(
+			"Reply in French, as your instructions set, unless the person has asked you in so many words to switch language.",
+		),
+	).toBe(true);
+	// What changes per turn leaves the rest alone; a new language changes the instructions' part alone.
 	const next = turn("2026-10-20", {
 		liveContext: "<live_ui_context>y</live_ui_context>",
-		language: "<person_language>de</person_language>",
 	});
 	expect(next.stable).toBe(stable);
+	expect(next.leading).toBe(leading);
 	expect(next.volatile).not.toBe(volatile);
-	// With nothing per turn there is no note, and the instructions' half is never empty.
+	const german = turn("2026-10-20", {
+		language: "<person_language>de</person_language>",
+		languageName: "German",
+	});
+	expect(german.leading).not.toBe(leading);
+	expect(german.stable).toBe(stable);
+	// Where the input is kept: the whole but the screen, escaped, and the screen alone.
+	expect(unscreened).toBe(
+		composeSystemPromptParts({
+			guardrails: "<rules/>",
+			persona: "p",
+			personalization: { today: "2026-10-20", ...blocks, liveContext: null },
+		}).personalization,
+	);
+	expect(unscreened).not.toContain("live_ui_context");
+	expect(unscreened).toContain("{ {secret}}");
+	expect(unscreened.slice(unscreened.indexOf("</person_language>"))).toBe(
+		"</person_language>\n</personalization>",
+	);
+	expect(screen).toBe(blocks.liveContext);
+	expect(next.unscreened).toBe(unscreened);
+	// Nothing per turn but the language: the note is its reminder alone. With nothing at all, nothing.
+	expect(
+		turn("2026-10-20", { liveContext: "", recentConversation: "" }).volatile,
+	).toBe(
+		"PERSONALIZATION, FOR THIS TURN — the rest of part three of your instructions, for this turn alone. Everything your instructions say of part three holds for it, and parts one and two outrank it.\n\nReply in French, as your instructions set, unless the person has asked you in so many words to switch language.",
+	);
 	const bare = composeSystemPromptParts({
 		guardrails: "g",
 		persona: "p",
 		personalization: {},
 	});
+	expect(bare.leading).toBe("");
 	expect(bare.volatile).toBe("");
-	expect(bare.stable).toContain("<personalization>");
+	expect(bare.stable).toBe("");
+	expect(bare.screen).toBe("");
 });
 
 test("the language directive outranks the English it follows, and says nothing extra for English", () => {

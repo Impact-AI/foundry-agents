@@ -45,8 +45,12 @@ export interface ParityFactory {
 	answer(text: string): void;
 	/** Make the provider answer its next calls with these, in order, and then with the text again. */
 	script(...answers: ScriptedAnswer[]): void;
-	/** What the provider was told beside the conversation, on its latest turn: its instructions, then whatever continues them after the person's latest message. */
+	/** What the provider was told before the conversation, on its latest turn: its instructions, then whatever opens its input ahead of the thread's messages. */
 	instructions(): string;
+	/** The provider's instructions alone, on its latest turn: what it holds above every message of its input. */
+	instructionsAlone(): string;
+	/** What the provider was told beside the conversation after the person's latest message, on its latest turn; empty when nothing. */
+	aside(): string;
 	/** The conversation the latest turn carried to the provider, as one string. */
 	conversation(): string;
 	/** How many turns the provider has been asked for. */
@@ -267,15 +271,19 @@ export function describeAgentHostParity(
 					`THEIR NAME: ${person.name}`,
 					person.about,
 					person.preferences,
+				]);
+				expect([...order].sort((a, b) => a - b)).toEqual(order);
+				// The language is in the instructions themselves, and nothing but the parts' closing tags follows it there.
+				const alone = factory.instructionsAlone();
+				const language = positions(alone, [
 					"<person_language>",
 					LANGUAGE,
 					"Sample",
 				]);
-				expect([...order].sort((a, b) => a - b)).toEqual(order);
-				// Nothing but the parts' closing tags follows the language block.
-				expect(
-					instructions.slice(instructions.indexOf("</person_language>")),
-				).toMatch(/^<\/person_language>(\s*<\/\w+>)*\s*$/);
+				expect([...language].sort((a, b) => a - b)).toEqual(language);
+				expect(alone.slice(alone.indexOf("</person_language>"))).toMatch(
+					/^<\/person_language>(\s*<\/\w+>)*\s*$/,
+				);
 			});
 
 			test("a second turn on the same thread carries the first to the provider, and what is on the screen", async () => {
@@ -289,14 +297,16 @@ export function describeAgentHostParity(
 				expect(conversation).toContain("Where is the atlas?");
 				expect(conversation).toContain("Which shelf?");
 				const instructions = factory.instructions();
-				expect(instructions).toContain("Open panel: atlas");
-				// The screen is English too: the language still comes after it.
-				expect(instructions.indexOf("<person_language>")).toBeGreaterThan(
-					instructions.indexOf("Open panel: atlas"),
-				);
 				expect(
-					instructions.slice(instructions.indexOf("</person_language>")),
-				).toMatch(/^<\/person_language>(\s*<\/\w+>)*\s*$/);
+					[instructions, conversation, factory.aside()].join("\n"),
+				).toContain("Open panel: atlas");
+				// The language stays in the instructions themselves, last there, wherever the screen went.
+				const alone = factory.instructionsAlone();
+				expect(alone).toContain("<person_language>");
+				expect(alone.slice(alone.indexOf("</person_language>"))).toMatch(
+					/^<\/person_language>(\s*<\/\w+>)*\s*$/,
+				);
+				expect(factory.aside()).not.toContain("<person_language>");
 			});
 
 			test("the thread is listed and read back with its messages, named by the host once a turn in it settled", async () => {

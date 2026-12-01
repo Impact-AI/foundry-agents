@@ -733,7 +733,7 @@ export class FoundryAgentHost implements AgentHost {
 		// A caller that left before the run began has no event to send.
 		if (input.abortSignal?.aborted) stopped();
 		else input.abortSignal?.addEventListener("abort", stopped, { once: true });
-		const maxSteps = async () => (await agentSettings()).foundry.maxSteps;
+		const foundrySettings = async () => (await agentSettings()).foundry;
 		return new ReadableStream<TurnEvent>({
 			start: (controller) => {
 				const ended = async () => entry.ended || (await turn.ended());
@@ -782,10 +782,19 @@ export class FoundryAgentHost implements AgentHost {
 								await run.release();
 								return;
 							}
+							const settings = await foundrySettings();
+							const { screenSent, ...placed } = placePersonalization(
+								run.prompt,
+								opened.prepared,
+								{
+									breakpoint: settings.cacheBreakpoint,
+									screenSent: opened.thread.screenSent,
+								},
+							);
 							result = await runLoop({
 								scope: run.scope,
 								agent: { name: this.product.agentId, version: run.version },
-								...placePersonalization(run.prompt, opened.prepared),
+								...placed,
 								shape: opened.prepared.shape,
 								telemetry: {
 									prefixHash: run.prefixHash,
@@ -794,7 +803,7 @@ export class FoundryAgentHost implements AgentHost {
 								serverTools: run.serverTools,
 								registered: run.registered,
 								controls: this.controls,
-								maxSteps: await maxSteps(),
+								maxSteps: settings.maxSteps,
 								signal: abort.signal,
 								ended,
 								reensure: async () => {
@@ -828,6 +837,17 @@ export class FoundryAgentHost implements AgentHost {
 								return;
 							}
 							kept = true;
+							// The screen the conversation now holds; not kept costs a screen sent again, never the turn.
+							if (result.kind === "finished" && screenSent !== undefined)
+								await keepThreadWindow(input.resourceId, input.threadId, {
+									screenSent,
+								}).catch((err: unknown) =>
+									reportFailure(
+										"agent",
+										"the screen a thread's conversation took was not kept",
+										err,
+									),
+								);
 							if (result.kind === "finished") {
 								for (const event of finishEvents(result, result.sources))
 									emit(event);

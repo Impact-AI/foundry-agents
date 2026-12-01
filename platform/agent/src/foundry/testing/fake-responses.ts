@@ -36,6 +36,8 @@ import {
  */
 
 const V1 = "/openai/v1";
+/** Cache writes one request may ask for: four, one of them the service's own. */
+const EXPLICIT_BREAKPOINTS_MAX = 3;
 /** The service takes at most this many items in one create. */
 const APPEND_MAX = 20;
 /** What the service refuses beside an agent reference: the version decides them. */
@@ -65,6 +67,7 @@ function readInput(
 ): Item[] {
 	if (!Array.isArray(items))
 		throw new HttpError(400, "input is a list of items");
+	const breakpoints: true[] = [];
 	const read = items.map((raw) => {
 		const item = (raw ?? {}) as Item;
 		// Only reasoning is given back under the id the service gave it; anything else naming one is refused.
@@ -134,7 +137,9 @@ function readInput(
 				: item.content;
 		if (!Array.isArray(content) || content.length === 0)
 			throw new HttpError(400, "a message has content");
-		for (const part of content as Item[])
+		for (const part of content as Item[]) {
+			if ("prompt_cache_breakpoint" in part)
+				breakpoints.push(breakpointOf(state, part));
 			if (
 				!(part.type === "input_text" && typeof part.text === "string") &&
 				!(part.type === "output_text" && typeof part.text === "string") &&
@@ -147,6 +152,7 @@ function readInput(
 					400,
 					`a content part of type ${String(part.type)} is not taken here`,
 				);
+		}
 		return {
 			id: mintId(state, "msg"),
 			type: "message",
@@ -160,7 +166,28 @@ function readInput(
 			400,
 			`No tool output found for function call ${[...open][0]}.`,
 		);
+	if (breakpoints.length > EXPLICIT_BREAKPOINTS_MAX)
+		throw new HttpError(
+			400,
+			`at most ${EXPLICIT_BREAKPOINTS_MAX} prompt_cache_breakpoint markers in one request`,
+		);
 	return read;
+}
+
+/** An explicit cache breakpoint as the service takes one: on a text part, `{ mode: "explicit" }`, and only on a model that has them. */
+function breakpointOf(state: FakeState, part: Item): true {
+	if (state.refuseCacheBreakpoints)
+		throw new HttpError(
+			400,
+			"Unsupported parameter: 'prompt_cache_breakpoint' is not supported with this model.",
+		);
+	const breakpoint = part.prompt_cache_breakpoint as Item | null;
+	if (part.type !== "input_text" || breakpoint?.mode !== "explicit")
+		throw new HttpError(
+			400,
+			'prompt_cache_breakpoint is { mode: "explicit" } on an input_text part',
+		);
+	return true;
 }
 
 /** The calls in `items` nobody has answered, by call id. */

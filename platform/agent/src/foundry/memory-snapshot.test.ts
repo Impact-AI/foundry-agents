@@ -11,7 +11,7 @@ import { readThreadDocument, type ThreadDocument } from "./threads";
 /**
  * What is remembered, as a typed turn sends it: the block as the thread's
  * window last started with it, kept on the thread's document, so the
- * instructions it rides in stay the same from turn to turn. The rule alone,
+ * part of the prompt it rides in stays the same from turn to turn. The rule alone,
  * then the host on the stand-in service and the own history store (the
  * service's conversations are `conversations.test.ts`'s).
  */
@@ -159,20 +159,21 @@ const turn = (who: string, threadId: string, content: string): TurnInput => ({
 	caller: { oid: who, groups: [], tier: "base" },
 });
 
-/** Part three as the latest response's instructions carry it. */
-const told = () =>
-	String(
-		(fake.turns().at(-1)?.body.structured_inputs as Record<string, unknown>)
-			?.personalization,
-	);
+/** What holds for the thread, as the latest response's input opens with it after part three's opening (`placePersonalization`). */
+const told = () => {
+	const held = fake.turns().at(-1)?.input[1];
+	expect(held?.role).toBe("developer");
+	return JSON.stringify(held?.content);
+};
 
-/** The latest response's developer note, the part of part three that changes per turn. */
-const note = () =>
-	JSON.stringify(
-		(fake.turns().at(-1)?.input ?? []).filter(
-			(item) => item.role === "developer",
-		),
+/** The latest response's developer notes after the conversation, the part of part three that changes per turn. */
+const note = () => {
+	const input = fake.turns().at(-1)?.input ?? [];
+	const opened = input.findIndex((item) => item.role !== "developer");
+	return JSON.stringify(
+		input.slice(opened).filter((item) => item.role === "developer"),
 	);
+};
 
 /** Every statement the person said is remembered: what they say each turn. */
 function rememberWhatIsSaid() {
@@ -212,7 +213,7 @@ function refusePatches(refuse: (args: unknown[]) => boolean): () => void {
 }
 
 t(
-	"what is remembered rides in the instructions as the thread's window began with it: the same bytes every turn while memory learns, and read afresh at a cut, in the same patch as the history's new start",
+	"what is remembered rides before the conversation as the thread's window began with it: the same bytes every turn while memory learns, and read afresh at a cut, in the same patch as the history's new start",
 	async () => {
 		const { resourceId: who } = await factory.person();
 		const threadId = "thread-snapshot";
@@ -249,13 +250,13 @@ t(
 		for (let i = 1; i < sent.length; i++) {
 			if (cuts.includes(i)) {
 				expect(sent[i]).not.toBe(sent[i - 1]);
-				// Everything said before the cut is remembered now and in the instructions.
+				// Everything said before the cut is remembered now and sent.
 				expect(sent[i]).toContain("<person_memory>");
 				expect(sent[i]).toContain(`Learned ${i}.`);
 				expect(sent[i]).not.toContain(`Learned ${i + 1}.`);
 				expect(snapshots[i]?.at).not.toBe(snapshots[i - 1]?.at);
 			} else {
-				// Memory learned the last turn's words, and the instructions did not move.
+				// Memory learned the last turn's words, and what was sent did not move.
 				expect(sent[i]).toBe(sent[i - 1] as string);
 				expect(snapshots[i]).toEqual(snapshots[i - 1]);
 			}

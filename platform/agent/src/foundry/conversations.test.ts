@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { cosmosDatabase, setCosmosDatabase } from "@platform/cosmos";
 import { problemChannel } from "@platform/observability";
+import { LIVE_CONTEXT_CLEARED } from "@platform/prompt";
 import { REDIS_AVAILABLE } from "@platform/redis/testing";
 import { z } from "zod";
 import type { TurnEvent, TurnInput } from "../index";
@@ -182,85 +183,111 @@ t(
 );
 
 t(
-	"part three goes whole with each response, and nothing that changes per turn is written into the conversation",
+	"part three but the screen goes in the instructions, the language last and before the conversation; the screen goes into the person's message only when it changed, and is never their words",
 	async () => {
-		await run(
-			turn("thread-whole", "Where is the atlas?", {
-				liveContext: [{ label: "Open panel", value: "star chart" }],
-				languageName: "French",
-			}),
-		);
-		const seen = fake.turns().at(-1);
+		const threadId = "thread-whole";
+		const atlas = [{ label: "Open panel", value: "star chart" }];
+		const globe = [{ label: "Open panel", value: "globe" }];
+		const said = (index: number) =>
+			fake.turns()[index]?.input.find((item) => item.role === "user");
+		const handed = factory.extractor.handed.length;
+		const seen: number[] = [];
+		const send = async (content: string, overrides: Partial<TurnInput>) => {
+			seen.push(fake.turns().length);
+			return run(
+				turn(threadId, content, { languageName: "French", ...overrides }),
+			);
+		};
+		await send("Where is the atlas?", { liveContext: atlas });
+		await send("And the maps?", { liveContext: atlas });
+		await send("And the globe?", { liveContext: globe });
+		await send("Anything else?", {});
+		await send("Still nothing?", {});
 		const personalization = String(
-			(seen?.body.structured_inputs as Record<string, unknown> | undefined)
+			(fake.turns().at(-1)?.body.structured_inputs as Record<string, unknown>)
 				?.personalization,
 		);
-		for (const block of ["TODAY IS", "star chart", "<person_language>"])
+		for (const block of ["TODAY IS", "<person_language>"])
 			expect(personalization).toContain(block);
-		expect(personalization).not.toContain("PERSONALIZATION, CONTINUED");
+		expect(personalization).not.toContain("live_ui_context");
 		expect(
-			(seen?.input ?? []).filter((item) => item.role === "developer"),
-		).toEqual([]);
-		const kept = JSON.stringify(await itemsOf("thread-whole"));
-		expect(kept).toContain("Where is the atlas?");
-		expect(kept).not.toContain("star chart");
+			personalization.slice(personalization.indexOf("</person_language>")),
+		).toBe("</person_language>\n</personalization>");
+		expect(personalization).not.toContain("PERSONALIZATION, CONTINUED");
+		for (const at of seen)
+			expect(
+				(fake.turns()[at]?.input ?? []).filter(
+					(item) => item.role === "developer",
+				),
+			).toEqual([]);
+		// The screen, after the person's words in their own message, the first time and whenever it changed.
+		const parts = (index: number) =>
+			((said(index)?.content ?? []) as { text: string }[]).map(
+				(part) => part.text,
+			);
+		expect(parts(seen[0] as number)).toEqual([
+			"Where is the atlas?",
+			expect.stringContaining("Open panel: star chart"),
+		]);
+		expect(parts(seen[1] as number)).toEqual(["And the maps?"]);
+		expect(parts(seen[2] as number)).toEqual([
+			"And the globe?",
+			expect.stringContaining("Open panel: globe"),
+		]);
+		// A screen gone empty is said once, so the last one is not read as still there.
+		expect(parts(seen[3] as number)).toEqual([
+			"Anything else?",
+			LIVE_CONTEXT_CLEARED,
+		]);
+		expect(parts(seen[4] as number)).toEqual(["Still nothing?"]);
+		// The conversation keeps each screen once; the thread keeps a hash of the last, never its words.
+		const kept = JSON.stringify(await itemsOf(threadId));
+		expect(kept.split("Open panel: star chart")).toHaveLength(2);
+		expect(kept.split("Open panel: globe")).toHaveLength(2);
+		const doc = await document(threadId);
+		expect(doc.screenSent).toBe("");
+		expect(JSON.stringify(doc)).not.toContain("star chart");
+		// Never the person's words: not in the thread, its name, or what memory is handed.
+		const read = await host.readThread(me, threadId);
+		expect(
+			read?.messages.filter((m) => m.role === "user").map((m) => m.text),
+		).toEqual([
+			"Where is the atlas?",
+			"And the maps?",
+			"And the globe?",
+			"Anything else?",
+			"Still nothing?",
+		]);
+		await factory.settled?.();
+		expect((await host.readThread(me, threadId))?.title).toBe(
+			"Where is the atlas?",
+		);
+		const extracted = factory.extractor.handed.slice(handed).join("\n");
+		expect(extracted).toContain("Where is the atlas?");
+		expect(extracted).not.toContain("live_ui_context");
 	},
 );
 
 t(
-	"what is remembered is the thread's snapshot: the same part three while memory learns, taken again on a new UTC day",
+	"a turn that fails leaves the screen unsent: the next turn sends it again",
 	async () => {
-		const threadId = "thread-snapshot";
-		const told = () =>
-			String(
-				(fake.turns().at(-1)?.body.structured_inputs as Record<string, unknown>)
-					?.personalization,
-			);
-		factory.extractor.extract((messages, kept) => [
-			...new Set([
-				...messages
-					.filter((m) => m.startsWith("user: "))
-					.map((m) => m.slice("user: ".length)),
-				...kept,
-			]),
-		]);
+		const threadId = "thread-screen-failed";
+		const screen = [{ label: "Open panel", value: "sextant" }];
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
 		try {
-			await run(turn(threadId, "I keep bees."));
-			await factory.settled?.();
-			const first = told();
-			expect(first).not.toContain("I keep bees.");
-			// The snapshot is what the first turn read, and what it sent.
-			const taken = (await document(threadId)).memory?.block;
-			expect(taken).toContain("<person_memory>");
-			expect(first).toContain(taken ?? "-");
-			await run(turn(threadId, "I sail."));
-			await factory.settled?.();
-			expect(told()).toBe(first);
-			// Taken yesterday: the date line in the same instructions moved today, and the snapshot with it.
-			const { memory } = await document(threadId);
-			await cosmosDatabase()
-				.container("threads")
-				.patch(threadId, me, [
-					{
-						op: "set",
-						path: "/memory",
-						value: {
-							...memory,
-							at: new Date(Date.now() - 86_400_000).toISOString(),
-						},
-					},
-				]);
-			await run(turn(threadId, "And the maps?"));
-			expect(told()).toContain("I keep bees.");
-			expect(told()).toContain("I sail.");
-			expect((await document(threadId)).memory?.at.slice(0, 10)).toBe(
-				new Date().toISOString().slice(0, 10),
+			fake.script({ status: 400 });
+			const failed = await run(
+				turn(threadId, "First?", { liveContext: screen }),
 			);
+			expect(failed.at(-1)).toMatchObject({ type: "error" });
 		} finally {
-			factory.extractor.extract((_, kept) => [
-				...new Set([...kept, REMEMBERED]),
-			]);
+			quiet.mockRestore();
 		}
+		expect((await document(threadId)).screenSent).toBeUndefined();
+		await run(turn(threadId, "Again?", { liveContext: screen }));
+		const input = fake.turns().at(-1)?.input ?? [];
+		expect(JSON.stringify(input)).toContain("Open panel: sextant");
+		expect((await document(threadId)).screenSent).toMatch(/^[0-9a-f]{16}$/);
 	},
 );
 

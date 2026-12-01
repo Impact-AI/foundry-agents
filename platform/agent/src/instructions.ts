@@ -136,6 +136,7 @@ export async function composeTurnPrompt(
 		language: languageDirective(scope.languageName, {
 			properNouns: product.properNouns,
 		}),
+		languageName: scope.languageName,
 	};
 	return {
 		turn,

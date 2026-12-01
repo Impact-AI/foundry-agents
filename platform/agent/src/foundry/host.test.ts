@@ -10,7 +10,12 @@ import {
 	setMeteringKeyPrefix,
 	usageSubject,
 } from "@platform/metering";
-import { type UsageLine, usageChannel } from "@platform/observability";
+import {
+	problemChannel,
+	type UsageLine,
+	usageChannel,
+} from "@platform/observability";
+import { PERSONALIZATION_OPENING } from "@platform/prompt";
 import { REDIS_AVAILABLE } from "@platform/redis/testing";
 import { z } from "zod";
 import type { TurnEvent, TurnInput } from "../index";
@@ -27,6 +32,7 @@ import { FAKE_RAI_POLICY, type FakeFoundry } from "./testing/fake-foundry";
 import { FAKE_USAGE } from "./testing/fake-responses";
 import { foundryParityFactory, REMEMBERED } from "./testing/parity-factory";
 import { readThreadDocument } from "./threads";
+import { resetCacheBreakpoints } from "./turn/loop";
 
 /**
  * What the parity suite cannot see, on the stand-in service: the version a
@@ -140,6 +146,14 @@ function turn(
 
 const run = async (input: TurnInput) => drain(await host.startTurn(input));
 
+/** The line that closes the note after the person's message. */
+const REMINDER = (language: string) =>
+	`Reply in ${language}, as your instructions set, unless the person has asked you in so many words to switch language.`;
+
+/** A response's input without part three's developer messages: the thread's items and the turn's. */
+const threadItems = (input: readonly Record<string, unknown>[] = []) =>
+	input.filter((item) => item.role !== "developer");
+
 /** A thread's history as this deployment's database holds it, oldest first. */
 async function history(threadId: string, resourceId = me) {
 	const documents = await cosmosDatabase()
@@ -232,7 +246,13 @@ t(
 		);
 		expect(seen?.body.store).toBe(false);
 		expect(seen?.body.include).toEqual(["reasoning.encrypted_content"]);
-		expect(seen?.instructions).toContain("<personalization>");
+		// Of part three, the instructions carry the date and the language, last; who the person is is input.
+		expect(seen?.instructions).toContain("TODAY IS");
+		expect(
+			seen?.instructions.endsWith("</person_language>\n</personalization>"),
+		).toBe(true);
+		expect(seen?.instructions).not.toContain("THEIR NAME");
+		expect(JSON.stringify(seen?.input[1])).toContain("THEIR NAME");
 	},
 );
 
@@ -696,7 +716,7 @@ t(
 		const undo = factory.editAgent({ history: { maxItems: 5 } });
 		try {
 			await run(turn({ threadId: "thread-bounded" }, "Sixth."));
-			const input = fake.turns().at(-1)?.input ?? [];
+			const input = threadItems(fake.turns().at(-1)?.input);
 			expect(input[0]).toMatchObject({ type: "message", role: "user" });
 			expect(JSON.stringify(input[0])).toContain("Fifth.");
 			expect(input.some((i) => i.call_id === "call_bound")).toBe(false);
@@ -708,7 +728,7 @@ t(
 		const wider = factory.editAgent({ history: { maxItems: 8 } });
 		try {
 			await run(turn({ threadId: "thread-bounded" }, "Seventh."));
-			const input = fake.turns().at(-1)?.input ?? [];
+			const input = threadItems(fake.turns().at(-1)?.input);
 			expect(JSON.stringify(input[0])).toContain("Fifth.");
 			expect(input.some((i) => i.call_id === "call_bound")).toBe(false);
 			expect(given()).toBe(3);
@@ -760,7 +780,9 @@ t(
 				const events = await run(turn({ threadId }, `Said ${n}.`));
 				setCosmosDatabase(real);
 				expect(events.at(-1)).toMatchObject({ type: "finish" });
-				const first = JSON.stringify(fake.turns().at(-1)?.input[0]);
+				const first = JSON.stringify(
+					threadItems(fake.turns().at(-1)?.input)[0],
+				);
 				firsts.push(first.match(/Said (\d)\./)?.[1] ?? "");
 			}
 		} finally {
@@ -1068,7 +1090,7 @@ t(
 );
 
 t(
-	"what changes per turn rides after the person's message, so the prefix a turn begins with is the next one's, and nothing keeps it",
+	"part three opens the input, the same opening for everyone behind a cache breakpoint, then what holds for the thread; the date and the language stay in the instructions; what changes per turn rides after the person's message, closed by the language's reminder; nothing of it is kept",
 	async () => {
 		const { resourceId: who } = await factory.person();
 		const threadId = "thread-cached";
@@ -1116,7 +1138,6 @@ t(
 				as(
 					{
 						liveContext: [{ label: "Open panel", value: "globe" }],
-						languageName: "French",
 						clientTools: [SHOW],
 					},
 					"And the maps?",
@@ -1124,7 +1145,13 @@ t(
 			);
 			const third = fake.turns().length;
 			await run({
-				...as({ languageName: "French", clientTools: [SHOW] }, "-"),
+				...as(
+					{
+						liveContext: [{ label: "Open panel", value: "globe" }],
+						clientTools: [SHOW],
+					},
+					"-",
+				),
 				messages: [
 					{
 						id: "t-cached",
@@ -1137,50 +1164,68 @@ t(
 			const one = bodyOf(first);
 			const two = bodyOf(second);
 			const answers = bodyOf(third);
-			// The instructions' part three is the thread's, whatever the screen, memory and language say.
-			expect(one.structured_inputs.personalization).toContain(
-				"I restore old maps.",
+			// The instructions carry the date and the language of part three, the language last, and nothing of the person's: the same for everyone on this day in this language.
+			const leading = one.structured_inputs.personalization;
+			for (const body of [two, answers])
+				expect(body.structured_inputs.personalization).toBe(leading);
+			expect(leading.startsWith("<personalization>\nTODAY IS")).toBe(true);
+			expect(leading.slice(leading.indexOf("</person_language>"))).toBe(
+				"</person_language>\n</personalization>",
 			);
-			expect(two.structured_inputs.personalization).toBe(
-				one.structured_inputs.personalization,
-			);
-			expect(answers.structured_inputs.personalization).toBe(
-				one.structured_inputs.personalization,
-			);
-			for (const changing of [
-				"TODAY IS",
+			for (const personal of ["Ada", "I restore old maps.", "atlas"])
+				expect(leading).not.toContain(personal);
+			// The input opens with the same words for everyone, its end a cache breakpoint.
+			for (const body of [one, two, answers])
+				expect(body.input[0]).toEqual({
+					type: "message",
+					role: "developer",
+					content: [
+						{
+							type: "input_text",
+							text: PERSONALIZATION_OPENING,
+							prompt_cache_breakpoint: { mode: "explicit" },
+						},
+					],
+				});
+			// Then what holds for the thread, whatever the screen and memory say.
+			const held = note(one.input[1]) ?? "-";
+			expect(note(two.input[1])).toBe(held);
+			expect(note(answers.input[1])).toBe(held);
+			expect(held.startsWith("<personalization>")).toBe(true);
+			expect(held).toContain("I restore old maps.");
+			for (const elsewhere of [
 				"atlas",
 				"globe",
 				"I keep bees.",
+				"TODAY IS",
 				"<person_language>",
 			])
-				expect(one.structured_inputs.personalization).not.toContain(changing);
+				expect(held).not.toContain(elsewhere);
 			// Everything up to the person's message is the next turn's prefix, byte for byte.
 			const said = one.input.findIndex(
 				(item) =>
 					item.role === "user" && JSON.stringify(item).includes("I keep bees."),
 			);
-			expect(said).toBeGreaterThanOrEqual(0);
+			expect(said).toBe(2);
 			expect(JSON.stringify(two.input.slice(0, said + 1))).toBe(
 				JSON.stringify(one.input.slice(0, said + 1)),
 			);
-			// Each turn's first step ends with the note, right after the person's latest words.
+			// Each turn's first step ends with the note, right after the person's latest words: the screen, closed by the language's reminder, never its directive.
 			const oneNote = note(one.input.at(-1)) ?? "-";
 			const twoNote = note(two.input.at(-1)) ?? "-";
 			expect(JSON.stringify(one.input.at(-2))).toContain("I keep bees.");
 			expect(JSON.stringify(two.input.at(-2))).toContain("And the maps?");
-			expect(oneNote.startsWith("PERSONALIZATION, CONTINUED")).toBe(true);
-			expect(oneNote).toContain("atlas");
-			expect(oneNote).not.toContain("I keep bees.");
-			expect(twoNote).toContain("globe");
-			// What is remembered rides in the instructions as the thread's first turn read it, though memory has learned since.
-			expect(twoNote).not.toContain("<person_memory>");
-			expect(twoNote).not.toContain("I keep bees.");
+			expect(oneNote.startsWith("PERSONALIZATION, FOR THIS TURN")).toBe(true);
 			for (const text of [oneNote, twoNote])
-				expect(text.slice(text.indexOf("</person_language>"))).toBe(
-					"</person_language>\n</personalization>",
-				);
-			// A later step of the turn gives the note again where it was, what the turn wrote after it.
+				expect(text.endsWith(REMINDER("English"))).toBe(true);
+			expect(oneNote).toContain("atlas");
+			expect(twoNote).toContain("globe");
+			for (const text of [oneNote, twoNote]) {
+				expect(text).not.toContain("<person_language>");
+				expect(text).not.toContain("TODAY IS");
+				expect(text).not.toContain("<person_memory>");
+			}
+			// A later step of the turn gives all three again where they were, what the turn wrote after them.
 			const step = bodyOf(second + 1);
 			expect(JSON.stringify(step.input.slice(0, two.input.length))).toBe(
 				JSON.stringify(two.input),
@@ -1194,19 +1239,25 @@ t(
 				call_id: "call_show",
 			});
 			expect(note(answers.input.at(-1))).toContain(
-				"PERSONALIZATION, CONTINUED",
+				"PERSONALIZATION, FOR THIS TURN",
 			);
 			// Never kept, never shown, never learned from.
 			const kept = await history(threadId, who);
 			expect(kept.length).toBeGreaterThan(0);
 			expect(kept.filter((item) => item.role === "developer")).toEqual([]);
-			expect(JSON.stringify(kept)).not.toContain("PERSONALIZATION, CONTINUED");
+			expect(JSON.stringify(kept)).not.toContain("PERSONALIZATION");
 			expect(
 				JSON.stringify(await host.readThread(who, threadId)),
-			).not.toContain("PERSONALIZATION, CONTINUED");
+			).not.toContain("PERSONALIZATION");
 			await factory.settled?.();
 			expect(
-				factory.extractions().some((handed) => handed.includes("CONTINUED")),
+				factory
+					.extractions()
+					.some(
+						(handed) =>
+							handed.includes("PERSONALIZATION") ||
+							handed.includes("<person_language>"),
+					),
 			).toBe(false);
 		} finally {
 			factory.extractor.extract((_, kept) => [
@@ -1214,6 +1265,125 @@ t(
 			]);
 			await host.eraseResource(who);
 		}
+	},
+);
+
+t(
+	"the language directive is in the instructions, before the person's message, and its reminder closes the note after it; a new language changes the instructions alone",
+	async () => {
+		const threadId = "thread-language";
+		const told = () =>
+			fake.turns().at(-1)?.body.structured_inputs as {
+				personalization: string;
+			};
+		const held = () => JSON.stringify(fake.turns().at(-1)?.input[1]?.content);
+		await run(turn({ threadId, languageName: "English" }, "Hello."));
+		const english = told().personalization;
+		const englishHeld = held();
+		await run(turn({ threadId, languageName: "German" }, "Und jetzt?"));
+		const german = told().personalization;
+		expect(german).not.toBe(english);
+		expect(german).toContain("The person has set this interface to German.");
+		expect(german.slice(german.indexOf("</person_language>"))).toBe(
+			"</person_language>\n</personalization>",
+		);
+		expect(held()).toBe(englishHeld);
+		// The question comes after the instructions; after it, only the reminder.
+		const input = fake.turns().at(-1)?.input ?? [];
+		const asked = input.findIndex((item) =>
+			JSON.stringify(item).includes("Und jetzt?"),
+		);
+		expect(asked).toBeGreaterThan(1);
+		for (const item of input)
+			expect(JSON.stringify(item)).not.toContain("<person_language>");
+		const closing = input.at(-1);
+		expect(closing?.role).toBe("developer");
+		const words = (closing?.content ?? []) as { text: string }[];
+		expect(words[0]?.text.endsWith(REMINDER("German"))).toBe(true);
+	},
+);
+
+t(
+	"with the agent document's cacheBreakpoint off, the opening goes as an ordinary developer message and the layout is otherwise the same",
+	async () => {
+		const undo = factory.editAgent({ foundry: { cacheBreakpoint: false } });
+		try {
+			await run(turn({ threadId: "thread-no-breakpoint" }, "Hello."));
+			const input = fake.turns().at(-1)?.input ?? [];
+			expect(input[0]?.content).toEqual([
+				{ type: "input_text", text: PERSONALIZATION_OPENING },
+			]);
+			expect(JSON.stringify(input)).not.toContain("prompt_cache_breakpoint");
+			expect(JSON.stringify(input[1])).toContain("THEIR NAME");
+			// Nothing on the screen and no thread tail: the note after the person's message is the language's reminder alone.
+			expect(input.at(-2)).toMatchObject({ role: "user" });
+			expect(JSON.stringify(input.at(-1))).toContain(REMINDER("English"));
+		} finally {
+			undo();
+		}
+	},
+);
+
+t(
+	"a model that refuses the breakpoint is asked again without it, once; the refusal is reported once and no breakpoint is sent again in the process",
+	async () => {
+		const codes: unknown[] = [];
+		problemChannel.setSink((line) => codes.push(line.attributes));
+		const quiet = spyOn(console, "warn").mockImplementation(() => {});
+		fake.state.refuseCacheBreakpoints = true;
+		try {
+			const before = fake.requests.length;
+			const events = await run(turn({ threadId: "thread-refused" }, "Hello."));
+			expect(events.at(-1)).toMatchObject({ type: "finish" });
+			// Two asks: the refused one, then the same without the breakpoint.
+			expect(
+				fake.requests
+					.slice(before)
+					.filter((r) => r === "POST /openai/v1/responses"),
+			).toHaveLength(2);
+			const input = fake.turns().at(-1)?.input ?? [];
+			expect(input[0]?.content).toEqual([
+				{ type: "input_text", text: PERSONALIZATION_OPENING },
+			]);
+			// A later turn, and every step of it, asks once, with none.
+			fake.script({ calls: [{ id: "call_refused", name: STEPS, args: {} }] });
+			const next = fake.requests.length;
+			await run(turn({ threadId: "thread-refused" }, "Again."));
+			expect(
+				fake.requests
+					.slice(next)
+					.filter((r) => r === "POST /openai/v1/responses"),
+			).toHaveLength(2);
+			for (const seen of fake.turns().slice(-2))
+				expect(JSON.stringify(seen.input)).not.toContain(
+					"prompt_cache_breakpoint",
+				);
+			expect(codes).toEqual([
+				expect.objectContaining({
+					"problem.code": "agent.turn.cache_breakpoint_refused",
+				}),
+			]);
+		} finally {
+			fake.state.refuseCacheBreakpoints = false;
+			resetCacheBreakpoints();
+			quiet.mockRestore();
+			problemChannel.setSink(null);
+		}
+		// A refusal that names something else is not the breakpoint's: the turn fails as it would.
+		fake.script({ status: 400 });
+		const quietError = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const events = await run(
+				turn({ threadId: "thread-refused" }, "Once more."),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			quietError.mockRestore();
+		}
+		await run(turn({ threadId: "thread-refused" }, "And now?"));
+		expect(JSON.stringify(fake.turns().at(-1)?.input[0])).toContain(
+			"prompt_cache_breakpoint",
+		);
 	},
 );
 

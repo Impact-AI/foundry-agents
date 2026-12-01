@@ -369,7 +369,7 @@ function answersACall(seen: SeenTurn): boolean {
 /** What the model was told on its latest turn, and what it was handed. */
 const latest = () => foundry.turns().at(-1);
 
-/** What the latest turn told the model beside the conversation: the instructions, then the developer note that continues part three after the person's latest message. */
+/** What the latest turn told the model beside the conversation: the instructions, then part three's developer messages, those before the conversation and the note after the person's latest message. */
 function told(): string {
 	const seen = latest();
 	if (!seen) return "";
@@ -665,17 +665,18 @@ t(
 		expect(await res.text()).toContain("forty-two");
 
 		const instructions = told();
-		// Who they are in the instructions; the date and the language in the note after their message.
+		// Parts one and two, then the date and the language, in the instructions; who they are before the conversation; the language's reminder after it.
 		const order = [
 			guardrails.defaults.scope,
 			"You are a helpful assistant",
 			"your first act is `knowledgeSearch`",
-			"THEIR NAME: Ada",
-			"I collect maps.",
-			"Answer briefly.",
 			"TODAY IS",
 			"<person_language>",
 			"Italian",
+			"THEIR NAME: Ada",
+			"I collect maps.",
+			"Answer briefly.",
+			"Reply in Italian, as your instructions set",
 		];
 		const positions = order.map((s) => instructions.indexOf(s));
 		expect(positions.every((p) => p >= 0)).toBe(true);

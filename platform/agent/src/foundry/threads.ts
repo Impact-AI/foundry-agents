@@ -60,6 +60,8 @@ export interface ThreadDocument extends CosmosDocument, ThreadHistory {
 	updatedAt: string;
 	/** What is remembered as the thread's typed turns send it (`memory-snapshot.ts`); null once an edit of the person's cleared it. Personal data: it goes with the document. */
 	memory?: MemorySnapshot | null;
+	/** On the service's conversations, a short hash of the screen's block the thread's conversation last took, empty for none (`placePersonalization`): never the block itself. */
+	screenSent?: string;
 }
 
 const threads = () => cosmosDatabase().container(THREADS.name);
@@ -209,13 +211,18 @@ export async function touchThread(
 
 /**
  * Where the thread's window starts now, in one patch: the own store's
- * history start when the turn moved it (`ThreadHistory.historyStart`), and
- * the memory snapshot the turn took (`memory-snapshot.ts`).
+ * history start when the turn moved it (`ThreadHistory.historyStart`), the
+ * memory snapshot the turn took (`memory-snapshot.ts`), and the hash of the
+ * screen the conversation took last (`ThreadDocument.screenSent`).
  */
 export async function keepThreadWindow(
 	resourceId: string,
 	threadId: string,
-	window: { historyStart?: number; memory?: MemorySnapshot },
+	window: {
+		historyStart?: number;
+		memory?: MemorySnapshot;
+		screenSent?: string;
+	},
 ): Promise<void> {
 	const operations = [
 		...(window.historyStart !== undefined
@@ -229,6 +236,15 @@ export async function keepThreadWindow(
 			: []),
 		...(window.memory
 			? [{ op: "set" as const, path: "/memory", value: window.memory }]
+			: []),
+		...(window.screenSent !== undefined
+			? [
+					{
+						op: "set" as const,
+						path: "/screenSent",
+						value: window.screenSent,
+					},
+				]
 			: []),
 	];
 	if (operations.length)
