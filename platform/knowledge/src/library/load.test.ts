@@ -594,3 +594,120 @@ test("an index made again on an upgrade is refilled by the index step itself: ev
 	});
 	expect(chunksOf("guides/van.md")[0]).toMatchObject({ injection: false });
 });
+
+const SEARCH_PERMISSIONS = {
+	access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+};
+
+/** The deployment switched to Search's permissions, as the job's `index` step does it. */
+async function enforceBySearch() {
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	const ensured = await ensurePipeline({ settleMs: 0 });
+	return ensured.staged ? refillIndex({ pollMs: 0 }) : null;
+}
+
+const stagedOf = (path: string): ChunkDocument[] =>
+	[...k.indexer.staging.documents.values()].filter((d) => d.path === path);
+
+test("while Search's permissions enforce, a load goes through the staging index into the one index: readers set, changed and removed all reach it", async () => {
+	await enforceBySearch();
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"pay.md": "Offers this quarter.",
+		"access.json": JSON.stringify({ "pay.md": { oids: ["a1"] } }),
+	});
+	const first = await load("handbook");
+	expect(first).toMatchObject({ described: 2, failed: 0 });
+	// The indexer wrote the staging index, and the one index holds its copy, scanned.
+	expect(stagedOf("handbook/pay.md")).toHaveLength(1);
+	expect(chunksOf("handbook/pay.md")[0]).toMatchObject({
+		oids: ["a1"],
+		groups: [],
+		injection: false,
+	});
+	expect(chunksOf("handbook/onboarding.md")[0]).toMatchObject({
+		groups: ["all"],
+		injection: false,
+	});
+	// The readers changed: the next load carries them into the one index.
+	upload("handbook", {
+		"access.json": JSON.stringify({ "pay.md": { oids: ["b2"] } }),
+	});
+	await load("handbook");
+	expect(chunksOf("handbook/pay.md")[0]).toMatchObject({ oids: ["b2"] });
+	// The file removed: its chunks leave both indexes, and the next load does not bring them back.
+	k.store.objects.delete("handbook/pay.md");
+	upload("handbook", { "access.json": "{}" });
+	k.indexer.detectDeletions = false;
+	expect(await load("handbook")).toMatchObject({ pruned: 1 });
+	expect(stagedOf("handbook/pay.md")).toEqual([]);
+	expect(chunksOf("handbook/pay.md")).toEqual([]);
+	await load("handbook");
+	expect(chunksOf("handbook/pay.md")).toEqual([]);
+	expect(chunksOf("handbook/onboarding.md")).toHaveLength(1);
+});
+
+test("a run that did not succeed is not copied: the one index keeps what it held", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	await load("handbook");
+	const before = chunksOf("handbook/onboarding.md");
+	upload("handbook", { "onboarding.md": `${HANDBOOK}\n\nDay two.` });
+	k.indexer.endsAs = "transientFailure";
+	k.indexer.failing.set("handbook/other.md", "stopped");
+	upload("handbook", { "other.md": "Other." });
+	await expect(load("handbook")).rejects.toThrow("did not succeed");
+	expect(stagedOf("handbook/onboarding.md")[0]?.chunk).toContain("Day two.");
+	expect(chunksOf("handbook/onboarding.md")).toEqual(before);
+});
+
+test("a library removed while Search's permissions enforce leaves neither index, and a later load of another library does not copy it back", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	upload("policies", { "expenses.md": "Expenses." });
+	await load("handbook");
+	await load("policies");
+	expect(await removeLibrary("handbook")).toEqual({ blobs: 1, chunks: 1 });
+	expect(stagedOf("handbook/onboarding.md")).toEqual([]);
+	await load("policies");
+	expect(chunksOf("handbook/onboarding.md")).toEqual([]);
+	expect(chunksOf("policies/expenses.md")).toHaveLength(1);
+});
+
+test("the enforcer switched either way needs no load: the index step fills the staging index and the one index keeps every library, and back, the indexer writes the one index again", async () => {
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"access.json": JSON.stringify({ "*": { groups: ["crew"] } }),
+	});
+	await load("handbook");
+	const refill = await enforceBySearch();
+	expect(refill).toMatchObject({ indexed: 1, failures: [] });
+	expect(k.index.trimming).toBe(true);
+	expect(stagedOf("handbook/onboarding.md")).toHaveLength(1);
+	expect(chunksOf("handbook/onboarding.md")).toEqual([
+		expect.objectContaining({ groups: ["crew"], injection: false }),
+	]);
+	// Back under the readers clause.
+	restoreSettings();
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "readersClause" },
+	});
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
+			staged: false,
+			permissions: "disabled",
+		});
+	} finally {
+		warn.mockRestore();
+	}
+	expect(k.indexer.stagingIndex).toBeNull();
+	upload("handbook", {
+		"access.json": JSON.stringify({ "*": { groups: ["deck"] } }),
+	});
+	await load("handbook");
+	expect(chunksOf("handbook/onboarding.md")).toEqual([
+		expect.objectContaining({ groups: ["deck"], injection: false }),
+	]);
+});

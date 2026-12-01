@@ -8,8 +8,14 @@ import {
 	searchClient,
 	searchIndexClient,
 	searchIndexerClient,
+	stagingSearchClient,
 } from "../index/client";
-import { chunkIndexDefinition, FIELD } from "../index/definition";
+import {
+	chunkIndexDefinition,
+	FIELD,
+	stagingIndexDefinition,
+	stagingIndexName,
+} from "../index/definition";
 import type { ChunkDocument } from "../index/documents";
 import {
 	PERMISSION_CANARY_READERS,
@@ -47,12 +53,24 @@ import {
  * (`access.enforcedBy`). While Search's permissions do, the index is
  * written with its two readers fields marked as permission filters and the
  * option enabled, in place: the service adds the marks to fields that
- * already hold their values, so nothing is indexed again. The step then
+ * already hold their values. The step then
  * writes the probe's two chunks and waits until the index answers as a
  * trimmed one, and fails if it never does. While they do not, an index
  * still trimming from an earlier setting stops, once every replica has had
  * time to read the setting and go back to its own readers clause
  * (`permissions` below).
+ *
+ * The service lets an indexer over Blob Storage write nothing into an index
+ * that carries a permission filter. So while Search's permissions enforce,
+ * the skillset and the indexer are pointed at a staging index of the same
+ * shape and no filter, made here, and every run's chunks are copied from it
+ * into the one index (`index/staging.ts`). A staging index that holds
+ * nothing is one just made, or one whose first fill never ran: the indexer
+ * is reset to read every blob into it, and that run is the caller's too
+ * (`staged`). Until it has succeeded the one index keeps what it held.
+ * Back under the readers clause the indexer is pointed at the one index
+ * again, which holds every chunk under the key the indexer gave it, and the
+ * staging index is deleted.
  */
 export interface EnsureOptions {
 	/** How long a probe waits between looks, and how many it takes, for the index to show a change of its option. */
@@ -64,6 +82,8 @@ export interface EnsureOptions {
 export async function ensurePipeline(options: EnsureOptions = {}): Promise<{
 	names: ReturnType<typeof pipelineNames>;
 	rebuilt: boolean;
+	/** The staging index holds nothing and the indexer was reset to fill it: the caller runs it. */
+	staged: boolean;
 	/** What this run did to Search's trimming of the index; null when it was and stays off. */
 	permissions: "enabled" | "disabled" | null;
 }> {
@@ -77,9 +97,13 @@ export async function ensurePipeline(options: EnsureOptions = {}): Promise<{
 	// only be the lost-response retry below: the first PUT made it.
 	const definition = await chunkIndexDefinition();
 	let permissions: "enabled" | "disabled" | null = null;
-	if (searchTrims(await settledAccessSettings())) {
+	const trims = searchTrims(await settledAccessSettings());
+	let staged = false;
+	if (trims) {
 		await enablePermissions(definition, options);
 		permissions = "enabled";
+		await applied(indexes.createOrUpdateIndex(await stagingIndexDefinition()));
+		staged = (await stagingSearchClient().getDocumentsCount()) === 0;
 	} else {
 		// Before the write: the write itself ends the trimming (below).
 		const left = !rebuilt && (await awaitReplicas(definition, options));
@@ -92,12 +116,17 @@ export async function ensurePipeline(options: EnsureOptions = {}): Promise<{
 	await applied(
 		indexers.createOrUpdateDataSourceConnection(dataSourceDefinition()),
 	);
+	const target = trims ? stagingIndexName() : names.index;
 	await applied(
-		indexers.createOrUpdateSkillset(await skillsetDefinition(settings)),
+		indexers.createOrUpdateSkillset(await skillsetDefinition(settings, target)),
 	);
-	await applied(indexers.createOrUpdateIndexer(indexerDefinition(settings)));
-	if (rebuilt) await indexers.resetIndexer(names.indexer);
-	return { names, rebuilt, permissions };
+	await applied(
+		indexers.createOrUpdateIndexer(indexerDefinition(settings, target)),
+	);
+	if (rebuilt || staged) await indexers.resetIndexer(names.indexer);
+	// Once nothing names it: it holds every chunk's readers, and nothing reads it.
+	if (!trims) await indexes.deleteIndex(stagingIndexName());
+	return { names, rebuilt, staged, permissions };
 }
 
 /** Looks the probe takes for the index to answer as trimmed after its option changed. */

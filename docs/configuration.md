@@ -199,7 +199,7 @@ Each app's environment is exactly what its `.env.example` lists ([backend](../ap
 | `AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT` | `models.knowledgeBase`'s name with `KNOWLEDGE_BASE=true`; empty otherwise | The knowledge base's planning deployment, which the job writes into the one base it makes. Empty, the base carries no model, and `retrieval.reasoningEffort` above `minimal` runs at `minimal` with `knowledge_base.planner_unconfigured` on stderr. |
 | `AZURE_OPENAI_KNOWLEDGE_BASE_MODEL` | `models.knowledgeBase`'s model with `KNOWLEDGE_BASE=true`; empty otherwise | The model behind it, which a knowledge base names beside the deployment. |
 | `AZURE_SEARCH_ENDPOINT` | the AI Search endpoint | Unset: no knowledge search. |
-| `AZURE_SEARCH_INDEX` | `chunks` | The one index. |
+| `AZURE_SEARCH_INDEX` | `chunks` | The one index. While `access.enforcedBy` is `searchPermissions` the job also keeps `<index>-staging`, which the indexer writes and nothing queries ([security](security.md#azure-ai-search-as-the-enforcer)). |
 | `KNOWLEDGE_PLANNER_DEADLINE_MS` | empty: `8000` | One query plan, model call included. |
 | `KNOWLEDGE_PLANNER_INFLIGHT` | empty: `6` | Plans in flight on a replica; over it the plain search runs. |
 | `AZURE_STORAGE_ACCOUNT` | the storage account | Blob storage, keyless. |

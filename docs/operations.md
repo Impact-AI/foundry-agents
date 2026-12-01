@@ -33,6 +33,8 @@ az containerapp job logs show --subscription <AZURE_SUBSCRIPTION_ID> --name <job
 
 The same lines are in `ContainerAppConsoleLogs` ([monitoring](#monitoring)).
 
+The `[index]` line begins `index "<name>", data source, skillset and indexer ensured`. While `access.enforcedBy` is `searchPermissions` it goes on `Azure AI Search trims every query to the person asking`, and, on the run that finds the staging index empty (the first after the setting changed), `the staging index was filled from the blobs and copied into the index` with what the indexer read. A `[library]` line reads the same under both enforcers: under `searchPermissions` the indexer's run wrote the staging index, and the load copied it into the index before it pruned and scanned.
+
 A failed step prints `[<step>] failed:` and then the error as the runtime prints it, with its stack; the error's message begins with the code, so search the log for the code rather than for a whole line. The `settings` step refuses components that cannot go together ([choose components at deploy time](deployment.md#choose-components-at-deploy-time)), naming the code and what to set:
 
 ```text
@@ -274,7 +276,7 @@ The replica floors are azd variables (`azd env set BACKEND_MIN_REPLICAS 2`, then
 | Model calls in flight per replica | `llm.concurrency.*` | Calls over the cap wait. |
 | Steps per turn | `agent.foundry.maxSteps` | Each round trip through the backend's tools is one response. |
 | Cosmos DB | `ZONE_REDUNDANT`, at creation only | Serverless in the demo; provisioned with autoscale on `app` and the Agent Service's containers when zone redundant. The mode cannot change on an existing account ([deployment](deployment.md#changing-an-existing-environment)). |
-| Search | `searchSku`, `SEARCH_REPLICAS` | One partition; one replica, two when zone redundant. Raise `SEARCH_REPLICAS` for query throughput, and to three where indexing must also survive a replica's loss. |
+| Search | `searchSku`, `SEARCH_REPLICAS` | One partition; one replica, two when zone redundant. Raise `SEARCH_REPLICAS` for query throughput, and to three where indexing must also survive a replica's loss. While `access.enforcedBy` is `searchPermissions` the service holds every chunk twice, in the index and in the staging index the indexer writes, so size the tier's storage for both ([security](security.md#azure-ai-search-as-the-enforcer)). |
 | Redis | `redisSku` | Azure Managed Redis, one unsharded database. Every key carries a TTL; the eviction policy is `VolatileLRU`. A larger SKU is taken in place; the service does not scale down, and replication (`ZONE_REDUNDANT`) once on stays on. |
 
 ## Backups and recovery

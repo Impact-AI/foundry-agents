@@ -236,10 +236,11 @@ test("the read that lifts Search's trimming is the migrate job's alone: nothing 
 		)
 		.map((path) => path.slice(root.length + 1))
 		.sort();
-	// The two that define it, and the job's own reads and writes: the shield's scan, a library's prune and removal, and the merges and deletes they end in.
+	// The two that define it, and the job's own reads and writes: the shield's scan, a library's prune and removal, the copy of the staging index, and the merges and deletes they end in.
 	expect(naming).toEqual([
 		"index/client.ts",
 		"index/permissions.ts",
+		"index/staging.ts",
 		"index/writes.ts",
 		"library/load.ts",
 		"shield/scan.ts",

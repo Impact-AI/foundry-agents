@@ -179,15 +179,29 @@ test("while Search's permissions enforce, the index is written with its permissi
 	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
 	expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({
 		rebuilt: false,
+		staged: true,
 		permissions: "enabled",
 	});
 	expect(k.indexer.permissionWrites).toEqual(["enabled"]);
 	expect(k.indexer.index?.name).toBe("chunks");
 	expect(k.index.trimming).toBe(true);
-	// In place: nothing deleted, nothing indexed again.
+	// In place: nothing deleted, and the index keeps what it held.
 	expect(k.indexer.deleted).toEqual([]);
-	expect(k.indexer.resets).toBe(0);
 	expect(k.index.documents.has("kept")).toBe(true);
+	// The indexer writes a staging index with no filter, whose vectors can be
+	// read back, and is reset to fill it: it held nothing.
+	expect(k.indexer.stagingIndex?.name).toBe("chunks-staging");
+	expect(
+		k.indexer.stagingIndex?.fields.find((f) => f.name === FIELD.vector),
+	).toMatchObject({ hidden: false, stored: true });
+	expect(k.indexer.staging.trimming).toBe(false);
+	expect(k.indexer.indexer?.targetIndexName).toBe("chunks-staging");
+	expect(
+		k.indexer.skillset?.indexProjection?.selectors[0]?.targetIndexName,
+	).toBe("chunks-staging");
+	expect(k.indexer.resets).toBe(1);
+	// Filled, it is left as it is: no reset, nothing for the caller to run.
+	k.indexer.staging.documents.set("kept", chunk({ chunkId: "kept" }));
 	expect(k.index.documents.get(PERMISSION_CANARIES.open)).toMatchObject({
 		oids: [],
 		groups: ["all"],
@@ -207,9 +221,11 @@ test("while Search's permissions enforce, the index is written with its permissi
 	}
 	// Run again: the same one write, the same state.
 	expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({
+		staged: false,
 		permissions: "enabled",
 	});
 	expect(k.indexer.permissionWrites).toEqual(["enabled", "enabled"]);
+	expect(k.indexer.resets).toBe(1);
 });
 
 test("a refusal of the permission filters fails the step by name and says the way on; the index is not deleted for it", async () => {
@@ -277,6 +293,15 @@ test("back under the readers clause, an index still trimming stops only after th
 	expect(k.indexer.permissionWrites).toEqual(["enabled"]);
 	expect(k.index.trimming).toBe(false);
 	expect(k.index.documents.has("kept")).toBe(true);
+	// The indexer writes the one index again, from where it stood, and the
+	// staging index, which held every chunk's readers, is gone.
+	expect(k.indexer.indexer?.targetIndexName).toBe("chunks");
+	expect(
+		k.indexer.skillset?.indexProjection?.selectors[0]?.targetIndexName,
+	).toBe("chunks");
+	expect(k.indexer.resets).toBe(1);
+	expect(k.indexer.stagingIndex).toBeNull();
+	expect(k.indexer.deleted).toEqual(["chunks-staging"]);
 	// The next run finds nothing to switch off.
 	expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
 		permissions: null,

@@ -170,7 +170,8 @@ export function heldAnswer(index: FakeIndex): FakeIndex["answer"] {
 	};
 }
 
-export function fakeSearchClient(answer?: FakeIndex["answer"]): FakeIndex {
+/** An index stood in for, registered as no client's: the staging index is one. */
+export function fakeIndex(answer?: FakeIndex["answer"]): FakeIndex {
 	const fake: FakeIndex = {
 		documents: new Map(),
 		searches: [],
@@ -261,6 +262,12 @@ export function fakeSearchClient(answer?: FakeIndex["answer"]): FakeIndex {
 			return { results: [] };
 		},
 	} as unknown as SearchClient<ChunkDocument>;
+	return fake;
+}
+
+/** The one index stood in for, as every query's and write's client. */
+export function fakeSearchClient(answer?: FakeIndex["answer"]): FakeIndex {
+	const fake = fakeIndex(answer);
 	setSearchClient(fake.client);
 	return fake;
 }

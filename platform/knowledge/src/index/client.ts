@@ -12,7 +12,7 @@ import {
 	resetSingleton,
 	setSingleton,
 } from "@platform/config";
-import { FIELD, indexName } from "./definition";
+import { FIELD, indexName, stagingIndexName } from "./definition";
 import type { ChunkDocument } from "./documents";
 
 /**
@@ -25,6 +25,7 @@ import type { ChunkDocument } from "./documents";
  */
 
 const SEARCH_CLIENT = "knowledge:search-client";
+const STAGING_CLIENT = "knowledge:search-staging-client";
 const INDEX_CLIENT = "knowledge:search-index-client";
 const INDEXER_CLIENT = "knowledge:search-indexer-client";
 const REST_WRITER = "knowledge:search-rest";
@@ -59,6 +60,19 @@ export function searchClient(): SearchClient<ChunkDocument> {
 			new SearchClient<ChunkDocument>(
 				searchEndpoint(),
 				indexName(),
+				azureCredential(),
+			),
+	);
+}
+
+/** The staging index's client (`stagingIndexName`): the migrate job's alone. */
+export function stagingSearchClient(): SearchClient<ChunkDocument> {
+	return processSingleton(
+		STAGING_CLIENT,
+		() =>
+			new SearchClient<ChunkDocument>(
+				searchEndpoint(),
+				stagingIndexName(),
 				azureCredential(),
 			),
 	);
@@ -292,6 +306,12 @@ export function setSearchClient(client: SearchClient<ChunkDocument>): void {
 	setSingleton(PERMISSION_CLIENT, client);
 }
 
+export function setStagingSearchClient(
+	client: SearchClient<ChunkDocument>,
+): void {
+	setSingleton(STAGING_CLIENT, client);
+}
+
 export function setPermissionIndexWriter(writer: PermissionIndexWriter): void {
 	setSingleton(PERMISSION_INDEX_WRITER, writer);
 }
@@ -310,6 +330,7 @@ export function setSearchRestWriter(writer: SearchRestWriter): void {
 
 export function resetSearchClients(): void {
 	resetSingleton(SEARCH_CLIENT);
+	resetSingleton(STAGING_CLIENT);
 	resetSingleton(PERMISSION_CLIENT);
 	resetSingleton(PERMISSION_INDEX_WRITER);
 	resetSingleton(TRIMMING_PROBE);

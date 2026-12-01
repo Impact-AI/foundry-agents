@@ -7,12 +7,15 @@ import {
 import {
 	type AccessSettings,
 	defaultDocumentAccess,
+	searchTrims,
 	settledAccessSettings,
 } from "../config/access";
+import { stagingSearchClient } from "../index/client";
 import { FIELD } from "../index/definition";
 import { equals } from "../index/odata";
 import { jobRead } from "../index/permissions";
 import { walkChunks } from "../index/reads";
+import { copyStaged } from "../index/staging";
 import { deleteChunks } from "../index/writes";
 import {
 	type IndexerRun,
@@ -333,7 +336,9 @@ function restricted(relPath: string, ctx: Context): boolean {
 
 /**
  * The indexer's run, waited for until a search sees what it wrote, and the
- * scan a run that did not succeed still owes.
+ * scan a run that did not succeed still owes. While Azure AI Search
+ * enforces the readers the run wrote the staging index, and what it wrote
+ * is copied into the one index here (`index/staging.ts`).
  * An index whose count does not settle within the indexer's wait is a
  * warning: the load goes on, and the scan reads what a search sees then.
  * A run that ends in failure, or whose wait throws, may have rewritten
@@ -361,13 +366,28 @@ async function runAndScan(
 	// count is the whole index's, so a load or removal running beside this
 	// one can keep it moving past the wait: that is a warning, not this
 	// load's failure, and the scan still reads what the index shows.
-	try {
-		await settleIndex(options);
-	} catch (err) {
-		console.warn(
-			`[library] ${err instanceof Error ? err.message : String(err)}: scanning what the index shows now`,
-		);
+	const settle = async (client?: ReturnType<typeof stagingSearchClient>) => {
+		try {
+			await settleIndex(options, client);
+		} catch (err) {
+			console.warn(
+				`[library] ${err instanceof Error ? err.message : String(err)}: scanning what the index shows now`,
+			);
+		}
+	};
+	if (searchTrims(await settledAccessSettings())) {
+		// The run wrote the staging index. Only a run that succeeded is copied:
+		// what another never reached is missing there, and the copy deletes
+		// from the one index what the staging index does not hold.
+		await settle(stagingSearchClient());
+		if (!failure)
+			try {
+				await copyStaged();
+			} catch (err) {
+				failure = err instanceof Error ? err : new Error(String(err));
+			}
 	}
+	await settle();
 	if (!failure && run) return run;
 	try {
 		await shieldChunks(null, library ? { library } : {});

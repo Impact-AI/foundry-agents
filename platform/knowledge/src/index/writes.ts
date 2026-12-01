@@ -1,10 +1,13 @@
+import { searchTrims, settledAccessSettings } from "../config/access";
+import { stagingSearchClient } from "./client";
 import { FIELD } from "./definition";
 import type { ChunkDocument } from "./documents";
 import { jobRead } from "./permissions";
 
 /**
- * The only writes into the index that are not the indexer's: a removed
- * file's chunks deleted, and what Prompt Shields said merged onto a chunk.
+ * The writes into the index that are neither the indexer's nor the copy of
+ * its staging index (`staging.ts`): a removed file's chunks deleted, and
+ * what Prompt Shields said merged onto a chunk.
  * A batch at a time rather than fanned out, so a large library does not
  * saturate the service every concurrent query is also using; the service
  * caps a batch at 1000 documents, and these documents are keys and a flag.
@@ -22,11 +25,23 @@ function batches<T>(items: readonly T[]): T[][] {
 	return out;
 }
 
-/** Delete chunks by key. Returns how many were asked for. */
+/**
+ * Delete chunks by key. Returns how many were asked for. While the indexer
+ * fills a staging index (`staging.ts`) they are deleted there first: a
+ * chunk gone from the one index alone would be copied back by the next load.
+ */
 export async function deleteChunks(keys: readonly string[]): Promise<number> {
-	const { client } = await jobRead();
-	for (const batch of batches(keys))
-		await client.deleteDocuments(FIELD.key, batch, { throwOnAnyFailure: true });
+	const clients = [
+		...(searchTrims(await settledAccessSettings())
+			? [stagingSearchClient()]
+			: []),
+		(await jobRead()).client,
+	];
+	for (const client of clients)
+		for (const batch of batches(keys))
+			await client.deleteDocuments(FIELD.key, batch, {
+				throwOnAnyFailure: true,
+			});
 	return keys.length;
 }
 
