@@ -351,12 +351,14 @@ export function foundryHistoryStore(): HistoryStore {
 					pictures: false,
 				};
 			let newest: StoredItem[];
+			let renewed = false;
 			try {
 				newest = await newestItems(conversationId, OPEN_CALL_WINDOW);
 			} catch (err) {
 				if (!hasStatus(err, 404)) throw err;
 				conversationId = await renew(thread, conversationId);
 				newest = [];
+				renewed = true;
 			}
 			return {
 				// The service takes nothing more while a call is open: the person's words go in behind an output for each.
@@ -364,6 +366,7 @@ export function foundryHistoryStore(): HistoryStore {
 				keep: [],
 				shape: conversationShape(conversationId),
 				pictures: turn.said.some(isPictureItem),
+				...(renewed ? { renewed } : {}),
 			};
 		},
 

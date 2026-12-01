@@ -140,6 +140,7 @@ import {
 	placePersonalization,
 	runLoop,
 	runProductTool,
+	SCREEN_UNSURE,
 	sourcesOf,
 } from "./turn/loop";
 import { type AgentVersions, agentVersions, pruneVersions } from "./versions";
@@ -775,6 +776,19 @@ export class FoundryAgentHost implements AgentHost {
 						let result: LoopResult | null = null;
 						// Whether what the turn wrote is in the thread's history.
 						let kept = false;
+						// The screen this turn sent, and whether its hash was kept.
+						let screenSent: string | undefined;
+						let screenSettled = false;
+						const keepScreen = (value: string) =>
+							keepThreadWindow(input.resourceId, input.threadId, {
+								screenSent: value,
+							}).catch((err: unknown) =>
+								reportFailure(
+									"agent",
+									"the screen a thread's conversation took was not kept",
+									err,
+								),
+							);
 						try {
 							// Ended while it was being put together: the model is asked nothing.
 							if (await ended()) {
@@ -783,14 +797,18 @@ export class FoundryAgentHost implements AgentHost {
 								return;
 							}
 							const settings = await foundrySettings();
-							const { screenSent, ...placed } = placePersonalization(
+							const { screenSent: sent, ...placed } = placePersonalization(
 								run.prompt,
 								opened.prepared,
 								{
 									breakpoint: settings.cacheBreakpoint,
-									screenSent: opened.thread.screenSent,
+									// A conversation renewed by this turn holds no screen, whatever the thread read before.
+									screenSent: opened.prepared.renewed
+										? ""
+										: opened.thread.screenSent,
 								},
 							);
+							screenSent = sent;
 							result = await runLoop({
 								scope: run.scope,
 								agent: { name: this.product.agentId, version: run.version },
@@ -838,16 +856,10 @@ export class FoundryAgentHost implements AgentHost {
 							}
 							kept = true;
 							// The screen the conversation now holds; not kept costs a screen sent again, never the turn.
-							if (result.kind === "finished" && screenSent !== undefined)
-								await keepThreadWindow(input.resourceId, input.threadId, {
-									screenSent,
-								}).catch((err: unknown) =>
-									reportFailure(
-										"agent",
-										"the screen a thread's conversation took was not kept",
-										err,
-									),
-								);
+							if (result.kind === "finished" && screenSent !== undefined) {
+								screenSettled = true;
+								await keepScreen(screenSent);
+							}
 							if (result.kind === "finished") {
 								for (const event of finishEvents(result, result.sources))
 									emit(event);
@@ -886,6 +898,13 @@ export class FoundryAgentHost implements AgentHost {
 								await run.release();
 							}
 						} finally {
+							// Sent and not known to be taken: the next turn sends the screen again.
+							if (
+								screenSent !== undefined &&
+								!screenSettled &&
+								!(await gone().catch(() => true))
+							)
+								await keepScreen(SCREEN_UNSURE);
 							unkeep();
 							input.abortSignal?.removeEventListener("abort", stopped);
 							// Charged however the turn ended: a search that ran was spent.

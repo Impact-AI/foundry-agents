@@ -343,9 +343,12 @@ run here, and their outputs are the next step's input.
   (`agent.turn.cache_breakpoint_refused`) and no breakpoint is sent again in
   the process. On the service's conversations, which keep a response's input,
   part three stays in the instructions but for the screen, which goes into
-  the person's message as a second text part when it differs from the last
-  one sent on the thread (a hash of it on the thread's document); every
-  reader of a message's words leaves it out (`itemText`).
+  the person's message as a second text part (after the browser's answers,
+  as a developer message) when it differs from the last one sent on the
+  thread (a hash of it on the thread's document, cleared when the
+  conversation is renewed and left unmatchable by a turn that did not
+  finish); every reader of a message's words leaves it out (`itemText`,
+  `saidLines`).
 - What is remembered rides in what holds for the thread as its snapshot of it
   (`foundry/memory-snapshot.ts`), kept on the thread's document: taken on the
   thread's first turn and wherever the own store's history start moves (in the

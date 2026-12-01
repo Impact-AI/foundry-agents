@@ -295,6 +295,7 @@ async function changeConversation(
 	threadId: string,
 	change: (current: ConversationRecord) => ConversationRecord,
 	touch = false,
+	also: { path: string; value: unknown }[] = [],
 ): Promise<{ before: ConversationRecord; after: ConversationRecord } | null> {
 	for (let attempt = 0; ; attempt++) {
 		const current = await readThreadDocument(resourceId, threadId);
@@ -315,6 +316,7 @@ async function changeConversation(
 								},
 							]
 						: []),
+					...also.map((field) => ({ op: "set" as const, ...field })),
 				],
 				{ ifMatch: current._etag },
 			);
@@ -367,8 +369,10 @@ export async function recordConversation(
 /**
  * The thread moved onto `fresh`, a conversation made because `expired` is
  * gone: the expired one kept among the former, for a delete to reach, and
- * its responses kept for the same reason. Answers the conversation the
- * thread is on now — another writer's, when one renewed it first.
+ * its responses kept for the same reason. The new conversation holds no
+ * screen, so the hash of the one the old took goes with it. Answers the
+ * conversation the thread is on now — another writer's, when one renewed
+ * it first.
  */
 export async function renewConversation(
 	resourceId: string,
@@ -376,15 +380,20 @@ export async function renewConversation(
 	expired: string,
 	fresh: string,
 ): Promise<string | null> {
-	const changed = await changeConversation(resourceId, threadId, (current) =>
-		current.id !== expired
-			? current
-			: {
-					id: fresh,
-					itemTimes: [],
-					responseIds: current.responseIds,
-					former: [...current.former, expired],
-				},
+	const changed = await changeConversation(
+		resourceId,
+		threadId,
+		(current) =>
+			current.id !== expired
+				? current
+				: {
+						id: fresh,
+						itemTimes: [],
+						responseIds: current.responseIds,
+						former: [...current.former, expired],
+					},
+		false,
+		[{ path: "/screenSent", value: "" }],
 	);
 	return changed?.after.id ?? null;
 }

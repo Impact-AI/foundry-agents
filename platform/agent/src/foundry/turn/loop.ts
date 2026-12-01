@@ -149,12 +149,15 @@ export type LoopResult =
  * they are, what is remembered and the language change rarely, and each
  * change misses the cache once. The screen goes into the person's own
  * message, as a second text part, only when it differs from the one last
- * sent on the thread (`screenSent`, a hash of it); the conversation then
- * keeps it, and it reads as part of no message's words (`itemText`). A
- * screen gone empty is said once ({@link LIVE_CONTEXT_CLEARED}), so the last
- * one is not read as still there. The answer's `screenSent` is the hash to
- * keep once the turn's input is in the conversation; absent, nothing
- * changed.
+ * sent on the thread (`screenSent`, a hash of it); on a turn of the
+ * browser's answers, which has no words of the person's, as a developer
+ * message after them. The conversation then keeps it, and it reads as part
+ * of no message's words (`itemText`, `saidLines`). A screen gone empty is
+ * said once ({@link LIVE_CONTEXT_CLEARED}), so the last one is not read as
+ * still there. The answer's `screenSent` is the hash to keep once the turn
+ * has finished; absent, nothing changed. A turn that sent one and ended any
+ * other way keeps {@link SCREEN_UNSURE}, since the conversation may hold its
+ * input or not, and the next turn sends the screen again.
  */
 export function placePersonalization(
 	parts: Pick<
@@ -190,6 +193,9 @@ export function placePersonalization(
 	};
 }
 
+/** What a thread keeps when it cannot tell which screen its conversation holds: never a hash, never empty, so the next turn sends the screen whatever it is. */
+export const SCREEN_UNSURE = "unsure";
+
 /** A short hash of the screen's block, or empty for none: what a thread keeps of the screen it last sent. */
 function screenHash(screen: string): string {
 	return screen
@@ -211,13 +217,28 @@ function screenedTurn(
 			item.role === "user" &&
 			typeof item.content === "string",
 	);
-	if (hash === screenSent || said < 0) return { personalization, input };
+	if (hash === screenSent) return { personalization, input };
+	const text = parts.screen || LIVE_CONTEXT_CLEARED;
+	// The browser's answers, with no words of the person's: the screen a control just changed, after them.
+	if (said < 0)
+		return {
+			personalization,
+			input: [
+				...input,
+				{
+					type: "message",
+					role: "developer",
+					content: [{ type: "input_text", text }],
+				},
+			],
+			screenSent: hash,
+		};
 	const message = input[said] as MessageItem & { content: string };
 	const screened: MessageItem = {
 		...message,
 		content: [
 			{ type: "input_text", text: message.content },
-			{ type: "input_text", text: parts.screen || LIVE_CONTEXT_CLEARED },
+			{ type: "input_text", text },
 		],
 	};
 	return {
@@ -345,21 +366,20 @@ async function* stepEvents(
 		structured_inputs: { [PERSONALIZATION_INPUT]: ctx.personalization },
 	});
 	const ask = async function* (version: string) {
+		const sent = body(version);
 		try {
-			yield* streamResponse(body(version), ctx.signal);
+			yield* streamResponse(sent, ctx.signal);
 		} catch (err) {
-			if (
-				breakpointsRefused ||
-				!hasBreakpoint(input) ||
-				!refusesBreakpoint(err)
-			)
-				throw err;
-			breakpointsRefused = true;
-			problems.report("agent.turn.cache_breakpoint_refused", {});
-			console.warn(
-				"[agent] the model refused an explicit prompt cache breakpoint; none is sent again until the process restarts:",
-				(err as Error).message,
-			);
+			// Decided by the request this step sent, not by the flag another turn may have set since.
+			if (!hasBreakpoint(sent.input) || !refusesBreakpoint(err)) throw err;
+			if (!breakpointsRefused) {
+				breakpointsRefused = true;
+				problems.report("agent.turn.cache_breakpoint_refused", {});
+				console.warn(
+					"[agent] the model refused an explicit prompt cache breakpoint; none is sent again until the process restarts:",
+					(err as Error).message,
+				);
+			}
 			yield* streamResponse(body(version), ctx.signal);
 		}
 	};

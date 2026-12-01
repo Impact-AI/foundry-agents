@@ -62,7 +62,7 @@ Where a conversation is kept, and what happens to a turn in flight.
 - *Evidence:* The response that reads it is stored in the conversation; only the API's delete can take it out of what the conversation answers.
 - *What Agent on Azure does:* Its item and the response it went to are deleted when the turn finishes, as a best effort (`agent.history.picture_kept` when that fails); the run-state copy stays as above.
 
-**The screen enters the service's conversation.** With `history.store: foundry`, the lines describing the screen enter the service's conversation, in the person's message, whenever they changed since the last that did.
+**The screen enters the service's conversation.** With `history.store: foundry`, the lines describing the screen enter the service's conversation, in the person's message or after the browser's answers to a control, whenever they changed since the last that did.
 
 - *Whose:* Agent on Azure, by design.
 - *Evidence:* In the instructions, a screen that changes makes the model's prompt cache miss the whole prompt; the conversation keeps a response's input, so in a message they are kept like the person's words, the run-state copy included ([Details](#conversations-kept-on-the-service)).

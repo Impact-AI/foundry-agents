@@ -6,10 +6,12 @@ import { REDIS_AVAILABLE } from "@platform/redis/testing";
 import { z } from "zod";
 import type { TurnEvent, TurnInput } from "../index";
 import { type AgentProduct, productTool } from "../index";
+import { foundryHistoryStore } from "./conversations";
 import type { FoundryAgentHost } from "./host";
 import type { FakeFoundry } from "./testing/fake-foundry";
 import { foundryParityFactory, REMEMBERED } from "./testing/parity-factory";
 import type { ThreadDocument } from "./threads";
+import { SCREEN_UNSURE } from "./turn/loop";
 
 /**
  * A thread on the service's conversations (`history.store: foundry`), on
@@ -283,11 +285,136 @@ t(
 		} finally {
 			quiet.mockRestore();
 		}
-		expect((await document(threadId)).screenSent).toBeUndefined();
+		expect((await document(threadId)).screenSent).toBe(SCREEN_UNSURE);
 		await run(turn(threadId, "Again?", { liveContext: screen }));
 		const input = fake.turns().at(-1)?.input ?? [];
 		expect(JSON.stringify(input)).toContain("Open panel: sextant");
 		expect((await document(threadId)).screenSent).toMatch(/^[0-9a-f]{16}$/);
+	},
+);
+
+/** Whether the latest turn's first request carried the screen showing `value`. */
+const screenSentNow = (at: number, value: string) =>
+	JSON.stringify(fake.turns()[at]?.input ?? []).includes(
+		`Open panel: ${value}`,
+	);
+
+t(
+	"a conversation renewed, by a turn or by an append, holds no screen: the next turn sends it though it did not change",
+	async () => {
+		const threadId = "thread-screen-renewed";
+		const screen = [{ label: "Open panel", value: "astrolabe" }];
+		const quiet = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			await run(turn(threadId, "First?", { liveContext: screen }));
+			const hash = (await document(threadId)).screenSent;
+			expect(hash).toMatch(/^[0-9a-f]{16}$/);
+			// Renewed by the turn's own prepare.
+			fake.expire((await document(threadId)).conversation?.id ?? "");
+			let at = fake.turns().length;
+			await run(turn(threadId, "Second?", { liveContext: screen }));
+			expect(screenSentNow(at, "astrolabe")).toBe(true);
+			expect((await document(threadId)).screenSent).toBe(hash);
+			// Renewed by an append (a live session's lines, say), before any turn.
+			fake.expire((await document(threadId)).conversation?.id ?? "");
+			await foundryHistoryStore().append(await document(threadId), [
+				{ item: { type: "message", role: "assistant", content: "Spoken." } },
+			]);
+			expect((await document(threadId)).screenSent).toBe("");
+			at = fake.turns().length;
+			await run(turn(threadId, "Third?", { liveContext: screen }));
+			expect(screenSentNow(at, "astrolabe")).toBe(true);
+		} finally {
+			quiet.mockRestore();
+		}
+	},
+);
+
+t(
+	"a turn that sent a screen and failed after the conversation took it leaves the thread unsure: a return to the earlier screen is sent",
+	async () => {
+		const threadId = "thread-screen-unsure";
+		const first = [{ label: "Open panel", value: "quadrant" }];
+		const second = [{ label: "Open panel", value: "octant" }];
+		await run(turn(threadId, "First?", { liveContext: first }));
+		// The first step completes, so the conversation takes the second screen; the next fails the turn.
+		fake.script(
+			{ calls: [{ id: "call_unsure", name: STEPS, args: {} }] },
+			{ status: 400 },
+		);
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const failed = await run(
+				turn(threadId, "Second?", { liveContext: second }),
+			);
+			expect(failed.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			quiet.mockRestore();
+		}
+		expect(JSON.stringify(await itemsOf(threadId))).toContain(
+			"Open panel: octant",
+		);
+		expect((await document(threadId)).screenSent).toBe(SCREEN_UNSURE);
+		const at = fake.turns().length;
+		await run(turn(threadId, "Third?", { liveContext: first }));
+		expect(screenSentNow(at, "quadrant")).toBe(true);
+		expect((await document(threadId)).screenSent).toMatch(/^[0-9a-f]{16}$/);
+	},
+);
+
+t(
+	"the browser's answers carry the screen their control changed, after them, as a developer message the thread never shows as anybody's words",
+	async () => {
+		const threadId = "thread-screen-answers";
+		const handed = factory.extractor.handed.length;
+		fake.script({ calls: [{ id: "call_light", name: SHOW, args: {} }] });
+		await run(
+			turn(threadId, "Light the shelf.", {
+				clientTools: [SHOW],
+				liveContext: [{ label: "Open panel", value: "shelf dark" }],
+			}),
+		);
+		const at = fake.turns().length;
+		await run(
+			turn(threadId, "", {
+				clientTools: [SHOW],
+				liveContext: [{ label: "Open panel", value: "shelf lit" }],
+				messages: [
+					{
+						id: "t-lit",
+						role: "tool",
+						toolCallId: "call_light",
+						content: "Lit.",
+					},
+				],
+			}),
+		);
+		const input = fake.turns()[at]?.input ?? [];
+		expect(input[0]).toMatchObject({
+			type: "function_call_output",
+			call_id: "call_light",
+		});
+		expect(input.at(-1)).toMatchObject({ type: "message", role: "developer" });
+		expect(JSON.stringify(input.at(-1))).toContain("Open panel: shelf lit");
+		// Kept once, so the next turn on the same screen sends nothing more.
+		expect(JSON.stringify(await itemsOf(threadId))).toContain(
+			"Open panel: shelf lit",
+		);
+		const next = fake.turns().length;
+		await run(
+			turn(threadId, "Thanks.", {
+				liveContext: [{ label: "Open panel", value: "shelf lit" }],
+			}),
+		);
+		expect(screenSentNow(next, "shelf lit")).toBe(false);
+		// Never anybody's words.
+		await factory.settled?.();
+		const read = await host.readThread(me, threadId);
+		expect(JSON.stringify(read)).not.toContain("live_ui_context");
+		expect(read?.title).toBe("Light the shelf.");
+		expect(factory.extractor.handed.slice(handed).join("\n")).not.toContain(
+			"live_ui_context",
+		);
 	},
 );
 

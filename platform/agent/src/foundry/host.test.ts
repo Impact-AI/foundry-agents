@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { fakeConfigStore } from "@platform/config/testing";
 import { cosmosDatabase, setCosmosDatabase } from "@platform/cosmos";
+import { providerFetch, setProviderFetch } from "@platform/llm";
 import {
 	DEFAULT_LIMITS,
 	keys,
@@ -1384,6 +1385,40 @@ t(
 		expect(JSON.stringify(fake.turns().at(-1)?.input[0])).toContain(
 			"prompt_cache_breakpoint",
 		);
+	},
+);
+
+t(
+	"two turns whose requests both carried the breakpoint, refused at once, both finish: each step asks again by what it sent",
+	async () => {
+		const real = providerFetch();
+		// Both refusals are held until both requests are in, so the second is refused after the first set the flag.
+		let held = 0;
+		const gate = Promise.withResolvers<void>();
+		setProviderFetch(async (input, init) => {
+			if (String(init?.body ?? "").includes("prompt_cache_breakpoint")) {
+				held++;
+				if (held >= 2) gate.resolve();
+				await Promise.race([gate.promise, Bun.sleep(2_000)]);
+			}
+			return real(input, init);
+		});
+		const quiet = spyOn(console, "warn").mockImplementation(() => {});
+		fake.state.refuseCacheBreakpoints = true;
+		try {
+			const [one, two] = await Promise.all([
+				run(turn({ threadId: "thread-race-1" }, "One?")),
+				run(turn({ threadId: "thread-race-2" }, "Two?")),
+			]);
+			expect(held).toBe(2);
+			expect(one.at(-1)).toMatchObject({ type: "finish" });
+			expect(two.at(-1)).toMatchObject({ type: "finish" });
+		} finally {
+			setProviderFetch(real);
+			fake.state.refuseCacheBreakpoints = false;
+			resetCacheBreakpoints();
+			quiet.mockRestore();
+		}
 	},
 );
 

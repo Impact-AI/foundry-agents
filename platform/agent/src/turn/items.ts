@@ -131,7 +131,12 @@ export function saidLines(
 	newestFirst: readonly StoredItem[],
 ): { role: "user" | "assistant"; content: string }[] {
 	return [...newestFirst].reverse().flatMap((item) => {
-		if (item.type !== "message") return [];
+		// The person's and the agent's: a developer message is part of the prompt, never a line of theirs.
+		if (
+			item.type !== "message" ||
+			(item.role !== "user" && item.role !== "assistant")
+		)
+			return [];
 		const content = itemText(item).trim();
 		return content
 			? [{ role: item.role === "user" ? "user" : "assistant", content }]

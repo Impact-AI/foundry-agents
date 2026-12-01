@@ -54,7 +54,7 @@ The TTL is an hour for the record of who owns a thread, and up to seven days for
 - On `foundry` it enters the conversation with its turn. Once the turn has answered, its item and the response it went to are deleted through the API, as a best effort (`agent.history.picture_kept` when that fails). The conversation keeps the marker.
 - A copy stays in the browser's IndexedDB so the conversation can show it again there. It goes when the conversation is deleted, the person signs out, or site data is cleared. A session that ends by expiring, or an account erased from another device, leaves that browser's copies until one of those.
 
-**What is on the screen.** The lines describing the screen are input to a typed turn. On `history.store: own` they are written nowhere. On `foundry` they enter the conversation in the person's message whenever they changed since the last that did, and the service keeps them there, and in its run state, as it keeps the person's words; the thread's index entry keeps only a hash of the last ones.
+**What is on the screen.** The lines describing the screen are input to a typed turn. On `history.store: own` they are written nowhere. On `foundry` they enter the conversation in the person's message (or after the browser's answers to a control) whenever they changed since the last that did, and the service keeps them there, and in its run state, as it keeps the person's words; the thread's index entry keeps only a hash of the last ones.
 
 **Voice audio.** Live audio goes from the browser through the frontend and the backend to the Foundry voice agent in Azure. The frontend and backend relay it in memory and never write it down, and the assistant's voice comes back the same way.
 

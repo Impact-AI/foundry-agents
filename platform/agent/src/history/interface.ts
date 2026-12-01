@@ -96,6 +96,8 @@ export interface PreparedTurn {
 	window?: HistoryWindow;
 	/** Where the thread's history starts from this turn on, when the turn moved it (a cut): the host keeps it on the thread document. Absent while the start holds, and on a store that does not cut. */
 	windowStart?: number;
+	/** The thread's conversation was gone and this turn moved it onto a new one, empty: nothing the old one took, the screen included, is in it. */
+	renewed?: boolean;
 }
 
 /** The history a turn was given: its items, their characters as JSON, and whether older ones were left out. */
