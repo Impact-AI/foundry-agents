@@ -41,7 +41,7 @@ const SEARCH_PERMISSIONS = {
 	enforcedBy: "searchPermissions",
 } as const;
 
-test("the readers fields are marked as Search's user and group filters and the option says whether they enforce; nothing else of the definition moves", () => {
+test("the readers fields are marked as Search's user and group filters while the option is enabled, and unmarked with it disabled; nothing else of the definition moves", () => {
 	const body = {
 		name: "chunks",
 		fields: [
@@ -73,12 +73,12 @@ test("the readers fields are marked as Search's user and group filters and the o
 		semantic: { configurations: [] },
 		permissionFilterOption: "enabled",
 	});
-	// Switching back is the option alone: the marks stay.
+	// Switching back takes the marks off with the option: an indexer cannot write a marked field.
 	const off = withPermissionFilters(body, "disabled");
 	expect(off.permissionFilterOption).toBe("disabled");
-	expect<unknown>(off.fields[1]).toMatchObject({
-		permissionFilter: "userIds",
-	});
+	expect<unknown>(off.fields[1]).toMatchObject({ permissionFilter: null });
+	expect<unknown>(off.fields[2]).toMatchObject({ permissionFilter: null });
+	expect(off.fields[3]).not.toHaveProperty("permissionFilter");
 });
 
 test("a person's read carries their token raw, with no Bearer before it and no elevation; a plain read carries nothing", () => {
@@ -192,6 +192,23 @@ test("Search's refusals of a token are told apart from one another and from any 
 		).toThrow(PersonTokenRefusedError);
 		const other = new Error("the index did not answer");
 		expect(() => throwExplained(other)).toThrow(other);
+		// What a knowledge base answers for a token the index refuses for its
+		// signature, audience or age: its own words only, so it is the token's
+		// refusal only for a request that carried one.
+		const hidden = new Error(
+			'knowledge base retrieve answered 502: {"error":{"code":"","message":"All retrieval tasks failed. Failures:\\r\\n Knowledge source \'chunks-source\': Failed to query search index \'chunks\'"}}',
+		);
+		expect(() => throwExplained(hidden)).toThrow(hidden);
+		let thrown: unknown;
+		try {
+			throwExplained(hidden, { carriedToken: true });
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown).toBeInstanceOf(PersonTokenRefusedError);
+		expect((thrown as PersonTokenRefusedError).reason).toBe(
+			"unexplained_by_base",
+		);
 	} finally {
 		said.mockRestore();
 	}

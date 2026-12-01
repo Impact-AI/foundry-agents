@@ -50,9 +50,9 @@ import {
  * already hold their values, so nothing is indexed again. The step then
  * writes the probe's two chunks and waits until the index answers as a
  * trimmed one, and fails if it never does. While they do not, an index
- * still trimming from an earlier setting has the option disabled, once
- * every replica has had time to read the setting and go back to its own
- * readers clause (`permissions` below).
+ * still trimming from an earlier setting stops, once every replica has had
+ * time to read the setting and go back to its own readers clause
+ * (`permissions` below).
  */
 export interface EnsureOptions {
 	/** How long a probe waits between looks, and how many it takes, for the index to show a change of its option. */
@@ -81,9 +81,13 @@ export async function ensurePipeline(options: EnsureOptions = {}): Promise<{
 		await enablePermissions(definition, options);
 		permissions = "enabled";
 	} else {
+		// Before the write: the write itself ends the trimming (below).
+		const left = !rebuilt && (await awaitReplicas(definition, options));
 		await applied(indexes.createOrUpdateIndex(definition));
-		if (!rebuilt && (await disableLeftPermissions(definition, options)))
+		if (left) {
+			await disableLeftPermissions(definition);
 			permissions = "disabled";
+		}
 	}
 	await applied(
 		indexers.createOrUpdateDataSourceConnection(dataSourceDefinition()),
@@ -149,13 +153,18 @@ async function enablePermissions(
 /**
  * An index still trimming while the setting no longer asks for it: every
  * search under the readers clause would be answered from the documents open
- * to everyone alone. The option is disabled, the marks kept. Not at once: a
- * replica that has not read the changed setting yet still sends no readers
- * clause, and an index that stopped trimming under it would answer with
- * every document, so the step first waits out the settings memo and the
- * probe.
+ * to everyone alone, and the indexer cannot write a field that carries a
+ * permission filter, so the trimming has to end. Not at once: a replica
+ * that has not read the changed setting yet still sends no readers clause,
+ * and an index that stopped trimming under it would answer with every
+ * document. So the step waits out the settings memo and the probe before
+ * it writes the index at all, since the plain write that follows is what
+ * ends the trimming: the SDK's service version carries no permission
+ * filter, and the service answers its write of an index by clearing the
+ * marks and the option (observed behavior, not a documented contract).
+ * Answers whether the index was trimming.
  */
-async function disableLeftPermissions(
+async function awaitReplicas(
 	definition: SearchIndex,
 	options: EnsureOptions,
 ): Promise<boolean> {
@@ -166,11 +175,22 @@ async function disableLeftPermissions(
 	if (trimming !== "trimmed") return false;
 	const wait = options.replicasMs ?? configTtlMs() + TRIMMING_PROBE_TTL_MS;
 	console.warn(
-		`[index] "${definition.name}" still trims by Search's permissions and access.enforcedBy no longer asks for them: disabling the option in ${Math.round(wait / 1000)}s, once every replica has read the setting`,
+		`[index] "${definition.name}" still trims by Search's permissions and access.enforcedBy no longer asks for them: ending the trimming in ${Math.round(wait / 1000)}s, once every replica has read the setting`,
 	);
 	await new Promise((r) => setTimeout(r, wait));
-	await applied(permissionIndexWriter()(definition, "disabled"));
 	return true;
+}
+
+/**
+ * After the plain write of an index that was trimming: where the service
+ * kept the filters through it, they are taken off on the version that
+ * carries them, marks and option both, so the indexer can write the two
+ * readers fields again.
+ */
+async function disableLeftPermissions(definition: SearchIndex): Promise<void> {
+	const trimming = await probeTrimming(searchClient()).catch(() => null);
+	if (trimming === "trimmed")
+		await applied(permissionIndexWriter()(definition, "disabled"));
 }
 
 /**

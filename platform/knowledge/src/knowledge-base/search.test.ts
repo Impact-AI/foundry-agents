@@ -395,6 +395,44 @@ test("while Search's permissions enforce, a caller with no token is refused befo
 	}
 });
 
+test("the base's unexplained 502 is the token's refusal for a search that carried one, and the base's own failure under the readers clause", async () => {
+	const hidden =
+		"knowledge base retrieve answered 502: All retrieval tasks failed. Failures:\r\n Knowledge source 'chunks-source': Failed to query search index 'chunks'";
+	setKnowledgeBaseRetriever({
+		async retrieve() {
+			throw new Error(hidden);
+		},
+	});
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		restoreSettings = stagedAccessSettings(SEARCH_PERMISSIONS);
+		trimmed(fakeSearchClient());
+		await expect(
+			knowledgeBaseSearch({
+				query: "q",
+				access: {
+					oid: "p-1",
+					groups: [],
+					searchToken: fakePersonToken("p-1"),
+				},
+			}),
+		).rejects.toMatchObject({
+			name: "PersonTokenRefusedError",
+			reason: "unexplained_by_base",
+		});
+		restoreSettings();
+		restoreSettings = stagedAccessSettings({ enforceAccessControl: true });
+		await expect(
+			knowledgeBaseSearch({
+				query: "q",
+				access: { oid: "p-1", groups: [] },
+			}),
+		).rejects.toThrow(hidden);
+	} finally {
+		said.mockRestore();
+	}
+});
+
 test("under the readers clause the base is never handed a person's token", async () => {
 	restoreSettings = stagedAccessSettings({ enforceAccessControl: true });
 	fakeSearchClient();

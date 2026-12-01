@@ -199,7 +199,9 @@ export async function knowledgeBaseSearch(
 			),
 		deadline,
 		() => new Error(`knowledge base did not answer within ${deadline}ms`),
-	).catch(throwExplained);
+	).catch((err) =>
+		throwExplained(err, { carriedToken: access.kind === "permissions" }),
+	);
 	const keys = [...new Set(chosen.map((ref) => ref.key))].filter(
 		(key) => !key.includes("|"),
 	);

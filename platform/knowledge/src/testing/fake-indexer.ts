@@ -65,6 +65,8 @@ export interface FakeIndexer {
 	deleted: string[];
 	/** The option each write of the index on the permissions version carried, in order. */
 	permissionWrites: PermissionFilterOption[];
+	/** Writes of the index on the SDK's own version, which end its trimming. */
+	plainIndexWrites: number;
 	/** The message the service refuses such a write with; null accepts it. */
 	permissionRefusal: string | null;
 	/**
@@ -133,6 +135,7 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 		ocr: new Map(),
 		deleted: [],
 		permissionWrites: [],
+		plainIndexWrites: 0,
 		permissionRefusal: null,
 		detectDeletions: true,
 		refreshMs: 0,
@@ -266,7 +269,11 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 			return fake.index;
 		},
 		async createOrUpdateIndex(definition: SearchIndex) {
+			fake.plainIndexWrites++;
 			fake.index = definition;
+			// The SDK's version carries no permission filter, and the service
+			// answers its write by clearing the marks and the option.
+			index.trimming = false;
 			return definition;
 		},
 		async deleteIndex(name: string) {
@@ -321,7 +328,7 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 		},
 	} as unknown as SearchIndexClient);
 	// The index with its permission filters: the option decides whether the
-	// index trims, and a write without one (the client above) keeps it.
+	// index trims, and a write without one (the client above) ends it.
 	setPermissionIndexWriter(async (definition, option) => {
 		if (fake.permissionRefusal)
 			throw Object.assign(new Error(fake.permissionRefusal), {

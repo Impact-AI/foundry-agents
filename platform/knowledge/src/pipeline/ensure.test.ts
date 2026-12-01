@@ -3,6 +3,7 @@ import { resetBlobService } from "@platform/storage";
 import { scopedEnv } from "@platform/test-support";
 import {
 	resetSearchClients,
+	searchIndexClient,
 	searchIndexerClient,
 	setPermissionIndexWriter,
 } from "../index/client";
@@ -238,16 +239,27 @@ test("an index that carries the filters and still returns a chunk nobody may rea
 	);
 });
 
-test("back under the readers clause, an index still trimming has the option disabled, after the replicas' wait, and the marks and chunks stay", async () => {
+test("back under the readers clause, an index still trimming stops only after the replicas' wait: nothing is written to it before, and the plain write that follows ends the trimming and keeps the chunks", async () => {
 	const k = standInKnowledge();
 	restoreSettings();
 	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
 	await ensurePipeline({ settleMs: 0 });
+	k.index.documents.set("kept", chunk({ chunkId: "kept", groups: ["crew"] }));
 	restoreSettings();
 	restoreSettings = stagedSettings({
 		access: { enforceAccessControl: true, enforcedBy: "readersClause" },
 	});
-	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	const writesBefore = k.indexer.plainIndexWrites;
+	// What the index was doing when the wait was announced: a write before
+	// it would have ended the trimming under replicas that still send no
+	// readers clause.
+	let atWarning: { trimming: boolean; writes: number } | null = null;
+	const warn = spyOn(console, "warn").mockImplementation(() => {
+		atWarning ??= {
+			trimming: k.index.trimming,
+			writes: k.indexer.plainIndexWrites - writesBefore,
+		};
+	});
 	try {
 		expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
 			rebuilt: false,
@@ -259,11 +271,44 @@ test("back under the readers clause, an index still trimming has the option disa
 	} finally {
 		warn.mockRestore();
 	}
-	expect(k.indexer.permissionWrites).toEqual(["enabled", "disabled"]);
+	expect<unknown>(atWarning).toEqual({ trimming: true, writes: 0 });
+	expect(k.indexer.plainIndexWrites - writesBefore).toBe(1);
+	// The plain write ended it; nothing was left for the permissions version to take off.
+	expect(k.indexer.permissionWrites).toEqual(["enabled"]);
 	expect(k.index.trimming).toBe(false);
+	expect(k.index.documents.has("kept")).toBe(true);
 	// The next run finds nothing to switch off.
 	expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
 		permissions: null,
 	});
+	expect(k.indexer.permissionWrites).toEqual(["enabled"]);
+});
+
+test("where the service keeps the filters through the plain write, they are taken off on the version that carries them", async () => {
+	const k = standInKnowledge();
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	await ensurePipeline({ settleMs: 0 });
+	restoreSettings();
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "readersClause" },
+	});
+	// A service whose plain write leaves the index trimming.
+	const plain = searchIndexClient();
+	const write = plain.createOrUpdateIndex.bind(plain);
+	plain.createOrUpdateIndex = (async (definition: never) => {
+		const answer = await write(definition);
+		k.index.trimming = true;
+		return answer;
+	}) as typeof plain.createOrUpdateIndex;
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
+			permissions: "disabled",
+		});
+	} finally {
+		warn.mockRestore();
+	}
 	expect(k.indexer.permissionWrites).toEqual(["enabled", "disabled"]);
+	expect(k.index.trimming).toBe(false);
 });

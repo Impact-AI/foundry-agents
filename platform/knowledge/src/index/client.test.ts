@@ -127,7 +127,7 @@ test("a plain read stays on the SDK's own version and carries neither header", a
 	expect(request.headers).not.toHaveProperty("x-ms-enable-elevated-read");
 });
 
-test("the index is written on the permissions version in one PUT: the definition as the SDK serializes it, with the two readers fields marked and the option", async () => {
+test("the index is written on the permissions version in one PUT: the definition as the SDK serializes it, with the option, and the two readers fields marked while it is enabled", async () => {
 	const definition = await chunkIndexDefinition();
 	for (const option of ["enabled", "disabled"] as const) {
 		const client = permissionIndexClient(option);
@@ -143,7 +143,7 @@ test("the index is written on the permissions version in one PUT: the definition
 			permissionFilterOption: string;
 			fields: {
 				name: string;
-				permissionFilter?: string;
+				permissionFilter?: string | null;
 				filterable?: boolean;
 			}[];
 		};
@@ -155,7 +155,16 @@ test("the index is written on the permissions version in one PUT: the definition
 					.filter((field) => field.permissionFilter)
 					.map((field) => [field.name, field.permissionFilter]),
 			),
-		).toEqual({ oids: "userIds", groups: "groupIds" });
+		).toEqual(
+			// Disabled, the marks come off: an indexer cannot write a marked field.
+			option === "enabled" ? { oids: "userIds", groups: "groupIds" } : {},
+		);
+		if (option === "disabled")
+			for (const name of ["oids", "groups"])
+				expect(body.fields.find((field) => field.name === name)).toHaveProperty(
+					"permissionFilter",
+					null,
+				);
 		// What the service asks of a permission filter field: filterable, a collection, not the key.
 		for (const name of ["oids", "groups"])
 			expect(body.fields.find((field) => field.name === name)).toMatchObject({

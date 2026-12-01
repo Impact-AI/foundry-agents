@@ -144,7 +144,9 @@ export type PersonTokenRefusal =
 	/** The request went to a service version without Search's permissions. */
 	| "unsupported_api_version"
 	/** Refused for the header, in words this code does not know. */
-	| "refused";
+	| "refused"
+	/** A knowledge base's `retrieve` failed its query of the index while carrying the token, and does not say why. */
+	| "unexplained_by_base";
 
 export const PERSON_TOKEN_REFUSED = "knowledge.person_token_refused";
 
@@ -175,6 +177,8 @@ const REFUSALS: Record<PersonTokenRefusal, string> = {
 	unsupported_api_version:
 		"the request went to a service version that does not carry Azure AI Search's document permissions",
 	refused: "Azure AI Search refused the token sent for the person asking",
+	unexplained_by_base:
+		"the knowledge base's query of the index failed while it carried the person's token, and the base does not pass on why; it answers a token the index refuses for its signature, its audience or its age this way",
 };
 
 /** The service's own words for each refusal, as its index queries and a knowledge base's `retrieve` answer them. */
@@ -194,13 +198,34 @@ function refusalIn(err: unknown): PersonTokenRefusal | null {
 }
 
 /**
+ * What a knowledge base's `retrieve` answers when its own query of the
+ * index failed: a 502 that names the source and, for most refusals of a
+ * token, nothing else. Observed behavior, not a documented contract: the
+ * index's `InvalidSignature`, `InvalidAudience` and
+ * `BearerReadAccessTokenFailed` all arrive as these words.
+ */
+const BASE_QUERY_FAILED = /answered 502:[\s\S]*Failed to query search index/i;
+
+/**
  * For the `catch` of a request that carried a person's token: a refusal of
  * that token is thrown as {@link PersonTokenRefusedError}, said once on
  * stderr with the service's words (which never hold the token); anything
- * else is thrown as it came.
+ * else is thrown as it came. With `carriedToken`, a knowledge base's
+ * unexplained failure to query the index is one too: the base hides the
+ * index's reason, and a search that failed with the person's token on it
+ * is answered as the library being unavailable, never as a tool that broke.
  */
-export function throwExplained(err: unknown): never {
-	const reason = refusalIn(err);
+export function throwExplained(
+	err: unknown,
+	options: { carriedToken?: boolean } = {},
+): never {
+	const reason =
+		refusalIn(err) ??
+		(options.carriedToken &&
+		err instanceof Error &&
+		BASE_QUERY_FAILED.test(err.message)
+			? "unexplained_by_base"
+			: null);
 	if (!reason) throw err;
 	const refused = new PersonTokenRefusedError(reason, err);
 	console.error(

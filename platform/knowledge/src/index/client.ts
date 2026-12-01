@@ -168,14 +168,15 @@ export type PermissionFilterOption = "enabled" | "disabled";
 
 /** An index definition as the service's REST API reads it, as far as the permission filters go. */
 interface IndexBody {
-	fields?: { name?: string; permissionFilter?: string }[];
+	fields?: { name?: string; permissionFilter?: string | null }[];
 	permissionFilterOption?: PermissionFilterOption;
 }
 
 /**
  * The two readers fields marked as Search's permission filters, and the
- * option that switches their enforcement. The marks stay on a disabled
- * index: the option alone decides, so switching back is one property.
+ * option that switches their enforcement. Disabled, the marks come off
+ * too: an indexer cannot write a field that carries one, whatever the
+ * option says, so an index that no longer trims must not keep them.
  */
 export function withPermissionFilters<T extends IndexBody>(
 	body: T,
@@ -189,7 +190,11 @@ export function withPermissionFilters<T extends IndexBody>(
 		...body,
 		fields: body.fields?.map((field) => {
 			const mark = field.name ? marks[field.name] : undefined;
-			return mark ? { ...field, permissionFilter: mark } : field;
+			if (!mark) return field;
+			return {
+				...field,
+				permissionFilter: option === "enabled" ? mark : null,
+			};
 		}),
 		permissionFilterOption: option,
 	};
