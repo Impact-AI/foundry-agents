@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # After the template: the sign-in callback on the Entra app registration,
 # project connections to a knowledge base's MCP endpoint deleted, since
-# nothing uses one, the project's Application Insights connection deleted
+# nothing uses one unless RETRIEVAL_TOOL is foundry, the project's Application Insights connection deleted
 # unless AGENT_TRACING asks for it, and, behind Front Door, the edge's private link to the
 # Container Apps environment approved. Control-plane and Microsoft Graph calls only; what
 # lives inside the data services is written by the migrate job after the
@@ -18,13 +18,16 @@ set -euo pipefail
 # registration preprovision made (hooks/entra.sh). Never fails the provision.
 bash "$(dirname "$0")/entra.sh" redirect || true
 
-# The backend asks the knowledge base itself, on both channels; a project
-# connection to a base's MCP endpoint (category RemoteTool, a target under
-# /knowledgebases/) is one nothing uses. Deleted where it is left; never
-# fails the provision.
+# By default the backend asks the knowledge base itself, on both channels; a
+# project connection to a base's MCP endpoint (category RemoteTool, a target
+# under /knowledgebases/) is then one nothing uses. Deleted where it is left;
+# never fails the provision. With RETRIEVAL_TOOL=foundry the template makes
+# exactly such a connection for the agents' own tool, so none is deleted.
 if [ -n "${AZURE_OPENAI_RESOURCE_NAME:-}" ] && [ -n "${FOUNDRY_PROJECT_ENDPOINT:-}" ]; then
 	connections="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_RESOURCE_GROUP/providers/Microsoft.CognitiveServices/accounts/$AZURE_OPENAI_RESOURCE_NAME/projects/${FOUNDRY_PROJECT_ENDPOINT##*/}/connections"
-	if names="$(az rest --method get --url "$connections?api-version=2025-10-01-preview" \
+	if [ "${RETRIEVAL_TOOL:-}" = "foundry" ]; then
+		:
+	elif names="$(az rest --method get --url "$connections?api-version=2025-10-01-preview" \
 		--query "value[?properties.category=='RemoteTool' && contains(properties.target, '/knowledgebases/')].name" -o tsv)"; then
 		while read -r name; do
 			[ -n "$name" ] || continue

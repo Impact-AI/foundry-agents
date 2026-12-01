@@ -107,7 +107,7 @@ What the first provision sets up for sign-in, and what follows `HARDENED`:
    - it makes the jump host's SSH key when developer access is on, and records whether you are a user or a service principal;
    - for Entra sign-in, it makes the app registration and sets its client id and secret into the environment.
 2. **Provision** creates the resource group and everything in [architecture](architecture.md#azure-services-per-mode). The apps start on a placeholder image, which answers on neither health probe's port, so they start with no probes.
-3. **`postprovision`** adds the sign-in callback at `FRONTEND_URL` to the registration it made. It deletes any connection of the Foundry project to a knowledge base's MCP endpoint (nothing in the template uses one) and, unless `AGENT_TRACING` is on, the project's `insights` connection to Application Insights. Hardened only, it approves the private-endpoint connection that Front Door's origin asked the environment for, and names any other pending request without approving it.
+3. **`postprovision`** adds the sign-in callback at `FRONTEND_URL` to the registration it made. It deletes any connection of the Foundry project to a knowledge base's MCP endpoint (nothing in the template uses one unless `RETRIEVAL_TOOL` is `foundry`, and then it deletes none) and, unless `AGENT_TRACING` is on, the project's `insights` connection to Application Insights. Hardened only, it approves the private-endpoint connection that Front Door's origin asked the environment for, and names any other pending request without approving it.
 4. **Deploy** builds both images in the registry (`remoteBuild`) and rolls both apps.
 5. **`postdeploy`** gives each app that holds no health probes the template's (the provision's outputs `BACKEND_PROBES` and `FRONTEND_PROBES`), as a new revision, since `azd deploy` changes only an app's image. Then it points the migrate job at the new backend image and runs these steps in one execution:
    - `settings`: the eleven settings documents, and the persona in Cosmos DB (its first version where absent, the next where the shipped text changed and no operator has published one);
@@ -165,7 +165,7 @@ Every hook has a bash and a PowerShell version, and every one makes control-plan
 **`postprovision` in detail.**
 
 - It runs `hooks/entra redirect`.
-- It deletes the project's connections to a knowledge base's MCP endpoint (category `RemoteTool`, a target under `/knowledgebases/`). Nothing in Agent on Azure uses one, so a connection made by hand is gone after the next provision.
+- It deletes the project's connections to a knowledge base's MCP endpoint (category `RemoteTool`, a target under `/knowledgebases/`). By default nothing in Agent on Azure uses one, so a connection made by hand is gone after the next provision. With `RETRIEVAL_TOOL=foundry` the template makes one for the agents' own tool, and the hook deletes none.
 - Unless `AGENT_TRACING` is `true`, it deletes the project's `insights` connection. The template's condition only stops making the connection, and an incremental deployment never deletes a resource it no longer declares, so a deployment that had tracing on is traced until this runs.
 - Behind Front Door, it approves the private-endpoint connection pending on the Container Apps environment that the edge's origin asked for, and names any other without approving it.
 

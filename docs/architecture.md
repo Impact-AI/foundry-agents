@@ -305,7 +305,7 @@ See [documents](documents.md).
    - record whether the principal is a person or a pipeline;
    - make the Entra app registration for Entra sign-in.
 2. Provision `infra/main.bicep` at subscription scope.
-3. `postprovision`: add the sign-in callback to the registration; delete a project connection to a knowledge base's MCP endpoint where one is left, and the project's `insights` connection unless `AGENT_TRACING` is on; behind Front Door, approve the private link from the edge to the environment ([the hooks](deployment.md#the-hooks)).
+3. `postprovision`: add the sign-in callback to the registration; delete a project connection to a knowledge base's MCP endpoint where one is left (none while `RETRIEVAL_TOOL` is `foundry`, whose connection is the template's), and the project's `insights` connection unless `AGENT_TRACING` is on; behind Front Door, approve the private link from the edge to the environment ([the hooks](deployment.md#the-hooks)).
 4. Remote-build both images in the registry and roll both apps.
 5. `postdeploy`: give an app that holds no health probes the template's (a first provision puts none on the placeholder, and `azd deploy` changes only the image), then point the migrate job at the new image and run `settings index skills agent library` (or `remove-library`) in one execution, waiting for it. A failed step fails the deploy with the job's log.
 

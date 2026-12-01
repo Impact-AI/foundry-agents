@@ -17,16 +17,19 @@ if (-not $env:AZURE_SUBSCRIPTION_ID) { throw 'postprovision: AZURE_SUBSCRIPTION_
 try { & (Join-Path $PSScriptRoot 'entra.ps1') -Mode redirect } catch { Write-Warning $_ }
 $global:LASTEXITCODE = 0
 
-# The backend asks the knowledge base itself, on both channels; a project
-# connection to a base's MCP endpoint (category RemoteTool, a target under
-# /knowledgebases/) is one nothing uses. Deleted where it is left; never
-# fails the provision.
+# By default the backend asks the knowledge base itself, on both channels; a
+# project connection to a base's MCP endpoint (category RemoteTool, a target
+# under /knowledgebases/) is then one nothing uses. Deleted where it is left;
+# never fails the provision. With RETRIEVAL_TOOL=foundry the template makes
+# exactly such a connection for the agents' own tool, so none is deleted.
 if ($env:AZURE_OPENAI_RESOURCE_NAME -and $env:FOUNDRY_PROJECT_ENDPOINT) {
 	$project = ($env:FOUNDRY_PROJECT_ENDPOINT -split '/')[-1]
 	$connections = "https://management.azure.com/subscriptions/$($env:AZURE_SUBSCRIPTION_ID)/resourceGroups/$($env:AZURE_RESOURCE_GROUP)/providers/Microsoft.CognitiveServices/accounts/$($env:AZURE_OPENAI_RESOURCE_NAME)/projects/$project/connections"
 	try {
-		$names = az rest --method get --url "$($connections)?api-version=2025-10-01-preview" `
-			--query "value[?properties.category=='RemoteTool' && contains(properties.target, '/knowledgebases/')].name" -o tsv
+		$names = if ($env:RETRIEVAL_TOOL -ceq 'foundry') { $global:LASTEXITCODE = 0; '' } else {
+			az rest --method get --url "$($connections)?api-version=2025-10-01-preview" `
+				--query "value[?properties.category=='RemoteTool' && contains(properties.target, '/knowledgebases/')].name" -o tsv
+		}
 		if ($LASTEXITCODE -ne 0) { throw 'list failed' }
 		foreach ($name in ($names -split "`n" | Where-Object { $_ })) {
 			az rest --method delete --url "$connections/$($name)?api-version=2025-10-01-preview" -o none

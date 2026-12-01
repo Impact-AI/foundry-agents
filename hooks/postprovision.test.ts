@@ -189,6 +189,23 @@ eachTwin(
 );
 
 eachTwin(
+	"with RETRIEVAL_TOOL at foundry the connection to the knowledge base's MCP endpoint is the template's own: none is listed or deleted",
+	(shell) => {
+		const { exitCode, calls, said } = run(shell, {
+			AZURE_SUBSCRIPTION_ID: "sub",
+			AZURE_OPENAI_RESOURCE_NAME: "oai-x",
+			FOUNDRY_PROJECT_ENDPOINT:
+				"https://oai-x.services.ai.azure.com/api/projects/agent",
+			RETRIEVAL_TOOL: "foundry",
+		});
+		expect(exitCode).toBe(0);
+		expect(calls.filter((c) => c.includes("/knowledgebases/"))).toEqual([]);
+		expect(calls.filter((c) => c.includes("chunks-kb"))).toEqual([]);
+		expect(said).not.toContain("to a knowledge base's MCP endpoint");
+	},
+);
+
+eachTwin(
 	"a connection that could not be deleted is said to be left, never said to be deleted, and the provision goes on",
 	(shell) => {
 		const env = {
