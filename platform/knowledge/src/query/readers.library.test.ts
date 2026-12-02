@@ -339,4 +339,27 @@ describe("the same library with Azure AI Search's permissions as the enforcer", 
 		);
 		expect(await readDocument(id, as(BOB))).toBeNull();
 	});
+
+	test("the reader shows a file's own text to a person Search admits by a group their row does not hold, and holds a file restricted since to the row", async () => {
+		const id = documentIdOf("people/pay-review.md");
+		const ann = { ...as(ANN), groups: [] };
+		expect((await listDocuments(ann)).documents.map((d) => d.id)).toContain(id);
+		expect((await readDocument(id, ann))?.sections).toEqual([
+			expect.objectContaining({ heading: "Offers" }),
+		]);
+		// The blob described for other readers than the index holds: Search's
+		// verdict is not on them, so the row decides, and it holds no group.
+		const access = JSON.parse(
+			new TextDecoder().decode(
+				k.store.objects.get("people/access.json")?.bytes,
+			),
+		) as Record<string, unknown>;
+		k.store.put(
+			"people/access.json",
+			JSON.stringify({ ...access, "pay-review.md": { groups: ["g-board"] } }),
+		);
+		k.indexer.failing.set("people/pay-review.md", "could not be read");
+		await loadLibrary("people", { pollMs: 0 });
+		expect(await readDocument(id, ann)).toBeNull();
+	});
 });
