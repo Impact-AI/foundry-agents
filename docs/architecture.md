@@ -462,7 +462,7 @@ A picture enters the conversation with its turn. Its item and the response it we
 
 A typed turn's version carries the service's own `web_search` tool, run inside the response. A voice agent can hold either individual function tools or one toolbox, not both ([configure a voice agent](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/configure-voice-agent)). The stage controls are function tools that round-trip to one person's browser over the socket the backend holds, so the voice agent holds function tools. Web search reaches it as one more of the backend's functions: `webSearch` runs a response on the chat deployment with the typed turns' `web_search` tool (`platform/agent/src/foundry/voice-tools.ts`).
 
-The session's `interim_response` covers the search's wait with a fixed phrase in the person's language. Packing every voice tool into one toolbox instead would need a route from the service back to the right person's browser for the stage controls. That approach is untested on a hardened project, so the deployment uses the function adapter.
+The session's `interim_response` covers the search's wait with a fixed phrase in the person's language. Packing every voice tool into one toolbox instead would need a route from the service back to the right person's browser for the stage controls. Nothing documented provides that route, so the deployment uses the function adapter ([decisions](decisions.md), decision 22).
 
 ### Skills
 
