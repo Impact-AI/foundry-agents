@@ -1,4 +1,10 @@
-import { BlobServiceClient, type ContainerClient } from "@azure/storage-blob";
+import {
+	type AnonymousCredential,
+	BlobServiceClient,
+	type ContainerClient,
+	type StorageRetryOptions,
+	StorageRetryPolicyType,
+} from "@azure/storage-blob";
 import {
 	azureCredential,
 	processSingleton,
@@ -15,10 +21,35 @@ import { requireBlobStore } from "./store";
 
 const SERVICE = "storage:blob-service";
 
+/**
+ * A transient 500 or 503 is tried twice more, within a fraction of a second,
+ * because a browser waits on a picture streamed from here. The SDK's own
+ * default (four tries, a four-second base doubling) would hold that request
+ * for most of half a minute. No per-try timeout: the same client writes a
+ * library's documents whole, and their size is the library's.
+ */
+const BLOB_RETRY_OPTIONS: StorageRetryOptions = {
+	retryPolicyType: StorageRetryPolicyType.EXPONENTIAL,
+	maxTries: 3,
+	retryDelayInMs: 200,
+	maxRetryDelayInMs: 1000,
+};
+
+/** A client on `base` with this package's retries; the store's own takes the process's identity. */
+export function blobServiceClient(
+	base: string,
+	credential:
+		| ReturnType<typeof azureCredential>
+		| AnonymousCredential = azureCredential(),
+): BlobServiceClient {
+	return new BlobServiceClient(base, credential, {
+		retryOptions: BLOB_RETRY_OPTIONS,
+	});
+}
+
 function blobService(): BlobServiceClient {
-	return processSingleton(
-		SERVICE,
-		() => new BlobServiceClient(requireBlobStore().base, azureCredential()),
+	return processSingleton(SERVICE, () =>
+		blobServiceClient(requireBlobStore().base),
 	);
 }
 

@@ -70,3 +70,42 @@ export function throttledReport(
 		},
 	});
 }
+
+export interface ReportOnChange {
+	/**
+	 * Print `line` under `slot` when it differs from the last one printed
+	 * there; a `null` (nothing to say) forgets it, so a recurrence prints
+	 * again. Never throws.
+	 */
+	(slot: string, line: string | null, level?: "warn" | "error"): void;
+	/** Forget every slot's last line. For tests. */
+	reset(): void;
+}
+
+const lastLines = () =>
+	processSingleton("report:on-change", () => new Map<string, string>());
+
+/**
+ * A verdict on a stored document, which every replica re-reads on a timer:
+ * said once when it changes rather than once per read, so a bad field is one
+ * line, not the same line forever. Per process, like the reads.
+ */
+export const reportOnChange: ReportOnChange = Object.assign(
+	(slot: string, line: string | null, level: "warn" | "error" = "warn") => {
+		const last = lastLines();
+		try {
+			if (line === null) {
+				last.delete(slot);
+				return;
+			}
+			if (last.get(slot) === line) return;
+			last.set(slot, line);
+			console[level](line);
+		} catch {}
+	},
+	{
+		reset() {
+			lastLines().clear();
+		},
+	},
+);

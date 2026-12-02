@@ -39,6 +39,10 @@ export interface FunctionCall {
 export interface ResponseUsage {
 	inputTokens: number;
 	outputTokens: number;
+	/** Input read from the model's prompt cache; absent when the service does not say. */
+	cachedInputTokens?: number;
+	/** Input written to the prompt cache, on the models that report it; absent otherwise. */
+	cacheWriteTokens?: number;
 }
 
 export type ResponseEnd =
@@ -316,7 +320,12 @@ export async function readResponse(
 				| {
 						id?: string;
 						output?: Item[];
-						usage?: Record<string, number>;
+						usage?: Record<string, number> & {
+							input_tokens_details?: {
+								cached_tokens?: number;
+								cache_write_tokens?: number;
+							};
+						};
 						error?: unknown;
 						incomplete_details?: { reason?: string };
 				  }
@@ -347,10 +356,17 @@ export async function readResponse(
 					read.responseId = response?.id ?? read.responseId;
 					for (const item of response?.output ?? []) itemDone(item);
 					const usage = response?.usage;
+					const details = usage?.input_tokens_details;
 					read.usage = usage
 						? {
 								inputTokens: usage.input_tokens ?? 0,
 								outputTokens: usage.output_tokens ?? 0,
+								...(typeof details?.cached_tokens === "number"
+									? { cachedInputTokens: details.cached_tokens }
+									: {}),
+								...(typeof details?.cache_write_tokens === "number"
+									? { cacheWriteTokens: details.cache_write_tokens }
+									: {}),
 							}
 						: null;
 					const reason = response?.incomplete_details?.reason;

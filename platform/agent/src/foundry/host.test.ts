@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { fakeConfigStore } from "@platform/config/testing";
 import { cosmosDatabase, setCosmosDatabase } from "@platform/cosmos";
+import { providerFetch, setProviderFetch } from "@platform/llm";
 import {
 	DEFAULT_LIMITS,
 	keys,
@@ -10,6 +11,12 @@ import {
 	setMeteringKeyPrefix,
 	usageSubject,
 } from "@platform/metering";
+import {
+	problemChannel,
+	type UsageLine,
+	usageChannel,
+} from "@platform/observability";
+import { PERSONALIZATION_OPENING } from "@platform/prompt";
 import { REDIS_AVAILABLE } from "@platform/redis/testing";
 import { z } from "zod";
 import type { TurnEvent, TurnInput } from "../index";
@@ -23,7 +30,10 @@ import { resetAgentSettings } from "../settings";
 import { createFoundryAgentHost, type FoundryAgentHost } from "./host";
 import { openThread } from "./open-thread";
 import { FAKE_RAI_POLICY, type FakeFoundry } from "./testing/fake-foundry";
+import { FAKE_USAGE } from "./testing/fake-responses";
 import { foundryParityFactory, REMEMBERED } from "./testing/parity-factory";
+import { readThreadDocument } from "./threads";
+import { resetCacheBreakpoints } from "./turn/loop";
 
 /**
  * What the parity suite cannot see, on the stand-in service: the version a
@@ -137,6 +147,14 @@ function turn(
 
 const run = async (input: TurnInput) => drain(await host.startTurn(input));
 
+/** The line that closes the note after the person's message. */
+const REMINDER = (language: string) =>
+	`Reply in ${language}, as your instructions set, unless the person has asked you in so many words to switch language.`;
+
+/** A response's input without part three's developer messages: the thread's items and the turn's. */
+const threadItems = (input: readonly Record<string, unknown>[] = []) =>
+	input.filter((item) => item.role !== "developer");
+
 /** A thread's history as this deployment's database holds it, oldest first. */
 async function history(threadId: string, resourceId = me) {
 	const documents = await cosmosDatabase()
@@ -229,7 +247,13 @@ t(
 		);
 		expect(seen?.body.store).toBe(false);
 		expect(seen?.body.include).toEqual(["reasoning.encrypted_content"]);
-		expect(seen?.instructions).toContain("<personalization>");
+		// Of part three, the instructions carry the date and the language, last; who the person is is input.
+		expect(seen?.instructions).toContain("TODAY IS");
+		expect(
+			seen?.instructions.endsWith("</person_language>\n</personalization>"),
+		).toBe(true);
+		expect(seen?.instructions).not.toContain("THEIR NAME");
+		expect(JSON.stringify(seen?.input[1])).toContain("THEIR NAME");
 	},
 );
 
@@ -693,7 +717,7 @@ t(
 		const undo = factory.editAgent({ history: { maxItems: 5 } });
 		try {
 			await run(turn({ threadId: "thread-bounded" }, "Sixth."));
-			const input = fake.turns().at(-1)?.input ?? [];
+			const input = threadItems(fake.turns().at(-1)?.input);
 			expect(input[0]).toMatchObject({ type: "message", role: "user" });
 			expect(JSON.stringify(input[0])).toContain("Fifth.");
 			expect(input.some((i) => i.call_id === "call_bound")).toBe(false);
@@ -701,16 +725,14 @@ t(
 		} finally {
 			undo();
 		}
-		// Room for its words too, and the fourth exchange is given with its call and output.
+		// Room for the fourth exchange now, but the start the last turn was given holds while all since it fits.
 		const wider = factory.editAgent({ history: { maxItems: 8 } });
 		try {
 			await run(turn({ threadId: "thread-bounded" }, "Seventh."));
-			const input = fake.turns().at(-1)?.input ?? [];
-			expect(input[0]).toMatchObject({ type: "message", role: "user" });
-			expect(JSON.stringify(input[0])).toContain("Fourth.");
-			expect(
-				input.filter((i) => i.call_id === "call_bound").map((i) => i.type),
-			).toEqual(["function_call", "function_call_output"]);
+			const input = threadItems(fake.turns().at(-1)?.input);
+			expect(JSON.stringify(input[0])).toContain("Fifth.");
+			expect(input.some((i) => i.call_id === "call_bound")).toBe(false);
+			expect(given()).toBe(3);
 		} finally {
 			wider();
 		}
@@ -722,6 +744,82 @@ t(
 		} finally {
 			tight();
 		}
+	},
+);
+
+t(
+	"past the bound, a turn's history starts where the last one's did until it no longer fits, then jumps forward by half, kept on the thread; each response's usage line says so, with the cache's reads and writes",
+	async () => {
+		const threadId = "thread-stepped";
+		const lines: UsageLine[] = [];
+		usageChannel.setSink((line) => lines.push(line));
+		const undo = factory.editAgent({ history: { maxItems: 6 } });
+		const real = cosmosDatabase();
+		const firsts: string[] = [];
+		try {
+			for (let n = 1; n <= 9; n++) {
+				// The fifth turn moves the start, and keeping it fails: the turn stands, and the next moves it again.
+				if (n === 5)
+					setCosmosDatabase({
+						verify: (d) => real.verify(d),
+						container: (name) =>
+							new Proxy(real.container(name), {
+								get(target, field) {
+									const value = Reflect.get(target, field, target);
+									if (field !== "patch" || name !== "threads")
+										return typeof value === "function"
+											? value.bind(target)
+											: value;
+									return async (...args: Parameters<typeof value>) => {
+										if (JSON.stringify(args).includes("/historyStart"))
+											throw new Error("the account is throttled");
+										return value.apply(target, args);
+									};
+								},
+							}),
+					});
+				const events = await run(turn({ threadId }, `Said ${n}.`));
+				setCosmosDatabase(real);
+				expect(events.at(-1)).toMatchObject({ type: "finish" });
+				const first = JSON.stringify(
+					threadItems(fake.turns().at(-1)?.input)[0],
+				);
+				firsts.push(first.match(/Said (\d)\./)?.[1] ?? "");
+			}
+		} finally {
+			setCosmosDatabase(real);
+			undo();
+			usageChannel.setSink(null);
+		}
+		// Two items an exchange: the whole thread while it fits six, then the
+		// newest three's worth, at the person's words, held for three turns.
+		expect(firsts).toEqual(["1", "1", "1", "1", "4", "5", "5", "5", "8"]);
+		const kept = await history(threadId);
+		const start = (await readThreadDocument(me, threadId))?.historyStart;
+		expect(
+			kept.find((item) => item.id === `${threadId}.${start}`),
+		).toMatchObject({ type: "message", role: "user" });
+		expect(
+			JSON.stringify(kept.find((i) => i.id === `${threadId}.${start}`)),
+		).toContain("Said 8.");
+		const ofTurns = lines.filter(
+			(line) => line.provider === "foundry-agent-service",
+		);
+		expect(ofTurns).toHaveLength(9);
+		expect(ofTurns[3]).toMatchObject({
+			historyItems: 6,
+			historyTruncated: false,
+		});
+		expect(ofTurns[8]).toMatchObject({
+			cachedInputTokens: FAKE_USAGE.input_tokens_details.cached_tokens,
+			cacheWriteTokens: FAKE_USAGE.input_tokens_details.cache_write_tokens,
+			historyItems: 2,
+			historyTruncated: true,
+		});
+		expect(ofTurns[8]?.historyChars).toBeGreaterThan(0);
+		// One agent, one set of fixed instructions: one prefix, named by its hash and never its words.
+		expect(new Set(ofTurns.map((line) => line.prefixHash)).size).toBe(1);
+		expect(ofTurns[0]?.prefixHash).toMatch(/^[0-9a-f]{12}$/);
 	},
 );
 
@@ -989,6 +1087,416 @@ t(
 			]);
 			await host.eraseResource(who);
 		}
+	},
+);
+
+t(
+	"part three opens the input, the same opening for everyone behind a cache breakpoint, then what holds for the thread; the date and the language stay in the instructions; what changes per turn rides after the person's message, closed by the language's reminder; nothing of it is kept",
+	async () => {
+		const { resourceId: who } = await factory.person();
+		const threadId = "thread-cached";
+		const as = (overrides: Partial<TurnInput>, content: string) =>
+			turn(
+				{
+					resourceId: who,
+					threadId,
+					caller: { oid: who, groups: [], tier: "base" },
+					...overrides,
+				},
+				content,
+			);
+		// What the person says is what is remembered, so memory differs between the turns.
+		factory.extractor.extract((messages) =>
+			messages
+				.filter((m) => m.startsWith("user: "))
+				.map((m) => m.slice("user: ".length)),
+		);
+		type Body = {
+			input: Record<string, unknown>[];
+			structured_inputs: { personalization: string };
+		};
+		const bodyOf = (index: number) => fake.turns()[index]?.body as Body;
+		const note = (item: Record<string, unknown> | undefined) =>
+			item?.role === "developer"
+				? ((item.content as { text: string }[])[0]?.text ?? "")
+				: null;
+		try {
+			const first = fake.turns().length;
+			await run(
+				as(
+					{ liveContext: [{ label: "Open panel", value: "atlas" }] },
+					"I keep bees.",
+				),
+			);
+			await factory.settled?.();
+			const second = fake.turns().length;
+			// The second turn takes two steps and ends on a control of the browser's, which the third answers.
+			fake.script(
+				{ calls: [{ id: "call_step", name: STEPS, args: {} }] },
+				{ calls: [{ id: "call_show", name: SHOW, args: {} }] },
+			);
+			await run(
+				as(
+					{
+						liveContext: [{ label: "Open panel", value: "globe" }],
+						clientTools: [SHOW],
+					},
+					"And the maps?",
+				),
+			);
+			const third = fake.turns().length;
+			await run({
+				...as(
+					{
+						liveContext: [{ label: "Open panel", value: "globe" }],
+						clientTools: [SHOW],
+					},
+					"-",
+				),
+				messages: [
+					{
+						id: "t-cached",
+						role: "tool",
+						toolCallId: "call_show",
+						content: "Shown.",
+					},
+				],
+			});
+			const one = bodyOf(first);
+			const two = bodyOf(second);
+			const answers = bodyOf(third);
+			// The instructions carry the date and the language of part three, the language last, and nothing of the person's: the same for everyone on this day in this language.
+			const leading = one.structured_inputs.personalization;
+			for (const body of [two, answers])
+				expect(body.structured_inputs.personalization).toBe(leading);
+			expect(leading.startsWith("<personalization>\nTODAY IS")).toBe(true);
+			expect(leading.slice(leading.indexOf("</person_language>"))).toBe(
+				"</person_language>\n</personalization>",
+			);
+			for (const personal of ["Ada", "I restore old maps.", "atlas"])
+				expect(leading).not.toContain(personal);
+			// The input opens with the same words for everyone, its end a cache breakpoint.
+			for (const body of [one, two, answers])
+				expect(body.input[0]).toEqual({
+					type: "message",
+					role: "developer",
+					content: [
+						{
+							type: "input_text",
+							text: PERSONALIZATION_OPENING,
+							prompt_cache_breakpoint: { mode: "explicit" },
+						},
+					],
+				});
+			// Then what holds for the thread, whatever the screen and memory say.
+			const held = note(one.input[1]) ?? "-";
+			expect(note(two.input[1])).toBe(held);
+			expect(note(answers.input[1])).toBe(held);
+			expect(held.startsWith("<personalization>")).toBe(true);
+			expect(held).toContain("I restore old maps.");
+			for (const elsewhere of [
+				"atlas",
+				"globe",
+				"I keep bees.",
+				"TODAY IS",
+				"<person_language>",
+			])
+				expect(held).not.toContain(elsewhere);
+			// Everything up to the person's message is the next turn's prefix, byte for byte.
+			const said = one.input.findIndex(
+				(item) =>
+					item.role === "user" && JSON.stringify(item).includes("I keep bees."),
+			);
+			expect(said).toBe(2);
+			expect(JSON.stringify(two.input.slice(0, said + 1))).toBe(
+				JSON.stringify(one.input.slice(0, said + 1)),
+			);
+			// Each turn's first step ends with the note, right after the person's latest words: the screen, closed by the language's reminder, never its directive.
+			const oneNote = note(one.input.at(-1)) ?? "-";
+			const twoNote = note(two.input.at(-1)) ?? "-";
+			expect(JSON.stringify(one.input.at(-2))).toContain("I keep bees.");
+			expect(JSON.stringify(two.input.at(-2))).toContain("And the maps?");
+			expect(oneNote.startsWith("PERSONALIZATION, FOR THIS TURN")).toBe(true);
+			for (const text of [oneNote, twoNote])
+				expect(text.endsWith(REMINDER("English"))).toBe(true);
+			expect(oneNote).toContain("atlas");
+			expect(twoNote).toContain("globe");
+			for (const text of [oneNote, twoNote]) {
+				expect(text).not.toContain("<person_language>");
+				expect(text).not.toContain("TODAY IS");
+				expect(text).not.toContain("<person_memory>");
+			}
+			// A later step of the turn gives all three again where they were, what the turn wrote after them.
+			const step = bodyOf(second + 1);
+			expect(JSON.stringify(step.input.slice(0, two.input.length))).toBe(
+				JSON.stringify(two.input),
+			);
+			expect(step.input.slice(two.input.length).map((i) => i.type)).toContain(
+				"function_call_output",
+			);
+			// The browser's answers are followed by the note too.
+			expect(answers.input.at(-2)).toMatchObject({
+				type: "function_call_output",
+				call_id: "call_show",
+			});
+			expect(note(answers.input.at(-1))).toContain(
+				"PERSONALIZATION, FOR THIS TURN",
+			);
+			// Never kept, never shown, never learned from.
+			const kept = await history(threadId, who);
+			expect(kept.length).toBeGreaterThan(0);
+			expect(kept.filter((item) => item.role === "developer")).toEqual([]);
+			expect(JSON.stringify(kept)).not.toContain("PERSONALIZATION");
+			expect(
+				JSON.stringify(await host.readThread(who, threadId)),
+			).not.toContain("PERSONALIZATION");
+			await factory.settled?.();
+			expect(
+				factory
+					.extractions()
+					.some(
+						(handed) =>
+							handed.includes("PERSONALIZATION") ||
+							handed.includes("<person_language>"),
+					),
+			).toBe(false);
+		} finally {
+			factory.extractor.extract((_, kept) => [
+				...new Set([...kept, REMEMBERED]),
+			]);
+			await host.eraseResource(who);
+		}
+	},
+);
+
+t(
+	"the language directive is in the instructions, before the person's message, and its reminder closes the note after it; a new language changes the instructions alone",
+	async () => {
+		const threadId = "thread-language";
+		const told = () =>
+			fake.turns().at(-1)?.body.structured_inputs as {
+				personalization: string;
+			};
+		const held = () => JSON.stringify(fake.turns().at(-1)?.input[1]?.content);
+		await run(turn({ threadId, languageName: "English" }, "Hello."));
+		const english = told().personalization;
+		const englishHeld = held();
+		await run(turn({ threadId, languageName: "German" }, "Und jetzt?"));
+		const german = told().personalization;
+		expect(german).not.toBe(english);
+		expect(german).toContain("The person has set this interface to German.");
+		expect(german.slice(german.indexOf("</person_language>"))).toBe(
+			"</person_language>\n</personalization>",
+		);
+		expect(held()).toBe(englishHeld);
+		// The question comes after the instructions; after it, only the reminder.
+		const input = fake.turns().at(-1)?.input ?? [];
+		const asked = input.findIndex((item) =>
+			JSON.stringify(item).includes("Und jetzt?"),
+		);
+		expect(asked).toBeGreaterThan(1);
+		for (const item of input)
+			expect(JSON.stringify(item)).not.toContain("<person_language>");
+		const closing = input.at(-1);
+		expect(closing?.role).toBe("developer");
+		const words = (closing?.content ?? []) as { text: string }[];
+		expect(words[0]?.text.endsWith(REMINDER("German"))).toBe(true);
+	},
+);
+
+t(
+	"with the agent document's cacheBreakpoint off, the opening goes as an ordinary developer message and the layout is otherwise the same",
+	async () => {
+		const undo = factory.editAgent({ foundry: { cacheBreakpoint: false } });
+		try {
+			await run(turn({ threadId: "thread-no-breakpoint" }, "Hello."));
+			const input = fake.turns().at(-1)?.input ?? [];
+			expect(input[0]?.content).toEqual([
+				{ type: "input_text", text: PERSONALIZATION_OPENING },
+			]);
+			expect(JSON.stringify(input)).not.toContain("prompt_cache_breakpoint");
+			expect(JSON.stringify(input[1])).toContain("THEIR NAME");
+			// Nothing on the screen and no thread tail: the note after the person's message is the language's reminder alone.
+			expect(input.at(-2)).toMatchObject({ role: "user" });
+			expect(JSON.stringify(input.at(-1))).toContain(REMINDER("English"));
+		} finally {
+			undo();
+		}
+	},
+);
+
+t(
+	"a model that refuses the breakpoint is asked again without it, once; the refusal is reported once and no breakpoint is sent again in the process",
+	async () => {
+		const codes: unknown[] = [];
+		problemChannel.setSink((line) => codes.push(line.attributes));
+		const quiet = spyOn(console, "warn").mockImplementation(() => {});
+		fake.state.refuseCacheBreakpoints = true;
+		try {
+			const before = fake.requests.length;
+			const events = await run(turn({ threadId: "thread-refused" }, "Hello."));
+			expect(events.at(-1)).toMatchObject({ type: "finish" });
+			// Two asks: the refused one, then the same without the breakpoint.
+			expect(
+				fake.requests
+					.slice(before)
+					.filter((r) => r === "POST /openai/v1/responses"),
+			).toHaveLength(2);
+			const input = fake.turns().at(-1)?.input ?? [];
+			expect(input[0]?.content).toEqual([
+				{ type: "input_text", text: PERSONALIZATION_OPENING },
+			]);
+			// A later turn, and every step of it, asks once, with none.
+			fake.script({ calls: [{ id: "call_refused", name: STEPS, args: {} }] });
+			const next = fake.requests.length;
+			await run(turn({ threadId: "thread-refused" }, "Again."));
+			expect(
+				fake.requests
+					.slice(next)
+					.filter((r) => r === "POST /openai/v1/responses"),
+			).toHaveLength(2);
+			for (const seen of fake.turns().slice(-2))
+				expect(JSON.stringify(seen.input)).not.toContain(
+					"prompt_cache_breakpoint",
+				);
+			expect(codes).toEqual([
+				expect.objectContaining({
+					"problem.code": "agent.turn.cache_breakpoint_refused",
+				}),
+			]);
+		} finally {
+			fake.state.refuseCacheBreakpoints = false;
+			resetCacheBreakpoints();
+			quiet.mockRestore();
+			problemChannel.setSink(null);
+		}
+		// A refusal that names something else is not the breakpoint's: the turn fails as it would.
+		fake.script({ status: 400 });
+		const quietError = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const events = await run(
+				turn({ threadId: "thread-refused" }, "Once more."),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			quietError.mockRestore();
+		}
+		await run(turn({ threadId: "thread-refused" }, "And now?"));
+		expect(JSON.stringify(fake.turns().at(-1)?.input[0])).toContain(
+			"prompt_cache_breakpoint",
+		);
+	},
+);
+
+t(
+	"two turns whose requests both carried the breakpoint, refused at once, both finish: each step asks again by what it sent",
+	async () => {
+		const real = providerFetch();
+		// Both refusals are held until both requests are in, so the second is refused after the first set the flag.
+		let held = 0;
+		const gate = Promise.withResolvers<void>();
+		setProviderFetch(async (input, init) => {
+			if (String(init?.body ?? "").includes("prompt_cache_breakpoint")) {
+				held++;
+				if (held >= 2) gate.resolve();
+				await Promise.race([gate.promise, Bun.sleep(2_000)]);
+			}
+			return real(input, init);
+		});
+		const quiet = spyOn(console, "warn").mockImplementation(() => {});
+		fake.state.refuseCacheBreakpoints = true;
+		try {
+			const [one, two] = await Promise.all([
+				run(turn({ threadId: "thread-race-1" }, "One?")),
+				run(turn({ threadId: "thread-race-2" }, "Two?")),
+			]);
+			expect(held).toBe(2);
+			expect(one.at(-1)).toMatchObject({ type: "finish" });
+			expect(two.at(-1)).toMatchObject({ type: "finish" });
+		} finally {
+			setProviderFetch(real);
+			fake.state.refuseCacheBreakpoints = false;
+			resetCacheBreakpoints();
+			quiet.mockRestore();
+		}
+	},
+);
+
+/** The model's requests answered by `answer` while it gives a response, the rest by the stand-in. */
+async function withRequests<T>(
+	answer: (body: string) => Response | undefined,
+	body: () => Promise<T>,
+): Promise<T> {
+	const real = providerFetch();
+	setProviderFetch(
+		async (input, init) =>
+			answer(String(init?.body ?? "")) ?? real(input, init),
+	);
+	try {
+		return await body();
+	} finally {
+		setProviderFetch(real);
+	}
+}
+
+const refusedWith = (message: string) =>
+	Response.json({ error: { code: null, message } }, { status: 400 });
+
+t(
+	"a refusal that names another of the prompt cache's parameters is not the breakpoint's: the turn fails, and breakpoints are still sent",
+	async () => {
+		let refused = 0;
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const events = await withRequests(
+				(body) => {
+					if (!body.includes("prompt_cache_breakpoint") || refused++) return;
+					return refusedWith("Invalid 'prompt_cache_key': too long.");
+				},
+				() => run(turn({ threadId: "thread-cache-key" }, "Hello.")),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			quiet.mockRestore();
+		}
+		expect(refused).toBe(1);
+		await run(turn({ threadId: "thread-cache-key" }, "Again."));
+		expect(JSON.stringify(fake.turns().at(-1)?.input[0])).toContain(
+			"prompt_cache_breakpoint",
+		);
+	},
+);
+
+t(
+	"a refused breakpoint whose ask without it fails too leaves breakpoints on: the refusal may not have been theirs",
+	async () => {
+		const codes: unknown[] = [];
+		problemChannel.setSink((line) => codes.push(line.attributes));
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const events = await withRequests(
+				(body) =>
+					refusedWith(
+						body.includes("prompt_cache_breakpoint")
+							? "Unsupported parameter: 'prompt_cache_breakpoint' is not supported with this model."
+							: "The request was refused.",
+					),
+				() => run(turn({ threadId: "thread-retry-failed" }, "Hello.")),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			quiet.mockRestore();
+			problemChannel.setSink(null);
+		}
+		expect(codes).not.toContainEqual(
+			expect.objectContaining({
+				"problem.code": "agent.turn.cache_breakpoint_refused",
+			}),
+		);
+		await run(turn({ threadId: "thread-retry-failed" }, "Again."));
+		expect(JSON.stringify(fake.turns().at(-1)?.input[0])).toContain(
+			"prompt_cache_breakpoint",
+		);
 	},
 );
 

@@ -1,12 +1,16 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { openTestCosmos, type TestCosmos } from "@platform/cosmos/testing";
+import { beforeThreadPatch } from "./testing/thread-patches";
 import {
+	clearMemorySnapshots,
 	createThreadDocument,
 	indexContainers,
+	keepThreadWindow,
 	markBlocked,
 	nameUntitledThread,
 	readThreadDocument,
 	setThreadTitle,
+	touchThread,
 } from "./threads";
 
 /**
@@ -66,4 +70,45 @@ test("two writers marking one thread's messages blocked at once both keep their 
 	]);
 	const blocked = (await readThreadDocument(who, "thread-blocked"))?.blocked;
 	expect([...(blocked ?? [])].sort()).toEqual(["a.1", "a.2", "b.1"]);
+});
+
+test("a clear reaches every thread that holds a snapshot, page after page, though a turn moves one meanwhile, and writes nothing to one already cleared", async () => {
+	const snapshot = {
+		block: "<person_memory>bees</person_memory>",
+		held: ["h"],
+		at: new Date().toISOString(),
+	};
+	const held = [
+		"thread-m1",
+		"thread-m2",
+		"thread-m3",
+		"thread-m4",
+		"thread-m5",
+	];
+	for (const id of held) {
+		await thread(id);
+		await keepThreadWindow(who, id, { memory: snapshot });
+	}
+	await thread("thread-m-cleared");
+	await keepThreadWindow(who, "thread-m-cleared", { memory: null });
+	await thread("thread-m-first");
+	const patched: unknown[] = [];
+	let touched = false;
+	const restore = beforeThreadPatch(async (args) => {
+		patched.push(args[0]);
+		// A turn on every thread not yet reached, once the clear is under way: each is the newest now.
+		if (touched) return;
+		touched = true;
+		for (const id of held.slice(1)) await touchThread(who, id);
+	});
+	try {
+		await clearMemorySnapshots(who, 2);
+	} finally {
+		restore();
+	}
+	for (const id of [...held, "thread-m-first"]) {
+		const document = await readThreadDocument(who, id);
+		expect(document?.memory).toBeNull();
+	}
+	expect(patched).not.toContain("thread-m-cleared");
 });

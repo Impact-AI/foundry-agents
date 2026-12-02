@@ -5,6 +5,7 @@ import {
 	type MergeOptions,
 	mergeOverDefault,
 	processSingleton,
+	reportOnChange,
 } from "@platform/config";
 
 /**
@@ -57,12 +58,13 @@ export function edgeLimitsFromStored(
 		accept: ACCEPT,
 		refused,
 	});
-	if (refused.length > 0) {
-		const value = (stored as Record<string, unknown>).maxRequestBodyBytes;
-		console.error(
-			`[edge] ignoring maxRequestBodyBytes=${String(value)} — expected a whole number of bytes between ${MIN_BODY_BYTES} and ${MAX_BODY_BYTES}; serving ${defaults.maxRequestBodyBytes}`,
-		);
-	}
+	reportOnChange(
+		"edge:limits",
+		refused.length > 0
+			? `[edge] ignoring maxRequestBodyBytes=${String((stored as Record<string, unknown>).maxRequestBodyBytes)} — expected a whole number of bytes between ${MIN_BODY_BYTES} and ${MAX_BODY_BYTES}; serving ${defaults.maxRequestBodyBytes}`
+			: null,
+		"error",
+	);
 	return limits;
 }
 

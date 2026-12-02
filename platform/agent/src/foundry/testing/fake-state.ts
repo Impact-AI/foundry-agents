@@ -103,6 +103,8 @@ export interface FakeState {
 	extractions: string[];
 	timers: Set<ReturnType<typeof setTimeout>>;
 	nextId: number;
+	/** Refuse an explicit prompt cache breakpoint, as a model before GPT-5.6 does. */
+	refuseCacheBreakpoints: boolean;
 }
 
 export function newState(): FakeState {
@@ -125,6 +127,7 @@ export function newState(): FakeState {
 		extractions: [],
 		timers: new Set(),
 		nextId: 1,
+		refuseCacheBreakpoints: false,
 	};
 }
 

@@ -332,6 +332,42 @@ run here, and their outputs are the next step's input.
   words.
 - A person who speaks while a control is still open closes it
   `{"error":"not_answered"}`.
+- Part three of the prompt goes where the model's prompt cache can use it
+  (`placePersonalization`). The cache matches an exact prefix and is written
+  only at the end of a message, never inside the instructions, so a date or a
+  screen that changed there would miss the history after it too. On the own
+  store (`store: false`) the instructions carry only the date and the
+  language directive, the same for everyone with that language on that day:
+  a directive there holds against a question in another language and gives
+  way when the person asks to switch. The rest of part three is input: a
+  developer message of fixed words that continues it, its end an explicit
+  cache breakpoint (`foundry.cacheBreakpoint`), so every person's and every
+  thread's first request reads the instructions from the cache; then a
+  developer message with what holds for the thread; and, after the person's
+  latest message or the browser's answers, a note with the screen and the
+  thread's tail, closed by a line repeating the language. Later steps give
+  all three again in the same places. None is ever kept, shown or handed to
+  memory. A model that refuses the breakpoint (before GPT-5.6) is asked again
+  without it, once; when that ask is answered, the refusal is reported
+  (`agent.turn.cache_breakpoint_refused`) and no breakpoint is sent again in
+  the process. On the service's conversations, which keep a response's input,
+  part three stays in the instructions but for the screen, which goes into
+  the person's message as a second text part (after the browser's answers,
+  as a developer message) when it differs from the last one sent on the
+  thread (a hash of it on the thread's document, cleared when the
+  conversation is renewed and left unmatchable by a turn that did not
+  finish), or once `SCREEN_RESEND_TURNS` turns have passed since it was; every reader of a message's words leaves it out (`itemText`,
+  `saidLines`).
+- What is remembered rides in what holds for the thread as its snapshot of it
+  (`foundry/memory-snapshot.ts`), kept on the thread's document: taken on the
+  thread's first turn and wherever the own store's history start moves (in the
+  same patch), and on the service's conversations on the first turn of each
+  UTC day, when the date line beside it changes anyway. Memory is still read
+  every turn; a snapshot holding a statement no longer remembered is taken
+  again, and an edit of the person's clears every thread's snapshot, so what
+  they remove, correct or forget is never sent again. A snapshot that cannot
+  be read or kept falls back to the fresh read, and never fails the turn. A
+  live session reads memory when it opens, which is a snapshot already.
 
 `events` reads the stream: text, reasoning by summary part, calls, the web
 search's calls and citations, and the ends a response can have.
@@ -383,7 +419,7 @@ since the store cannot tell which earlier words taught the fact.
 2. Ownership: the thread named is this resource's, or nobody's yet. Another resource's is a 403; a store that cannot answer is a 503, never a pass.
 3. The claim: the first replica to see a turn key answers it; a duplicate is a 409. Unavailable without Redis, and the turn proceeds.
 4. The thread: its index entry, or a claim and a new one in the store `history.store` names; then its history, within the `history` bound. On a conversation thread only what is new is read, since the service holds the rest.
-5. The prompt, through `composeSystemPromptParts`. The product's guardrails, its persona and its channel instructions belong to the version. This turn's structured input holds the date, who the person is and what they wrote, what is remembered about them, when they last talked, what is on their screen, and the language directive last. Web search is left out of a turn whose account has no searches left.
+5. The prompt, through `composeSystemPromptParts`. The product's guardrails, its persona and its channel instructions belong to the version. The person's part holds the date, who the person is and what they wrote, what is remembered about them, when they last talked, what is on their screen, and the language directive; where each goes is the store's (`placePersonalization`, above). Web search is left out of a turn whose account has no searches left.
 6. The version: found or made for the turn's surface and tools, the skills that fit it among them (`product.skills`).
 7. The responses, streamed and translated: reasoning, text, tool calls and results, the documents drawn on, then `finish`; or `error` with no cause, after which the claim is released.
 8. After the last response, what the turn said and wrote is kept in the thread's store, the index moves, the searches are charged, the thread is handed to memory to extract from after the delay, and a thread with no name is queued to be named. A call to a client's control ends the run. The client's answer is a turn of its own, accepted only for the calls left open, after the same guards.

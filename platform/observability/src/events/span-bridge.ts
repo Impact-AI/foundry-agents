@@ -100,12 +100,18 @@ export function usageAttributes(line: UsageLine): SpanAttributes {
 	};
 	if (line.surface) attributes["llm.surface"] = line.surface;
 	if (line.finishReason) attributes["llm.finish_reason"] = line.finishReason;
+	if (line.prefixHash) attributes["llm.prefix_hash"] = line.prefixHash;
+	if (line.historyTruncated !== null)
+		attributes["llm.history_truncated"] = String(line.historyTruncated);
 	const numbers: [string, number | null][] = [
 		["llm.input_tokens", line.inputTokens],
 		["llm.output_tokens", line.outputTokens],
 		["llm.total_tokens", line.totalTokens],
 		["llm.reasoning_tokens", line.reasoningTokens],
 		["llm.cached_input_tokens", line.cachedInputTokens],
+		["llm.cache_write_tokens", line.cacheWriteTokens],
+		["llm.history_items", line.historyItems],
+		["llm.history_chars", line.historyChars],
 		["llm.ttft_ms", line.ttftMs],
 		["llm.audio_seconds", line.audioSeconds],
 		["llm.audio_bytes", line.audioBytes],

@@ -60,6 +60,16 @@ interface UsageMeasures {
 	totalTokens: number | null;
 	reasoningTokens: number | null;
 	cachedInputTokens: number | null;
+	/** Input written to the provider's prompt cache, where the model reports it. */
+	cacheWriteTokens: number | null;
+	/** A short hash of the fixed instructions a response begins with: which prefix the cache could have read. Never the text. */
+	prefixHash: string | null;
+	/** How many items of the thread's history the call was given. */
+	historyItems: number | null;
+	/** Those items' characters as JSON. A count, never the text. */
+	historyChars: number | null;
+	/** Whether older items of the thread were left out of what it was given. */
+	historyTruncated: boolean | null;
 	/** Time to the first content delta. Null on a non-streaming path. */
 	ttftMs: number | null;
 	/** Seconds of audio billed, the real cost unit of a duration-billed model. */
@@ -142,6 +152,11 @@ export function emitUsage(input: UsageEmission): void {
 				: null),
 		reasoningTokens: count(input.reasoningTokens),
 		cachedInputTokens: count(input.cachedInputTokens),
+		cacheWriteTokens: count(input.cacheWriteTokens),
+		prefixHash: input.prefixHash ?? null,
+		historyItems: count(input.historyItems),
+		historyChars: count(input.historyChars),
+		historyTruncated: input.historyTruncated ?? null,
 		ttftMs: millis(input.ttftMs),
 		durationMs: millis(input.durationMs) ?? 0,
 		audioSeconds: count(input.audioSeconds),

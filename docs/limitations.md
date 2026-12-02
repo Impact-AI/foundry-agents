@@ -62,6 +62,12 @@ Where a conversation is kept, and what happens to a turn in flight.
 - *Evidence:* The response that reads it is stored in the conversation; only the API's delete can take it out of what the conversation answers.
 - *What Agent on Azure does:* Its item and the response it went to are deleted when the turn finishes, as a best effort (`agent.history.picture_kept` when that fails); the run-state copy stays as above.
 
+**The screen enters the service's conversation.** With `history.store: foundry`, the lines describing the screen enter the service's conversation, in the person's message or after the browser's answers to a control, whenever they changed since the last that did, and again after a number of turns unchanged.
+
+- *Whose:* Agent on Azure, by design.
+- *Evidence:* In the instructions, a screen that changes makes the model's prompt cache miss the whole prompt; the conversation keeps a response's input, so in a message they are kept like the person's words, the run-state copy included ([Details](#conversations-kept-on-the-service)).
+- *What Agent on Azure does:* They are sent only when they changed, never shown, named into a title or handed to memory as the person's words, and the thread keeps only a hash of them ([privacy](privacy.md#what-is-stored), [configuration](configuration.md#the-prompt-and-the-models-cache)).
+
 **The history bound stops applying on the service.** With `history.store: foundry`, the `history` bound no longer limits what a typed turn is given.
 
 - *Whose:* Agent on Azure, by design.
@@ -431,6 +437,12 @@ Behavior of the model, the agent's versions and its tools.
 - *Whose:* Agent on Azure, by design.
 - *Evidence:* [privacy](privacy.md#what-is-stored), [security](security.md#model-safety); [Web tools overview](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/web-overview) (no line quoted).
 - *What Agent on Azure does:* Bounded by `limits.toolSearch` and switched off by removing `webSearch` from the `tools` document's `enabled_tools` ([configuration](configuration.md#tools)).
+
+**Explicit cache breakpoints need GPT-5.6.** A typed turn on the own history store marks the end of the prefix every person shares with `prompt_cache_breakpoint`, which models before GPT-5.6 refuse with a 400; and on GPT-6.2 and later the Responses API renders top-level `instructions` after `input` and bills them uncached on every request.
+
+- *Whose:* The service, as Microsoft Learn describes it.
+- *Evidence:* The Azure OpenAI prompt caching documentation (no line quoted): explicit breakpoints and `prompt_cache_options` on GPT-5.6 and later, at most four cache writes a request, and the instructions' placement from GPT-6.2.
+- *What Agent on Azure does:* `agent.foundry.cacheBreakpoint` turns the breakpoint off; left on for an older model, the step is asked again without it, and once that ask is answered the first refusal is reported (`agent.turn.cache_breakpoint_refused`) and none is sent again until the backend restarts. Moving the chat deployment to GPT-6.2 or later needs what the instructions carry moved into the leading developer message, ahead of the breakpoint: a code change, not a setting ([configuration](configuration.md#the-prompt-and-the-models-cache)).
 
 **A turn of stage controls only can repeat itself.** Asked to continue after a response that wrote words and called only stage controls, the model can restate the whole reply, which would stream and be kept twice; told only "error" for a control the client does not have, it can retry that control until the step limit.
 

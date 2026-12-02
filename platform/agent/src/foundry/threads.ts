@@ -12,6 +12,7 @@ import {
 } from "../contract/host";
 import type { ConversationRecord, ThreadHistory } from "../history/interface";
 import type { ConversationStamp } from "../person/caches";
+import type { MemorySnapshot } from "./memory-snapshot";
 import type { ItemTime } from "./turn/input";
 
 /**
@@ -57,6 +58,10 @@ export interface ThreadDocument extends CosmosDocument, ThreadHistory {
 	title: string;
 	createdAt: string;
 	updatedAt: string;
+	/** What is remembered as the thread's typed turns send it (`memory-snapshot.ts`); null once an edit of the person's cleared it. Personal data: it goes with the document. */
+	memory?: MemorySnapshot | null;
+	/** On the service's conversations, a short hash of the screen's block the thread's conversation last took, and the turns since, `hash:n`; empty for none (`placePersonalization`): never the block itself. */
+	screenSent?: string;
 }
 
 const threads = () => cosmosDatabase().container(THREADS.name);
@@ -205,6 +210,111 @@ export async function touchThread(
 }
 
 /**
+ * Where the thread's window starts now, in one patch: the own store's
+ * history start when the turn moved it (`ThreadHistory.historyStart`), the
+ * memory snapshot the turn took (`memory-snapshot.ts`), and the hash of the
+ * screen the conversation took last (`ThreadDocument.screenSent`). With a
+ * `condition` the document no longer meets, nothing is written and it
+ * throws 412.
+ */
+export async function keepThreadWindow(
+	resourceId: string,
+	threadId: string,
+	window: {
+		historyStart?: number;
+		memory?: MemorySnapshot | null;
+		screenSent?: string;
+	},
+	condition?: string,
+): Promise<void> {
+	const operations = [
+		...(window.historyStart !== undefined
+			? [
+					{
+						op: "set" as const,
+						path: "/historyStart",
+						value: window.historyStart,
+					},
+				]
+			: []),
+		...(window.memory !== undefined
+			? [{ op: "set" as const, path: "/memory", value: window.memory }]
+			: []),
+		...(window.screenSent !== undefined
+			? [
+					{
+						op: "set" as const,
+						path: "/screenSent",
+						value: window.screenSent,
+					},
+				]
+			: []),
+	];
+	if (operations.length)
+		await threads().patch(
+			threadId,
+			resourceId,
+			operations,
+			condition ? { condition } : {},
+		);
+}
+
+/** The condition that the thread still keeps the screen a turn read when it opened: none, when it read none. */
+export function screenStill(read: string | undefined): string {
+	return read === undefined
+		? "FROM c WHERE NOT IS_DEFINED(c.screenSent)"
+		: `FROM c WHERE c.screenSent = ${JSON.stringify(read)}`;
+}
+
+/**
+ * The memory snapshot cleared on every thread of the person's that holds
+ * one, or has yet to take its first: what they removed, corrected or forgot
+ * is not sent again, and what they wrote reaches their next turn on any
+ * thread. A turn that read memory before the edit and writes its snapshot
+ * after this clear reads memory again and takes it off itself. One page at a
+ * time, by id, which no write moves, so a thread a turn touches meanwhile
+ * is still reached; a thread gone meanwhile is nothing to clear. A thread
+ * whose clear fails does not stop the rest, which would otherwise keep the
+ * text of what was forgotten at rest; the failures are thrown once, at the
+ * end.
+ */
+export async function clearMemorySnapshots(
+	resourceId: string,
+	pageSize = THREAD_PAGE_MAX,
+): Promise<void> {
+	const failures: unknown[] = [];
+	let after = "";
+	for (;;) {
+		const page = await threads().query<ThreadDocument>(
+			{
+				query:
+					"SELECT * FROM c WHERE c.resourceId = @resourceId AND c.id > @after AND NOT IS_NULL(c.memory) ORDER BY c.id OFFSET 0 LIMIT @size",
+				parameters: [
+					{ name: "@size", value: pageSize },
+					{ name: "@resourceId", value: resourceId },
+					{ name: "@after", value: after },
+				],
+			},
+			resourceId,
+		);
+		for (const document of page)
+			await threads()
+				.patch(document.id, resourceId, [
+					{ op: "set", path: "/memory", value: null },
+				])
+				.catch((err: unknown) => failures.push(err));
+		const last = page.at(-1);
+		if (page.length < pageSize || !last) break;
+		after = last.id;
+	}
+	if (failures.length)
+		throw new AggregateError(
+			failures,
+			`${failures.length} thread(s) kept a memory snapshot`,
+		);
+}
+
+/**
  * A change to the record of a thread's conversation, read and written on
  * the document's etag, so two writers never lose each other's entries.
  * `change` is given the record as it stands and answers it as it should
@@ -216,6 +326,7 @@ async function changeConversation(
 	threadId: string,
 	change: (current: ConversationRecord) => ConversationRecord,
 	touch = false,
+	also: { path: string; value: unknown }[] = [],
 ): Promise<{ before: ConversationRecord; after: ConversationRecord } | null> {
 	for (let attempt = 0; ; attempt++) {
 		const current = await readThreadDocument(resourceId, threadId);
@@ -236,6 +347,7 @@ async function changeConversation(
 								},
 							]
 						: []),
+					...also.map((field) => ({ op: "set" as const, ...field })),
 				],
 				{ ifMatch: current._etag },
 			);
@@ -288,8 +400,10 @@ export async function recordConversation(
 /**
  * The thread moved onto `fresh`, a conversation made because `expired` is
  * gone: the expired one kept among the former, for a delete to reach, and
- * its responses kept for the same reason. Answers the conversation the
- * thread is on now — another writer's, when one renewed it first.
+ * its responses kept for the same reason. The new conversation holds no
+ * screen, so the hash of the one the old took goes with it. Answers the
+ * conversation the thread is on now — another writer's, when one renewed
+ * it first.
  */
 export async function renewConversation(
 	resourceId: string,
@@ -297,15 +411,20 @@ export async function renewConversation(
 	expired: string,
 	fresh: string,
 ): Promise<string | null> {
-	const changed = await changeConversation(resourceId, threadId, (current) =>
-		current.id !== expired
-			? current
-			: {
-					id: fresh,
-					itemTimes: [],
-					responseIds: current.responseIds,
-					former: [...current.former, expired],
-				},
+	const changed = await changeConversation(
+		resourceId,
+		threadId,
+		(current) =>
+			current.id !== expired
+				? current
+				: {
+						id: fresh,
+						itemTimes: [],
+						responseIds: current.responseIds,
+						former: [...current.former, expired],
+					},
+		false,
+		[{ path: "/screenSent", value: "" }],
 	);
 	return changed?.after.id ?? null;
 }
