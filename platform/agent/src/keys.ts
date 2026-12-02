@@ -39,6 +39,7 @@ export const problems = defineProblemCodes([
 	"agent.turn.invalid",
 	"agent.turn.failed",
 	"agent.turn.blocked",
+	"agent.turn.cache_breakpoint_refused",
 	"agent.erase.incomplete",
 	"agent.history.service_retention",
 	"agent.history.conversation_expired",

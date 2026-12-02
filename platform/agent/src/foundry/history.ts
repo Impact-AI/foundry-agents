@@ -223,7 +223,8 @@ export function historyNewestFirst(
  * turn that continues it (the browser's answers to its calls); an older
  * one's is not, as the model does not need it. Never empty when the thread
  * holds a message of the person's: the latest one is given whatever its
- * size.
+ * size. A typed turn on the own store holds the window still
+ * (`steppedHistory`); a live session is seeded with this one.
  */
 export function boundHistory(
 	newest: readonly StoredItem[],
@@ -256,6 +257,61 @@ export function boundHistory(
 		start--;
 	}
 	return kept.slice(0, start + 1).reverse();
+}
+
+/** What a thread is cut back to, of the bound, when it outgrows it: room for the turns until the next cut. */
+const AFTER_CUT = 0.5;
+
+/**
+ * What a turn on the own store is given of the thread, from its documents
+ * newest first, read one past `maxItems` so it is known whether older ones
+ * were left out: `boundHistory`'s window, held still. While everything
+ * since `start` — the `seq` of the first item the last turn was given —
+ * fits the bound, that is given, so the history every turn begins with is
+ * the same and the model's prompt cache reads it again rather than missing
+ * the whole of it each time the window slides on by an item. When it no
+ * longer fits, the start moves forward once, to the newest that fits
+ * `AFTER_CUT` of the bound, still at a message of the person's; `start`
+ * answers where it is now. A start no longer among the documents is as if
+ * there were none.
+ */
+export function steppedHistory(
+	newest: readonly Pick<HistoryDocument, "seq" | "item">[],
+	bound: Pick<AgentSettings["history"], "maxItems" | "maxChars">,
+	start: number | undefined,
+): { items: StoredItem[]; start: number | undefined; truncated: boolean } {
+	const seqs = new Map(
+		newest.map((document) => [document.item.id, document.seq]),
+	);
+	const firstSeq = (items: StoredItem[]) =>
+		items[0] ? seqs.get(items[0].id) : undefined;
+	/** Whether anything older than `seq` was left out. */
+	const older = (seq: number) =>
+		newest.length > bound.maxItems ||
+		newest.some((document) => document.seq < seq);
+	const held = newest.find((document) => document.seq === start);
+	if (held && held.item.type === "message" && held.item.role === "user") {
+		const since = boundHistory(
+			newest.filter((document) => document.seq >= held.seq).map((d) => d.item),
+			bound,
+		);
+		if (firstSeq(since) === held.seq)
+			return { items: since, start, truncated: older(held.seq) };
+	}
+	const items = newest.map((document) => document.item);
+	const whole = boundHistory(items, bound);
+	const from = firstSeq(whole);
+	if (from === undefined || !older(from))
+		return { items: whole, start, truncated: false };
+	const cut = boundHistory(items, {
+		maxItems: Math.max(1, Math.floor(bound.maxItems * AFTER_CUT)),
+		maxChars: Math.floor(bound.maxChars * AFTER_CUT),
+	});
+	// The latest exchange alone can outgrow the cut: then it is given whole, from the person's message.
+	const cutFrom = firstSeq(cut);
+	if (cutFrom === undefined)
+		return { items: whole, start: from, truncated: true };
+	return { items: cut, start: cutFrom, truncated: true };
 }
 
 /** Every document of a thread, deleted; one already gone is done. */
@@ -321,16 +377,35 @@ export function ownHistoryStore(): HistoryStore {
 		newestFirst: newestItems,
 
 		async prepare(thread, turn, bound): Promise<PreparedTurn> {
-			const history = boundHistory(
-				await newestItems(thread, bound.maxItems),
+			const given = steppedHistory(
+				await historyNewestFirst(thread.resourceId, thread.id, {
+					limit: bound.maxItems + 1,
+				}),
 				bound,
-			).map(asInput);
+				thread.historyStart,
+			);
+			// Kept by the host only when it moves, with the memory snapshot the cut refreshes (`keepThreadWindow`).
+			const windowStart =
+				given.start !== undefined && given.start !== thread.historyStart
+					? given.start
+					: undefined;
+			const history = given.items.map(asInput);
+			const window = {
+				items: given.items.length,
+				chars: given.items.reduce(
+					(sum, item) => sum + JSON.stringify(item).length,
+					0,
+				),
+				truncated: given.truncated,
+			};
 			if ("answers" in turn)
 				return {
 					input: [...history, ...turn.answers],
 					keep: turn.answers.map((item) => ({ item })),
 					shape: STATELESS,
 					pictures: false,
+					window,
+					windowStart,
 				};
 			// Read after the history: the closing outputs answer calls it holds.
 			const closing = notAnswered(
@@ -342,6 +417,8 @@ export function ownHistoryStore(): HistoryStore {
 				keep: [...closing, ...kept].map((item) => ({ item })),
 				shape: STATELESS,
 				pictures: kept.length < turn.said.length,
+				window,
+				windowStart,
 			};
 		},
 

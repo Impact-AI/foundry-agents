@@ -53,7 +53,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
 	app.onError((err, c) => {
 		// The route, never the path: a path carries a thread's or a document's id.
-		console.error(`[backend] ${c.req.method} ${c.req.routePath} failed:`, err);
+		// One line, never the error object: a model call's error carries the prompt it sent.
+		const head = `${err.name}: ${err.message}`;
+		const stack = err.stack ?? "";
+		// Hono hands only an Error here; its stack usually begins with the head already.
+		const detail = stack.startsWith(head) ? stack : `${head}\n${stack}`.trim();
+		console.error(
+			`[backend] ${c.req.method} ${c.req.routePath} failed with 500: ${detail}`,
+		);
 		return refuse(c, 500, "internal");
 	});
 	app.use("*", async (c, next) => {

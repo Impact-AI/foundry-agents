@@ -950,6 +950,11 @@ export class SessionOwner {
 		const usage = response.usage ?? {};
 		const number = (value: unknown) =>
 			typeof value === "number" ? value : null;
+		// The cached split, when the service reports one: absent stays null, never a zero.
+		const details = (usage.input_token_details ?? {}) as Record<
+			string,
+			unknown
+		>;
 		runInUsageScope({ turnId: this.id, surface }, () =>
 			emitUsage({
 				kind: "voice",
@@ -960,6 +965,8 @@ export class SessionOwner {
 				inputTokens: number(usage.input_tokens),
 				outputTokens: number(usage.output_tokens),
 				totalTokens: number(usage.total_tokens),
+				cachedInputTokens: number(details.cached_tokens),
+				cacheWriteTokens: number(details.cache_write_tokens),
 				// To the response's first audio: what the service took to begin speaking it.
 				ttftMs:
 					began === undefined || spoke === undefined ? null : spoke - began,

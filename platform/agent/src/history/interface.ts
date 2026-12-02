@@ -29,6 +29,13 @@ export interface ThreadHistory {
 	 * them. Absent when no turn of the thread was blocked.
 	 */
 	blocked?: string[];
+	/**
+	 * On the own store, the `seq` of the first item a turn is given, a
+	 * message of the person's: held while everything since fits the bound,
+	 * so the history every turn begins with is the same and the model's
+	 * prompt cache reads it again. Absent while the whole thread fits.
+	 */
+	historyStart?: number;
 }
 
 /** A thread on `foundry`: its conversation and what the service keeps no record of. */
@@ -85,6 +92,19 @@ export interface PreparedTurn {
 	shape: TurnShape;
 	/** Whether the turn carried a picture. */
 	pictures: boolean;
+	/** How much of the thread's history the turn was given, for its telemetry; absent on a store that bounds nothing itself. */
+	window?: HistoryWindow;
+	/** Where the thread's history starts from this turn on, when the turn moved it (a cut): the host keeps it on the thread document. Absent while the start holds, and on a store that does not cut. */
+	windowStart?: number;
+	/** The thread's conversation was gone and this turn moved it onto a new one, empty: nothing the old one took, the screen included, is in it. */
+	renewed?: boolean;
+}
+
+/** The history a turn was given: its items, their characters as JSON, and whether older ones were left out. */
+export interface HistoryWindow {
+	items: number;
+	chars: number;
+	truncated: boolean;
 }
 
 /** What a run wrote, however it ended. */

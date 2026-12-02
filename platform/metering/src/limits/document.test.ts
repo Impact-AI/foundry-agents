@@ -1,4 +1,5 @@
 import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
+import { reportOnChange } from "@platform/config";
 import { useDefaultLimits, useLimits } from "../testing/limits";
 import { DEFAULT_LIMITS } from "./defaults";
 import {
@@ -12,6 +13,7 @@ const quiet: ReturnType<typeof spyOn>[] = [];
 
 afterEach(() => {
 	for (const spy of quiet.splice(0)) spy.mockRestore();
+	reportOnChange.reset();
 });
 
 afterAll(() => {
@@ -123,4 +125,19 @@ test("a voice allowance smaller than one idle window is said, since it admits no
 	expect(line).toContain("realtime.secondsPerDay");
 	expect(line).toContain("realtime.idleSeconds (120)");
 	expect(line).not.toContain("global.realtimeSecondsPerDay");
+});
+
+test("a document re-read on every refresh says what it ignores once, and again only after a clean read", () => {
+	const error = spyOn(console, "error").mockImplementation(() => {});
+	quiet.push(error);
+	const bad = { realtime: { idleSeconds: 90.5, secondsPerDay: 60 } };
+	limitsFromStored(bad);
+	const once = error.mock.calls.length;
+	expect(once).toBe(2);
+	limitsFromStored(bad);
+	limitsFromStored(bad);
+	expect(error).toHaveBeenCalledTimes(once);
+	limitsFromStored(null);
+	limitsFromStored(bad);
+	expect(error).toHaveBeenCalledTimes(2 * once);
 });

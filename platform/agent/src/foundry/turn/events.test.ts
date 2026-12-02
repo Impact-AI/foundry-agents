@@ -75,6 +75,38 @@ test("a call announced as its item completes is not announced again by the compl
 	});
 });
 
+test("the prompt cache's reads and writes are carried as the service reports them, and absent when it does not", async () => {
+	const completed = (usage: Record<string, unknown>) => ({
+		type: "response.completed",
+		response: { id: "resp_1", output: [], usage },
+	});
+	const { result } = await read([
+		completed({
+			input_tokens: 900,
+			output_tokens: 20,
+			input_tokens_details: { cached_tokens: 768, cache_write_tokens: 132 },
+		}),
+	]);
+	expect(result.usage).toEqual({
+		inputTokens: 900,
+		outputTokens: 20,
+		cachedInputTokens: 768,
+		cacheWriteTokens: 132,
+	});
+	const older = await read([
+		completed({
+			input_tokens: 900,
+			output_tokens: 20,
+			input_tokens_details: { cached_tokens: 0 },
+		}),
+	]);
+	expect(older.result.usage).toEqual({
+		inputTokens: 900,
+		outputTokens: 20,
+		cachedInputTokens: 0,
+	});
+});
+
 test("the filter refusing on the way out, as a failure or a stop, is a block; anything else is a failure", async () => {
 	for (const ending of [
 		{

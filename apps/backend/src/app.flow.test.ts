@@ -44,7 +44,7 @@ import {
 	resetMeteringKeyPrefix,
 } from "@platform/metering";
 import { UI_SURFACE_READABLE } from "@platform/prompt";
-import { closeRedis, getRedis } from "@platform/redis";
+import { closeRedis, closeSubscriber, getRedis } from "@platform/redis";
 import {
 	REDIS_AVAILABLE,
 	sweepNamespace,
@@ -305,6 +305,7 @@ afterAll(async () => {
 	await sweepNamespace(namespace);
 	await sweepNamespace(namespace.child("metering"));
 	await closeRedis();
+	closeSubscriber();
 }, HOOK_BUDGET_MS);
 
 /**
@@ -368,6 +369,18 @@ function answersACall(seen: SeenTurn): boolean {
 
 /** What the model was told on its latest turn, and what it was handed. */
 const latest = () => foundry.turns().at(-1);
+
+/** What the latest turn told the model beside the conversation: the instructions, then part three's developer messages, those before the conversation and the note after the person's latest message. */
+function told(): string {
+	const seen = latest();
+	if (!seen) return "";
+	const notes = seen.items
+		.filter((item) => item.type === "message" && item.role === "developer")
+		.map((item) =>
+			(item.content as { text?: string }[]).map((p) => p.text ?? "").join(""),
+		);
+	return [seen.instructions, ...notes].join("\n\n");
+}
 
 /** The tools the version the latest turn ran on holds, by name. */
 function versionTools(): string[] {
@@ -652,17 +665,19 @@ t(
 		expect(res.headers.get("x-accel-buffering")).toBe("no");
 		expect(await res.text()).toContain("forty-two");
 
-		const instructions = latest()?.instructions ?? "";
+		const instructions = told();
+		// Parts one and two, then the date and the language, in the instructions; who they are before the conversation; the language's reminder after it.
 		const order = [
 			guardrails.defaults.scope,
 			"You are a helpful assistant",
 			"your first act is `knowledgeSearch`",
 			"TODAY IS",
+			"<person_language>",
+			"Italian",
 			"THEIR NAME: Ada",
 			"I collect maps.",
 			"Answer briefly.",
-			"<person_language>",
-			"Italian",
+			"Reply in Italian, as your instructions set",
 		];
 		const positions = order.map((s) => instructions.indexOf(s));
 		expect(positions.every((p) => p >= 0)).toBe(true);
@@ -1125,7 +1140,7 @@ t(
 		const tools = versionTools();
 		for (const tool of STAGE_TOOLS) expect(tools).toContain(tool.name);
 		expect(tools).toContain(KNOWLEDGE_SEARCH);
-		const instructions = latest()?.instructions ?? "";
+		const instructions = told();
 		expect(instructions).toContain("THE STAGE.");
 		expect(instructions).toContain("- stage.empty: nothing is up");
 		expect(instructions).not.toContain(UI_SURFACE_READABLE);
@@ -1716,7 +1731,7 @@ t(
 
 		const next = await turn("thread-memory", "And the maps?");
 		await next.text();
-		expect(latest()?.instructions).toContain(corrected);
+		expect(told()).toContain(corrected);
 		expect(
 			extractor.handed.some((handed) => handed.includes("remember that")),
 		).toBe(true);

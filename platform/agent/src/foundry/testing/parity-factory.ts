@@ -73,6 +73,21 @@ export function foundryParityFactory({
 		turns: { burst: 100, refillPerMinute: 100 },
 	};
 	const latest = () => fake?.turns().at(-1);
+	/** A developer message the latest turn read: part three, given as input (`placePersonalization`). */
+	const isNote = (item: Record<string, unknown>) =>
+		item.type === "message" && item.role === "developer";
+	const noteText = (item: Record<string, unknown>) =>
+		(item.content as { text?: string }[]).map((p) => p.text ?? "").join("");
+	/** The latest turn's developer messages: those its input opens with, and those after the thread's messages. */
+	const notes = () => {
+		const items = latest()?.items ?? [];
+		const opening = items.findIndex((item) => !isNote(item));
+		const lead = opening < 0 ? items.length : opening;
+		return {
+			before: items.slice(0, lead).map(noteText),
+			after: items.slice(lead).filter(isNote).map(noteText),
+		};
+	};
 
 	return {
 		name: `foundry, memory on ${memory === "own" ? "the own store" : "the memory store"}, history on ${history === "own" ? "the own store" : "the service's conversations"}`,
@@ -154,8 +169,16 @@ export function foundryParityFactory({
 
 		answer: (text) => fake?.answer(text),
 		script: (...answers) => fake?.script(...answers),
-		instructions: () => latest()?.instructions ?? "",
-		conversation: () => JSON.stringify(latest()?.items ?? []),
+		// The instructions, then the developer messages the input opens with: everything the model was told before the conversation.
+		instructions: () => {
+			const seen = latest();
+			if (!seen) return "";
+			return [seen.instructions, ...notes().before].join("\n\n");
+		},
+		instructionsAlone: () => latest()?.instructions ?? "",
+		aside: () => notes().after.join("\n\n"),
+		conversation: () =>
+			JSON.stringify((latest()?.items ?? []).filter((item) => !isNote(item))),
 		turns: () => fake?.turns().length ?? 0,
 		extractions: () =>
 			memory === "foundry" ? (fake?.extractions() ?? []) : extractor.handed,

@@ -2,6 +2,7 @@ import {
 	type ConfigKey,
 	defineConfigKey,
 	processSingleton,
+	reportOnChange,
 } from "@platform/config";
 import {
 	APPEARANCE_CONFIG_KEY,
@@ -27,10 +28,12 @@ export function appearanceSettings(
 				const refused: string[] = [];
 				const value = parseAppearance(stored, defaults, refused);
 				const unreadable = refused.some((path) => /^palette\.\w+$/.test(path));
-				if (refused.length)
-					console.warn(
-						`[appearance] ignoring stored ${refused.join(", ")}: each keeps its shipped value${unreadable ? " (a palette is refused whole when any text on it would read below WCAG AA)" : ""}`,
-					);
+				reportOnChange(
+					`appearance:settings:${locales.join(",")}`,
+					refused.length
+						? `[appearance] ignoring stored ${refused.join(", ")}: each keeps its shipped value${unreadable ? " (a palette is refused whole when any text on it would read below WCAG AA)" : ""}`
+						: null,
+				);
 				return value;
 			},
 		}),

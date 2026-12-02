@@ -201,6 +201,13 @@ export interface AgentSettings {
 		keepVersions: number;
 		/** Items a thread is read back with, at most. */
 		maxItemsRead: number;
+		/**
+		 * Whether a turn on the own store marks the end of the prefix every
+		 * person shares — the agent's instructions and part three's opening —
+		 * as an explicit prompt cache breakpoint (`turn/loop.ts`). Models
+		 * before GPT-5.6 refuse one: a refusal turns it off for the process.
+		 */
+		cacheBreakpoint: boolean;
 	};
 	/**
 	 * Where a thread's messages are kept, and how much of them a turn is
@@ -208,7 +215,9 @@ export interface AgentSettings {
 	 * records its own (`history/select.ts`), so a change never strands one.
 	 * On `own` a turn is given the newest items, at most `maxItems` of them
 	 * and `maxChars` of them as JSON, starting at a message of the person's
-	 * (`foundry/history.ts`); on `foundry` the service's conversation holds
+	 * (`foundry/history.ts`). The start is held from turn to turn, for the
+	 * model's prompt cache, while everything since fits; past the bound it
+	 * moves forward once, to what fits half of it. On `foundry` the service's conversation holds
 	 * them and truncates on its own, and the bound shapes only what a live
 	 * session is seeded with.
 	 */
@@ -306,7 +315,12 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
 	turns: { burst: 10, refillPerMinute: 30 },
 	titles: { burst: 8, refillPerMinute: 30 },
 	titlesPerResource: { burst: 3, refillPerMinute: 6 },
-	foundry: { maxSteps: 6, keepVersions: 10, maxItemsRead: 1000 },
+	foundry: {
+		maxSteps: 6,
+		keepVersions: 10,
+		maxItemsRead: 1000,
+		cacheBreakpoint: true,
+	},
 	history: { store: "own", maxItems: 200, maxChars: 200_000 },
 	memory: {
 		store: "foundry",

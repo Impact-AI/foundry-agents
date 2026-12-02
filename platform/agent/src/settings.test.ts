@@ -58,7 +58,12 @@ test("an extraction may wait no time at all, a statement may live for ever, and 
 	const parsed = parseAgentSettings(
 		{
 			memory: { updateDelaySeconds: 0, foundry: { ttlSeconds: 0 } },
-			foundry: { maxSteps: 0, keepVersions: 2.5, maxItemsRead: 50 },
+			foundry: {
+				maxSteps: 0,
+				keepVersions: 2.5,
+				maxItemsRead: 50,
+				cacheBreakpoint: false,
+			},
 		},
 		{
 			...DEFAULT_AGENT_SETTINGS,
@@ -74,6 +79,7 @@ test("an extraction may wait no time at all, a statement may live for ever, and 
 		maxSteps: DEFAULT_AGENT_SETTINGS.foundry.maxSteps,
 		keepVersions: DEFAULT_AGENT_SETTINGS.foundry.keepVersions,
 		maxItemsRead: 50,
+		cacheBreakpoint: false,
 	});
 });
 

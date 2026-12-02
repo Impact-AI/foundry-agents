@@ -54,7 +54,9 @@ export {
 } from "./merge";
 export {
 	failureReason,
+	type ReportOnChange,
 	reportFailure,
+	reportOnChange,
 	type ThrottledReport,
 	type ThrottledReportOptions,
 	throttledReport,
