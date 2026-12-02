@@ -259,7 +259,7 @@ export async function* streamResponse(
  * which Foundry Agent Consumer is, and takes the same body, with the
  * version named in `agent_reference`. Known from how the service answers.
  */
-export function agentResponsesUrl(body: Record<string, unknown>): string {
+function agentResponsesUrl(body: Record<string, unknown>): string {
 	const name = (body.agent_reference as { name?: unknown } | undefined)?.name;
 	if (typeof name !== "string" || !name)
 		throw new Error("a response asked as a person names its agent");

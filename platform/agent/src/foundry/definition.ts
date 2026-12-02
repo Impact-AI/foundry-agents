@@ -50,7 +50,7 @@ export interface McpToolDefinition {
 /** The one tool a knowledge base's MCP endpoint serves an agent. */
 const KNOWLEDGE_BASE_RETRIEVE = "knowledge_base_retrieve";
 
-export function knowledgeBaseTool(base: {
+function knowledgeBaseTool(base: {
 	serverUrl: string;
 	connection: string;
 }): McpToolDefinition {
