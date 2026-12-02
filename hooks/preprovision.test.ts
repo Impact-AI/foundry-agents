@@ -66,6 +66,8 @@ function run(
 		pages?: string[][] | "loop";
 		/** The azd-service-name tags of the container apps the group holds; null is a list ARM refuses. */
 		apps?: string[] | null;
+		/** Graph refuses to make a group, as it refuses a deployer who may not. */
+		groupRefused?: boolean;
 		/** A call that fails: azd setting the named variable, or az registering a provider. */
 		failing?: { set?: string; register?: boolean };
 		/** Stand in for ssh-keygen, recording the passphrase it is handed. */
@@ -141,6 +143,12 @@ JSON
 	} ;;
 "rest "*) echo "$*" >> "${asked}"
 	${restAnswers(options.pages ?? (options.vault ? [options.vault] : null))} ;;
+${
+	options.groupRefused
+		? ""
+		: `"ad group list"*) echo "$*" >> "${lookups}" ;;
+"ad group create"*) echo "$*" >> "${lookups}"; echo group-new ;;`
+}
 "ad "*) echo "$*" >> "${lookups}"; echo 'Insufficient privileges' >&2; exit 1 ;;
 esac`,
 	);
@@ -705,6 +713,36 @@ eachTwin(
 			expect(hook.sets).not.toContainEqual(
 				expect.stringContaining("AZURE_PRINCIPAL_TYPE"),
 			);
+		}
+	},
+);
+
+eachTwin(
+	"with the service's search and no group named, a group that cannot be made stops the provision; a group named, or the search left the backend's, does not ask",
+	(shell) => {
+		const env = { AUTH_MODE: "entra", AZURE_ENV_NAME: "sample" };
+		const refused = run(
+			shell,
+			{ ...env, RETRIEVAL_TOOL: "foundry" },
+			{ groupRefused: true },
+		);
+		expect(refused.exitCode).toBe(1);
+		const made = run(shell, { ...env, RETRIEVAL_TOOL: "foundry" });
+		expect(made.exitCode).toBe(0);
+		expect(made.sets).toContain("set FOUNDRY_USERS_GROUP_ID group-new");
+		expect(refused.said).toContain(
+			"azd env set FOUNDRY_USERS_GROUP_ID <the group's object id>",
+		);
+		for (const more of [
+			{ RETRIEVAL_TOOL: "foundry", FOUNDRY_USERS_GROUP_ID: "group-given" },
+			{},
+		]) {
+			const hook = run(shell, { ...env, ...more });
+			expect({ more, exitCode: hook.exitCode }).toEqual({
+				more,
+				exitCode: 0,
+			});
+			expect(hook.lookups.filter((c) => c.startsWith("ad group"))).toEqual([]);
 		}
 	},
 );

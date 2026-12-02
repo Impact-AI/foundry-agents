@@ -29,23 +29,38 @@
 # is told what was done, what sign-in does without it and the steps by hand,
 # and nothing fails for it, here or in the callers.
 #
+# group, run by preprovision with RETRIEVAL_TOOL=foundry while
+# FOUNDRY_USERS_GROUP_ID is empty: the security group whose members may call
+# the assistant, which the provision that follows assigns Foundry Agent
+# Consumer on the typed agent. The group named `<env>-assistant-users` is
+# used where the tenant has one, and made where it has none, with the
+# deployer its first member; its object id is set into the azd environment.
+# A FOUNDRY_USERS_GROUP_ID already there is somebody's choice: that group is
+# used as it is and never read or changed. Who else is in the group is the
+# administrator's to decide. This mode fails, and the provision with it,
+# when the group cannot be made: the way on is an existing group's id.
+#
 # Microsoft Graph is tenant-wide and `az ad` asks the tenant of az's selected
 # subscription, so the script stops unless that is the environment's. A
 # pipeline's identity is left alone: the registration is a person's, and a
 # pipeline carries its values as variables. Anything refused (Graph answers
 # 403 to whoever may not register applications) is reported with the steps
 # that do it by hand; the callers never fail the deployment for it.
-param([Parameter(Mandatory)][ValidateSet('register', 'redirect')][string]$Mode)
+param([Parameter(Mandatory)][ValidateSet('register', 'redirect', 'group')][string]$Mode)
 $ErrorActionPreference = 'Stop'
 # What stops the script before its own report is said as bash says it: the line alone, on stderr, and exit 1.
 trap { [Console]::Error.WriteLine("$_"); exit 1 }
 
 if ($env:ENTRA_APP_SETUP -eq 'false') { exit 0 }
+# A group is asked for only by the service's search with none named: checked
+# first, so an environment that asks for none is asked for nothing else.
+if ($Mode -eq 'group' -and -not ("$($env:RETRIEVAL_TOOL)" -ceq 'foundry' -and -not $env:FOUNDRY_USERS_GROUP_ID)) { exit 0 }
 if ($env:HARDENED -ne 'true' -and $env:AUTH_MODE -ne 'entra') { exit 0 }
 if (-not $env:AZURE_SUBSCRIPTION_ID) { throw 'entra: AZURE_SUBSCRIPTION_ID is not in the azd environment' }
 if (-not $env:AZURE_ENV_NAME) { throw 'entra: AZURE_ENV_NAME is not in the azd environment' }
 
 $name = "$($env:AZURE_ENV_NAME)-sign-in"
+$groupName = "$($env:AZURE_ENV_NAME)-assistant-users"
 $app = if ($env:AUTH_MICROSOFT_ENTRA_ID_ID -and $env:AUTH_MICROSOFT_ENTRA_ID_ID -ne 'unset') { $env:AUTH_MICROSOFT_ENTRA_ID_ID } else { '' }
 $callback = if ($env:FRONTEND_URL) { "$($env:FRONTEND_URL.TrimEnd('/'))/api/auth/callback/microsoft-entra-id" } else { '' }
 
@@ -68,6 +83,7 @@ function Invoke-AzRetry {
 
 if ((Invoke-Az account show --subscription $env:AZURE_SUBSCRIPTION_ID --query user.type -o tsv) -ne 'user') {
 	if ($Mode -eq 'register') { Write-Warning 'entra: a pipeline''s identity does not make the sign-in registration; set AUTH_MICROSOFT_ENTRA_ID_ID and AUTH_MICROSOFT_ENTRA_ID_SECRET (docs/deployment.md, "Sign-in with Microsoft Entra ID")' }
+	if ($Mode -eq 'group') { Write-Warning 'entra: a pipeline''s identity does not make the group whose members may call the assistant; set FOUNDRY_USERS_GROUP_ID (docs/deployment.md, "Letting the Agent Service search as the person")' }
 	exit 0
 }
 
@@ -182,6 +198,28 @@ admin consent; or
 		}
 	}
 
+	if ($Mode -eq 'group') {
+		$found = @(Invoke-Az ad group list --filter "displayName eq '$groupName'" --query '[].id' -o tsv | Where-Object { $_ })
+		if ($found.Count -gt 1) { throw "entra: more than one group is named $groupName, and none is chosen for you" }
+		if ($found.Count -eq 1) {
+			$group = $found[0]
+			Write-Host "entra: using the group $groupName, which the tenant already has"
+		} else {
+			$group = Invoke-Az ad group create --display-name $groupName --mail-nickname $groupName --description "People who may use the assistant of $($env:AZURE_ENV_NAME)" --query id -o tsv
+			Write-Host "entra: made the group $groupName"
+		}
+		azd env set FOUNDRY_USERS_GROUP_ID $group
+		if ($LASTEXITCODE -ne 0) { throw 'entra: could not set FOUNDRY_USERS_GROUP_ID in the azd environment' }
+		# Only a group made here is given a member: one found is somebody's already.
+		if ($found.Count -eq 0) {
+			try {
+				$deployer = Invoke-Az ad signed-in-user show --query id -o tsv
+				Invoke-AzRetry ad group member add --group $group --member-id $deployer -o none
+			} catch { Write-Warning "entra: you could not be added to the group $groupName; add yourself: az ad group member add --group $group --member-id <your object id>" }
+		}
+		exit 0
+	}
+
 	if ($Mode -eq 'redirect') {
 		# A registration somebody else made and named is theirs to change.
 		if ((Invoke-Az ad app show --id $app --query displayName -o tsv) -eq $name) {
@@ -269,6 +307,17 @@ assigned on it, so nothing was made. One of:
 	}
 } catch {
 	Write-Warning $_
+	if ($Mode -eq 'group') {
+		Write-Warning @"
+entra: the group $groupName, whose members may call the assistant
+(RETRIEVAL_TOOL=foundry), was not made, and the provision stops. Graph refuses
+whoever may not create security groups in this tenant. Pass an existing
+group's object id instead, then provision again:
+  azd env set FOUNDRY_USERS_GROUP_ID <the group's object id>
+(docs/deployment.md, "Letting the Agent Service search as the person").
+"@
+		exit 1
+	}
 	Write-Warning @"
 entra: the sign-in app registration was not finished, and the deployment carries
 on without it: Entra sign-in fails for whoever it lacks. Make it by hand

@@ -34,6 +34,17 @@
 # is told what was done, what sign-in does without it and the steps by hand,
 # and nothing fails for it, here or in the callers.
 #
+# group, run by preprovision with RETRIEVAL_TOOL=foundry while
+# FOUNDRY_USERS_GROUP_ID is empty: the security group whose members may call
+# the assistant, which the provision that follows assigns Foundry Agent
+# Consumer on the typed agent. The group named `<env>-assistant-users` is
+# used where the tenant has one, and made where it has none, with the
+# deployer its first member; its object id is set into the azd environment.
+# A FOUNDRY_USERS_GROUP_ID already there is somebody's choice: that group is
+# used as it is and never read or changed. Who else is in the group is the
+# administrator's to decide. This mode fails, and the provision with it,
+# when the group cannot be made: the way on is an existing group's id.
+#
 # Microsoft Graph is tenant-wide and `az ad` asks the tenant of az's selected
 # subscription, so the script stops unless that is the environment's. A
 # pipeline's identity is left alone: the registration is a person's, and a
@@ -45,13 +56,17 @@
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -euo pipefail
 
-mode="${1:?entra: register or redirect}"
+mode="${1:?entra: register, redirect or group}"
 [ "${ENTRA_APP_SETUP:-true}" != "false" ] || exit 0
+# A group is asked for only by the service's search with none named: checked
+# first, so an environment that asks for none is asked for nothing else.
+[ "$mode" != "group" ] || { [ "${RETRIEVAL_TOOL:-}" = "foundry" ] && [ -z "${FOUNDRY_USERS_GROUP_ID:-}" ]; } || exit 0
 [ "${HARDENED:-}" = "true" ] || [ "${AUTH_MODE:-}" = "entra" ] || exit 0
 : "${AZURE_SUBSCRIPTION_ID:?entra: AZURE_SUBSCRIPTION_ID is not in the azd environment}"
 : "${AZURE_ENV_NAME:?entra: AZURE_ENV_NAME is not in the azd environment}"
 
 name="$AZURE_ENV_NAME-sign-in"
+group_name="$AZURE_ENV_NAME-assistant-users"
 app="${AUTH_MICROSOFT_ENTRA_ID_ID:-}"
 [ "$app" != "unset" ] || app=""
 callback=""
@@ -60,6 +75,7 @@ callback=""
 case "$mode" in
 register) [ -z "$app" ] || exit 0 ;;
 redirect) [ -n "$app" ] && [ -n "$callback" ] || exit 0 ;;
+group) ;;
 *) echo "entra: unknown mode $mode" >&2 && exit 1 ;;
 esac
 
@@ -69,7 +85,10 @@ esac
 signed_in="$(az account show --subscription "$AZURE_SUBSCRIPTION_ID" --query user.type -o tsv)" ||
 	{ echo "entra: az account show --subscription failed" >&2; exit 1; }
 if [ "$signed_in" != "user" ]; then
-	[ "$mode" = "redirect" ] || echo "entra: a pipeline's identity does not make the sign-in registration; set AUTH_MICROSOFT_ENTRA_ID_ID and AUTH_MICROSOFT_ENTRA_ID_SECRET (docs/deployment.md, \"Sign-in with Microsoft Entra ID\")" >&2
+	case "$mode" in
+	register) echo "entra: a pipeline's identity does not make the sign-in registration; set AUTH_MICROSOFT_ENTRA_ID_ID and AUTH_MICROSOFT_ENTRA_ID_SECRET (docs/deployment.md, \"Sign-in with Microsoft Entra ID\")" >&2 ;;
+	group) echo "entra: a pipeline's identity does not make the group whose members may call the assistant; set FOUNDRY_USERS_GROUP_ID (docs/deployment.md, \"Letting the Agent Service search as the person\")" >&2 ;;
+	esac
 	exit 0
 fi
 
@@ -77,6 +96,17 @@ work="$(mktemp -d)"
 # Set once the registration's values are in the environment: what is left then is the deployer's roles.
 stage=""
 manual() {
+	if [ "$mode" = "group" ]; then
+		cat >&2 <<EOF
+entra: the group $group_name, whose members may call the assistant
+(RETRIEVAL_TOOL=foundry), was not made, and the provision stops. Graph refuses
+whoever may not create security groups in this tenant. Pass an existing
+group's object id instead, then provision again:
+  azd env set FOUNDRY_USERS_GROUP_ID <the group's object id>
+(docs/deployment.md, "Letting the Agent Service search as the person").
+EOF
+		return
+	fi
 	cat >&2 <<EOF
 entra: the sign-in app registration was not finished, and the deployment carries
 on without it: Entra sign-in fails for whoever it lacks. Make it by hand
@@ -224,6 +254,30 @@ delegated_permissions() {
 			"Without consent the identity provider issues nobody a token for the Foundry project (AADSTS65001), and every turn and live session is refused (foundry_token_missing)." \
 			"$foundry_api" || true
 }
+
+if [ "$mode" = "group" ]; then
+	found="$(az ad group list --filter "displayName eq '$group_name'" --query "[].id" -o tsv)"
+	if [ "$(printf '%s\n' "$found" | grep -c . || true)" -gt 1 ]; then
+		echo "entra: more than one group is named $group_name, and none is chosen for you" >&2
+		exit 1
+	fi
+	group="$found"
+	if [ -n "$group" ]; then
+		echo "entra: using the group $group_name, which the tenant already has" >&2
+	else
+		group="$(az ad group create --display-name "$group_name" --mail-nickname "$group_name" \
+			--description "People who may use the assistant of $AZURE_ENV_NAME" --query id -o tsv)"
+		echo "entra: made the group $group_name" >&2
+	fi
+	azd env set FOUNDRY_USERS_GROUP_ID "$group"
+	# Only a group made here is given a member: one found is somebody's already.
+	if [ -z "$found" ]; then
+		deployer="$(az ad signed-in-user show --query id -o tsv)" || deployer=""
+		{ [ -n "$deployer" ] && retry az ad group member add --group "$group" --member-id "$deployer" -o none; } ||
+			echo "entra: you could not be added to the group $group_name; add yourself: az ad group member add --group $group --member-id <your object id>" >&2
+	fi
+	exit 0
+fi
 
 if [ "$mode" = "redirect" ]; then
 	# A registration somebody else made and named is theirs to change. The

@@ -48,6 +48,8 @@ type Tenant = {
 	refuse?: string;
 	/** The tenant's service principal for the Foundry API does not carry https://ai.azure.com among its names. */
 	foundryByIdOnly?: boolean;
+	/** The ids of the groups the tenant already has under the name `<env>-assistant-users`. */
+	groups?: string[];
 	/** Azure AI Search's delegated permission, as the tenant holds it. */
 	search?: {
 		/** The tenant has no service principal for Azure AI Search. */
@@ -105,6 +107,9 @@ ${tenant.refuse ? `*"${tenant.refuse}"*) echo "ERROR: Insufficient privileges to
 "account show --query tenantId"*) echo ${tenant.selectedTenant ?? "t1"} ;;
 "account show --subscription sub --query tenantId"*) echo t1 ;;
 "ad signed-in-user show"*) echo deployer-1 ;;
+"ad group list"*) printf '%s\\n' ${(tenant.groups ?? []).join(" ")} ;;
+"ad group create"*) echo group-new ;;
+"ad group member add"*) : ;;
 "ad app list"*) ${existing ? "echo app-found" : ":"} ;;
 "ad app owner list"*) ${existing?.owned ? "echo deployer-1" : ":"} ;;
 "ad app create"*) echo app-new ;;
@@ -871,5 +876,99 @@ eachTwin(
 		// An environment that holds a client id is not registered again: its
 		// permission is the provision's second half's to give.
 		expect(run(shell, REGISTERED, "register").calls).toEqual([]);
+	},
+);
+
+const FOUNDRY = { ...ENTRA, RETRIEVAL_TOOL: "foundry" };
+const GROUP = "env-1-assistant-users";
+
+eachTwin(
+	"with the service's search and no group named, the group of people who may call the assistant is made under the environment's name, its id kept in the environment and the deployer its first member",
+	(shell) => {
+		const { exitCode, calls, sets, said } = run(shell, FOUNDRY, "group");
+		expect(exitCode).toBe(0);
+		expect(said).toContain(`made the group ${GROUP}`);
+		expect(graph(calls)).toEqual([
+			`ad group list --filter displayName eq '${GROUP}' --query [].id -o tsv`,
+			`ad group create --display-name ${GROUP} --mail-nickname ${GROUP} --description People who may use the assistant of env-1 --query id -o tsv`,
+			"ad signed-in-user show --query id -o tsv",
+			"ad group member add --group group-new --member-id deployer-1 -o none",
+		]);
+		expect(sets).toEqual(["set FOUNDRY_USERS_GROUP_ID group-new"]);
+	},
+);
+
+eachTwin(
+	"a group the tenant already has under that name is used as it is: none is made, nobody is added, and its id goes into the environment",
+	(shell) => {
+		const { exitCode, calls, sets, said } = run(shell, FOUNDRY, "group", {
+			groups: ["group-held"],
+		});
+		expect(exitCode).toBe(0);
+		expect(said).toContain(`using the group ${GROUP}`);
+		expect(graph(calls).filter((c) => /group (create|member)/.test(c))).toEqual(
+			[],
+		);
+		expect(sets).toEqual(["set FOUNDRY_USERS_GROUP_ID group-held"]);
+	},
+);
+
+eachTwin(
+	"a group id the environment names is somebody's choice and is never read or changed; nor is anything made without the service's search, for a pipeline, or with the setup switched off",
+	(shell) => {
+		for (const [env, tenant] of [
+			[{ ...FOUNDRY, FOUNDRY_USERS_GROUP_ID: "group-given" }, {}],
+			[ENTRA, {}],
+			[{ ...ENTRA, RETRIEVAL_TOOL: "own" }, {}],
+			[{ RETRIEVAL_TOOL: "foundry" }, {}],
+			[{ ...FOUNDRY, ENTRA_APP_SETUP: "false" }, {}],
+			[FOUNDRY, { userType: "servicePrincipal" }],
+		] as [Record<string, string>, Tenant][]) {
+			const { exitCode, calls, sets } = run(shell, env, "group", tenant);
+			expect({ env, exitCode }).toEqual({ env, exitCode: 0 });
+			expect({ env, graph: graph(calls) }).toEqual({ env, graph: [] });
+			expect({ env, sets }).toEqual({ env, sets: [] });
+		}
+		expect(
+			run(shell, FOUNDRY, "group", { userType: "servicePrincipal" }).said,
+		).toContain("set FOUNDRY_USERS_GROUP_ID");
+	},
+);
+
+eachTwin(
+	"a deployer who may not create groups, or a name two groups carry, fails with the way on: an existing group's id",
+	(shell) => {
+		const refused = run(shell, FOUNDRY, "group", {
+			refuse: "ad group create",
+		});
+		expect(refused.exitCode).toBe(1);
+		expect(refused.sets).toEqual([]);
+		expect(refused.said).toContain(`the group ${GROUP}`);
+		expect(refused.said).toContain(
+			"azd env set FOUNDRY_USERS_GROUP_ID <the group's object id>",
+		);
+		expect(refused.said).not.toContain("sign-in app registration");
+
+		const twice = run(shell, FOUNDRY, "group", {
+			groups: ["group-a", "group-b"],
+		});
+		expect(twice.exitCode).toBe(1);
+		expect(twice.sets).toEqual([]);
+		expect(twice.said).toContain(`more than one group is named ${GROUP}`);
+		expect(twice.said).toContain("azd env set FOUNDRY_USERS_GROUP_ID");
+	},
+);
+
+eachTwin(
+	"a deployer who cannot be added to the group just made is told how to add themselves, and the group stands",
+	(shell) => {
+		const { exitCode, sets, said } = run(shell, FOUNDRY, "group", {
+			refuse: "ad group member add",
+		});
+		expect(exitCode).toBe(0);
+		expect(sets).toEqual(["set FOUNDRY_USERS_GROUP_ID group-new"]);
+		expect(said).toContain(
+			"az ad group member add --group group-new --member-id <your object id>",
+		);
 	},
 );
