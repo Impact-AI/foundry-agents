@@ -259,11 +259,11 @@ export function resetCacheBreakpoints(): void {
 	breakpointsRefused = false;
 }
 
-/** A refusal of the request that names the prompt cache: a model that takes no explicit breakpoint. */
+/** A refusal of the request that names the breakpoint's own parameter, not another of the prompt cache's: a model that takes no explicit breakpoint. */
 function refusesBreakpoint(err: unknown): boolean {
 	return (
 		hasStatus(err, 400) &&
-		/prompt_cache/i.test(String((err as Error | undefined)?.message))
+		/prompt_cache_breakpoint/i.test(String((err as Error | undefined)?.message))
 	);
 }
 
@@ -347,19 +347,20 @@ export async function runProductTool(
 
 /**
  * One step's response. Refused because it names a cache breakpoint, as a
- * model before GPT-5.6 refuses one, the step is asked again without, once;
- * the refusal is reported the first time, and no breakpoint is sent again in
- * this process, so a setting left on for an older model costs one refused
- * request, never a turn.
+ * model before GPT-5.6 refuses one, the step is asked again without, once.
+ * When that ask is answered, the refusal is reported the first time and no
+ * breakpoint is sent again in this process, so a setting left on for an
+ * older model costs one refused request, never a turn; one that fails too
+ * leaves breakpoints on, since the refusal may not have been theirs.
  */
 async function* stepEvents(
 	ctx: LoopContext,
 	input: InputItem[],
 	wordsOnly: boolean,
 ) {
-	const body = (version: string) => ({
+	const body = (version: string, bare = breakpointsRefused) => ({
 		agent_reference: { type: "agent_reference", name: ctx.agent.name, version },
-		input: breakpointsRefused ? withoutBreakpoints(input) : input,
+		input: bare ? withoutBreakpoints(input) : input,
 		...ctx.shape.fields,
 		...(wordsOnly ? { tool_choice: "none" } : {}),
 		truncation: "auto",
@@ -372,6 +373,7 @@ async function* stepEvents(
 		} catch (err) {
 			// Decided by the request this step sent, not by the flag another turn may have set since.
 			if (!hasBreakpoint(sent.input) || !refusesBreakpoint(err)) throw err;
+			yield* streamResponse(body(version, true), ctx.signal);
 			if (!breakpointsRefused) {
 				breakpointsRefused = true;
 				problems.report("agent.turn.cache_breakpoint_refused", {});
@@ -380,7 +382,6 @@ async function* stepEvents(
 					(err as Error).message,
 				);
 			}
-			yield* streamResponse(body(version), ctx.signal);
 		}
 	};
 	try {

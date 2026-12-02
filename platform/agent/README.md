@@ -339,7 +339,7 @@ run here, and their outputs are the next step's input.
   thread's tail, closed by a line repeating the language. Later steps give
   all three again in the same places. None is ever kept, shown or handed to
   memory. A model that refuses the breakpoint (before GPT-5.6) is asked again
-  without it, once; the refusal is reported
+  without it, once; when that ask is answered, the refusal is reported
   (`agent.turn.cache_breakpoint_refused`) and no breakpoint is sent again in
   the process. On the service's conversations, which keep a response's input,
   part three stays in the instructions but for the screen, which goes into

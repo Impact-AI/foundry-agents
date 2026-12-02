@@ -358,7 +358,7 @@ Behavior of the model, the agent's versions and its tools.
 
 - *Whose:* The service, as Microsoft Learn describes it.
 - *Evidence:* The Azure OpenAI prompt caching documentation (no line quoted): explicit breakpoints and `prompt_cache_options` on GPT-5.6 and later, at most four cache writes a request, and the instructions' placement from GPT-6.2.
-- *What Agent on Azure does:* `agent.foundry.cacheBreakpoint` turns the breakpoint off; left on for an older model, the first refusal is reported (`agent.turn.cache_breakpoint_refused`), the step is asked again without it, and none is sent again until the backend restarts. Moving the chat deployment to GPT-6.2 or later needs what the instructions carry moved into the leading developer message, ahead of the breakpoint: a code change, not a setting ([configuration](configuration.md#the-prompt-and-the-models-cache)).
+- *What Agent on Azure does:* `agent.foundry.cacheBreakpoint` turns the breakpoint off; left on for an older model, the step is asked again without it, and once that ask is answered the first refusal is reported (`agent.turn.cache_breakpoint_refused`) and none is sent again until the backend restarts. Moving the chat deployment to GPT-6.2 or later needs what the instructions carry moved into the leading developer message, ahead of the breakpoint: a code change, not a setting ([configuration](configuration.md#the-prompt-and-the-models-cache)).
 
 **A turn of stage controls only can repeat itself.** Asked to continue after a response that wrote words and called only stage controls, the model can restate the whole reply, which would stream and be kept twice; told only "error" for a control the client does not have, it can retry that control until the step limit.
 

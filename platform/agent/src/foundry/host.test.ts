@@ -1422,6 +1422,84 @@ t(
 	},
 );
 
+/** The model's requests answered by `answer` while it gives a response, the rest by the stand-in. */
+async function withRequests<T>(
+	answer: (body: string) => Response | undefined,
+	body: () => Promise<T>,
+): Promise<T> {
+	const real = providerFetch();
+	setProviderFetch(
+		async (input, init) =>
+			answer(String(init?.body ?? "")) ?? real(input, init),
+	);
+	try {
+		return await body();
+	} finally {
+		setProviderFetch(real);
+	}
+}
+
+const refusedWith = (message: string) =>
+	Response.json({ error: { code: null, message } }, { status: 400 });
+
+t(
+	"a refusal that names another of the prompt cache's parameters is not the breakpoint's: the turn fails, and breakpoints are still sent",
+	async () => {
+		let refused = 0;
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const events = await withRequests(
+				(body) => {
+					if (!body.includes("prompt_cache_breakpoint") || refused++) return;
+					return refusedWith("Invalid 'prompt_cache_key': too long.");
+				},
+				() => run(turn({ threadId: "thread-cache-key" }, "Hello.")),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			quiet.mockRestore();
+		}
+		expect(refused).toBe(1);
+		await run(turn({ threadId: "thread-cache-key" }, "Again."));
+		expect(JSON.stringify(fake.turns().at(-1)?.input[0])).toContain(
+			"prompt_cache_breakpoint",
+		);
+	},
+);
+
+t(
+	"a refused breakpoint whose ask without it fails too leaves breakpoints on: the refusal may not have been theirs",
+	async () => {
+		const codes: unknown[] = [];
+		problemChannel.setSink((line) => codes.push(line.attributes));
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const events = await withRequests(
+				(body) =>
+					refusedWith(
+						body.includes("prompt_cache_breakpoint")
+							? "Unsupported parameter: 'prompt_cache_breakpoint' is not supported with this model."
+							: "The request was refused.",
+					),
+				() => run(turn({ threadId: "thread-retry-failed" }, "Hello.")),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			quiet.mockRestore();
+			problemChannel.setSink(null);
+		}
+		expect(codes).not.toContainEqual(
+			expect.objectContaining({
+				"problem.code": "agent.turn.cache_breakpoint_refused",
+			}),
+		);
+		await run(turn({ threadId: "thread-retry-failed" }, "Again."));
+		expect(JSON.stringify(fake.turns().at(-1)?.input[0])).toContain(
+			"prompt_cache_breakpoint",
+		);
+	},
+);
+
 t(
 	"an erase reaches every message of the person's history, every statement the service holds for them, and their index — and the service never held a conversation",
 	async () => {
