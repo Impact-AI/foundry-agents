@@ -459,7 +459,7 @@ starts the real app on a port with the same stand-ins:
   the job's own definitions, and shielded by a stand-in Prompt Shields
   (`standInKnowledge()` from `@platform/knowledge/testing`);
 - a stand-in index that applies the readers clause as the service does, with
-  the planner off and access control enforced, beside one document
+  access control enforced, beside one document
   (`src/testing/restricted-library`) only the group `people-team` may read;
 - a scripted model that answers a short paragraph and drives the stage: the
   library on the first turn, a document and a chart on the second, a record and

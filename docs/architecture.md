@@ -165,10 +165,9 @@ sequenceDiagram
 
 The `knowledgeSearch` tool and the stage's library call `retrieve` with the caller's verified object id and groups (read from the account row, never the request):
 
-1. A free first check decides whether the question holds anything a filter could act on. If so, the small model drafts a plan (tags, and whether pictures were asked for) that the code validates against the live tag vocabulary.
-2. One hybrid query to AI Search: keyword, and vector as text the index's vectorizer embeds, fused and reranked by the semantic ranker, then floored (`knowledge.retrieval.rerankerFloor`) and capped per document (`maxPerDocument`).
-3. Every query carries `injection eq false and documentId ne null`, so a chunk Prompt Shields has not read, or has flagged, and a chunk of a blob no load described, is never served. With `access.enforceAccessControl` on, it also carries `oids/any(t: t eq '<oid>') or groups/any(t: search.in(t, '<groups>|all', '|'))`. This is AI Search's generally available security-filter pattern, run under the backend's identity, with `all` among the groups only while `access.globalDocumentAccess` is on. The filter sits outside the plan, so relaxing a plan never drops it. No caller, no rows; a local sign-in matches only `all`, and nothing with it off.
-4. A picture in the result is a path in the library container, `/api/media/{library}/{path}`; the backend serves it, by the same rule, to a caller its blob's own readers admit.
+1. One hybrid query to AI Search: keyword, and vector as text the index's vectorizer embeds, fused and reranked by the semantic ranker, then floored (`knowledge.retrieval.rerankerFloor`) and capped per document (`maxPerDocument`).
+2. Every query carries `injection eq false and documentId ne null`, so a chunk Prompt Shields has not read, or has flagged, and a chunk of a blob no load described, is never served. With `access.enforceAccessControl` on, it also carries `oids/any(t: t eq '<oid>') or groups/any(t: search.in(t, '<groups>|all', '|'))`. This is AI Search's generally available security-filter pattern, run under the backend's identity, with `all` among the groups only while `access.globalDocumentAccess` is on. The filter sits outside the tags a call names, so relaxing those never drops it. No caller, no rows; a local sign-in matches only `all`, and nothing with it off.
+3. A picture in the result is a path in the library container, `/api/media/{library}/{path}`; the backend serves it, by the same rule, to a caller its blob's own readers admit.
 
 ### Voice
 

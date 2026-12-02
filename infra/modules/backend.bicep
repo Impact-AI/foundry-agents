@@ -115,8 +115,6 @@ var env = [
   { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_MODEL', value: knowledgeBasePlanner ? models.knowledgeBase!.model : models.chat.model }
   { name: 'AZURE_SEARCH_ENDPOINT', value: searchEndpoint }
   { name: 'AZURE_SEARCH_INDEX', value: searchIndex }
-  { name: 'KNOWLEDGE_PLANNER_DEADLINE_MS', value: '' }
-  { name: 'KNOWLEDGE_PLANNER_INFLIGHT', value: '' }
   { name: 'AZURE_STORAGE_ACCOUNT', value: storageAccount }
   { name: 'AZURE_STORAGE_ENDPOINT', value: '' }
   { name: 'AZURE_STORAGE_CONTAINER', value: libraryContainer }

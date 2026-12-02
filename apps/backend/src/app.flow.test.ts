@@ -185,8 +185,6 @@ beforeAll(async () => {
 		titles: { burst: 1000, refillPerMinute: 1000 },
 		titlesPerResource: { burst: 1000, refillPerMinute: 1000 },
 	};
-	// The planner's model call is not this suite's subject; the search it would plan is.
-	documents.knowledge = { planner: { enabled: false } };
 	restoreConfig = fakeConfigStore(documents);
 	resetAgentSettings();
 	resetVoiceSettings();

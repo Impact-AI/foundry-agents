@@ -11,7 +11,6 @@ import { fakePersonToken } from "../testing/fake-search";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
 import { listDocuments, readablePicture, readDocument } from "./documents";
 import { retrieve } from "./retrieve";
-import { getTagVocabulary } from "./vocabulary";
 
 /**
  * Who reads what, end to end: a library whose `access.json` restricts one
@@ -47,8 +46,6 @@ beforeEach(async () => {
 	});
 	restoreSettings = stagedSettings({
 		access: { enforceAccessControl: true },
-		// The planner's model is not the subject; the filter it rides beside is.
-		knowledge: { planner: { enabled: false } },
 	});
 	k = standInKnowledge();
 	await ensurePipeline();
@@ -201,9 +198,7 @@ describe("a hardened deployment with nothing stored enforces the readers", () =>
 	test("with no access document, HARDENED holds Bob to the readers: the pay review is not found, not read and its picture not served, while the open handbook still is", async () => {
 		restoreSettings();
 		const hardened = scopedEnv({ HARDENED: "true" });
-		restoreSettings = stagedSettings({
-			knowledge: { planner: { enabled: false } },
-		});
+		restoreSettings = stagedSettings({});
 		try {
 			expect(await titles(BOB)).toEqual([
 				"Field rollout",
@@ -248,7 +243,6 @@ describe("under enforcement, a document that declares no readers follows globalD
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, globalDocumentAccess: false },
-			knowledge: { planner: { enabled: false } },
 		});
 		expect(await memo(BOB)).toBe(false);
 		expect(await memo(ANN)).toBe(false);
@@ -259,7 +253,6 @@ describe("under enforcement, a document that declares no readers follows globalD
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, globalDocumentAccess: false },
-			knowledge: { planner: { enabled: false } },
 		});
 		await loadPlain();
 		expect(await memo(ANN)).toBe(false);
@@ -277,7 +270,6 @@ describe("the same library with Azure AI Search's permissions as the enforcer", 
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
-			knowledge: { planner: { enabled: false } },
 		});
 		// The job's index step, run after the setting changed: the readers the
 		// indexer already wrote become what Search trims by, in place.
@@ -326,7 +318,6 @@ describe("the same library with Azure AI Search's permissions as the enforcer", 
 				truncated: false,
 				refused: "caller_token_missing",
 			});
-			expect(await getTagVocabulary(ANN)).toEqual([]);
 		} finally {
 			said.mockRestore();
 		}

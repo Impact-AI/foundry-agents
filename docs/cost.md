@@ -91,7 +91,7 @@ A month's estimate adds up six parts:
 
 - Hardened mode, because demo mode is never for real data.
 - 200 people, each with 200 typed turns a month (about ten a working day) and 10 minutes of live voice a month: 40,000 typed turns and 2,000 voice minutes.
-- **A typed turn** is two responses on `chat` (one calls a tool, one answers), each with 8,000 input tokens of instructions, tool schemas, history and retrieved passages. It writes 600 output tokens in all, reasoning included. On `small` it uses 4,000 input and 350 output tokens for the query plan and memory extraction, and on `embedding` 100 tokens for the query. No cached-input discount is assumed.
+- **A typed turn** is two responses on `chat` (one calls a tool, one answers), each with 8,000 input tokens of instructions, tool schemas, history and retrieved passages. It writes 600 output tokens in all, reasoning included. On `small` it uses 4,000 input and 350 output tokens for memory extraction, and on `embedding` 100 tokens for the query. No cached-input discount is assumed.
 - **A voice minute** is speech to speech on `gpt-realtime-2.1`: 30 seconds of the person, 30 of the voice, three responses. Realtime: 300 new audio input tokens (30 seconds at Microsoft Learn's 10 a second), 4,500 cached audio tokens, 3,000 new and 12,000 cached text input tokens, 300 text output tokens; the cached and text counts are assumptions. Voice Live: 300 audio input tokens and 600 audio output tokens (30 seconds at 20 a second), at the BYO rate.
 - One semantic-ranked search per typed turn and per voice minute: 42,000 requests.
 - 3 GB a month of platform logs and metrics, plus 50 KB of telemetry per typed turn and per voice minute: about 5 GB.

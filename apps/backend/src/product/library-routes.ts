@@ -22,7 +22,7 @@ const isLibraryTag = (tag: string): boolean =>
  * cited. With no query the cards are the catalogue — every document the
  * caller may read, unranked — which is the answer to "what is there", a
  * question a search's reranker scores below its floor. A search is a spend
- * — a plan from the small model, an embedding, a query — so it stands
+ * — an embedding, a query — so it stands
  * behind the standing gate and draws on the account's `media` allowance,
  * the day's bound on what the stage reads from the library; the catalogue
  * calls no model and is not charged. The catalogue's answer carries

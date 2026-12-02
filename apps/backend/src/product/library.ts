@@ -3,7 +3,6 @@ import {
 	type CallerAccess,
 	chunkOrdinal,
 	type DocumentCard,
-	fallbackPlan,
 	type KnowledgeBaseEffort,
 	knowledgeBaseSearch,
 	listDocuments,
@@ -134,9 +133,9 @@ function libraryDocument(card: DocumentCard): LibraryDocument {
  * A search as the caller: who is asking rides to the readers clause, so
  * under enforcement a person reads what their groups may and nothing else,
  * and a turn nobody verified gets no passages and a refusal, never the open
- * corpus. Tags are a constraint the caller set by hand, so they ride as the
- * plan rather than through the planner. The library's cards ask for one
- * passage a document, so a long one does not crowd the others off.
+ * corpus. Tags are a constraint the caller set, so they ride as the search's
+ * filter. The library's cards ask for one passage a document, so a long one
+ * does not crowd the others off.
  */
 export async function searchLibrary(
 	query: string,
@@ -147,9 +146,8 @@ export async function searchLibrary(
 		maxPerDocument?: number;
 		/**
 		 * `knowledgeBase`: the knowledge base chooses the chunks
-		 * (`knowledgeBaseSearch`), with no query planner of the backend's, since the
-		 * base plans its own; the readers clause and the served filter still
-		 * apply to what it chose. The hybrid query otherwise.
+		 * (`knowledgeBaseSearch`); the readers clause and the served filter
+		 * still apply to what it chose. The hybrid query otherwise.
 		 */
 		engine?: "hybrid" | "knowledgeBase";
 		/** The effort a `knowledgeBase` search is asked at. */
@@ -165,13 +163,7 @@ export async function searchLibrary(
 		maxPerDocument: options.maxPerDocument,
 		deadlineMs: options.deadlineMs,
 		access,
-		plan:
-			tags.length || onBase
-				? {
-						...fallbackPlan(query, "unfiltered"),
-						...(tags.length ? { spec: { tags } } : {}),
-					}
-				: undefined,
+		...(tags.length ? { spec: { tags } } : {}),
 		...(onBase
 			? {
 					search: (opts: SearchOptions) =>

@@ -190,7 +190,7 @@ test("on the knowledge base the base chooses the chunks and its order stands; th
 			"Depot opening and closing checklist",
 		]);
 		expect(result.refused).toBeNull();
-		// One read of the index, by the keys the base chose, under the served filter; no planner, no hybrid query.
+		// One read of the index, by the keys the base chose, under the served filter; no hybrid query.
 		expect(index.searches).toHaveLength(1);
 		expect(index.searches[0]?.text).toBe("*");
 		expect(String(index.searches[0]?.options.filter)).toContain(

@@ -162,7 +162,7 @@ test("while Search's permissions enforce, the search runs as the person whose to
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
-			knowledge: { retrieval: { engine }, planner: { enabled: false } },
+			knowledge: { retrieval: { engine } },
 		});
 		resetSearchClients();
 		const index = trimmed(fakeSearchClient());
@@ -194,7 +194,6 @@ test("while Search's permissions enforce, the search runs as the person whose to
 test("a search refused for the person's token tells the model why, so a live session that outlived its token says so instead of finding nothing", async () => {
 	restoreSettings = stagedSettings({
 		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
-		knowledge: { planner: { enabled: false } },
 	});
 	resetSearchClients();
 	trimmed(fakeSearchClient());

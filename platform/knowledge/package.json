@@ -3,7 +3,7 @@
 	"version": "0.0.0",
 	"type": "module",
 	"private": true,
-	"description": "Retrieval-augmented generation over documents through one Azure AI Search index: Azure's indexer ingests a library from Blob with each file's readers in its metadata, Prompt Shields reads every chunk, and the planned and relaxed hybrid query carries the GA security filter.",
+	"description": "Retrieval-augmented generation over documents through one Azure AI Search index: Azure's indexer ingests a library from Blob with each file's readers in its metadata, Prompt Shields reads every chunk, and the hybrid query carries the GA security filter.",
 	"exports": {
 		".": "./src/index.ts",
 		"./testing": "./src/testing/index.ts"

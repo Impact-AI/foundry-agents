@@ -2,7 +2,7 @@
 
 This package gives the agent retrieval-augmented generation over documents, and nothing else. **Azure ingests; this package queries.**
 
-A library is files in one Blob container, each described in its blob's metadata. Azure AI Search's own indexer cracks, OCRs, splits and embeds them into one index (integrated vectorization), copying that description onto every chunk. Prompt Shields reads every chunk once, and a planned hybrid query carries the generally available security filter. The index sees words, and only four fields of them: `title`, `summary`, `chunk` and `tags`. A path, a kind and an id are payload or filter, never a description. `tags` is the one field that is both searchable and filterable, and so the only hard constraint a query can express.
+A library is files in one Blob container, each described in its blob's metadata. Azure AI Search's own indexer cracks, OCRs, splits and embeds them into one index (integrated vectorization), copying that description onto every chunk. Prompt Shields reads every chunk once, and a hybrid query carries the generally available security filter. The index sees words, and only four fields of them: `title`, `summary`, `chunk` and `tags`. A path, a kind and an id are payload or filter, never a description. `tags` is the one field that is both searchable and filterable, and so the only hard constraint a query can express.
 
 - `library` — a library as files and their descriptions.
   - `formats` is what a library takes (PDF, Word, PowerPoint, Excel, HTML, Markdown, text, CSV; PNG, JPEG, GIF) and the type each is stored under.
@@ -31,16 +31,13 @@ A library is files in one Blob container, each described in its blob's metadata.
   - A verdict is written only over the text it was given about. A chunk rewritten while Prompt Shields read it has its verdict withdrawn, and one deleted is left gone.
   - Under a load, Prompt Shields failing on another library's chunks withdraws their verdicts and is reported (`withheld`). Failing on the load's own chunks fails the load.
   - The client goes through `@platform/llm`'s token, fetch and retry.
-- `query` — the question, planned and run.
-  - A quick check that calls no model (`planner.gate`) decides whether a question holds anything a filter could act on: a selective tag, an entity's alias, a request for pictures.
-  - A small model drafts a plan, which the code validates against the live tag vocabulary and the real kinds.
+- `query` — the question, run as asked.
   - The hybrid search is one request: the lexical arm over the four fields, and the vector arm as text the index's vectorizer embeds. The service fuses and reranks the results; they are then held to a score floor and capped per document.
-  - The relaxation ladder loosens a plan that was right about the question and wrong about the library, tags first, then the kind, and names every constraint it gave up.
+  - The relaxation ladder loosens the caller's constraints when they match nothing in the library, tags first, then the kind, and names every constraint it gave up.
   - `unmatchedQueryTerms` comes with every result: a search that missed still answers, and this field says so.
   - `documents` is the reader and the picture check the media route runs. The reader shows a text file from its blob, Markdown paged by its headings with its pictures lifted out, and any other format from its chunks in order, with the split's overlap taken off.
 - `knowledge-base` — the other engine, off unless `retrieval.engine` names it: one knowledge source over the index and one knowledge base, made by the job. A search asks the base to choose chunks at the channel's reasoning effort, and reads them back under the served filter and the spec, both requests under the search's deadline. While access control is enforced the hybrid search answers instead, because the base chooses without the readers clause.
-- `config` — the `knowledge` document (retrieval, the planner, the indexer, the scan) and the `access` switches, from App Configuration.
-- `models` — the one model call this package makes, the planner's draft, behind `QueryDrafter`; the default is `@platform/llm`'s small chat model. Embedding is the service's.
+- `config` — the `knowledge` document (retrieval, the indexer, the scan) and the `access` switches, from App Configuration.
 
 ## Access
 
@@ -52,7 +49,7 @@ Two switches live in the `access` document in App Configuration (`config/access.
 - `globalDocumentAccess` (default `true`). On, a file no entry names is described with `groups: ["all"]`, and `all` is in every caller's clause. Off, such a file admits nobody, and `all` leaves the clause, so every document already loaded as global is hidden at once.
 - `enforcedBy` (default `readersClause`) names who enforces while `enforceAccessControl` is on. `searchPermissions` hands it to Azure AI Search's document permissions (`index/permissions.ts`): the job's `index` step writes the index with `oids` and `groups` marked as its `userIds` and `groupIds` permission filters and the option enabled, on API version `2026-10-01` (`PERMISSIONS_API_VERSION`), and every query for a person carries `CallerAccess.searchToken`, the person's own Search token, in `x-ms-query-source-authorization` with no readers clause. A caller with no token, or one that has run out, is refused (`caller_token_missing`, `caller_token_expired`) and no query is sent; an index that does not answer the probe as a trimmed one refuses every search (`index_untrimmed`); a token Search refuses throws `PersonTokenRefusedError`. The job's own walks read every chunk with `x-ms-enable-elevated-read`, which nothing that answers a person sends. The service refuses an indexer over Blob Storage an index that carries a permission filter, so in this mode the indexer projects into `<index>-staging` (`stagingIndexName`), which carries none, and after every run that succeeded the job copies what changed into the index with the push API and deletes what the staging index no longer holds (`index/staging.ts`, `copyStaged`); nothing queries the staging index. A value that names neither enforcer is `readersClause`.
 
-Every search, and every tag count the planner is shown, carries `injection eq false and documentId ne null` beside the clause (`servedFilter`):
+Every search carries `injection eq false and documentId ne null` beside the clause (`servedFilter`):
 
 - A chunk Prompt Shields has not read has no verdict, and `null` is not `false`.
 - A blob in the container that no load described has no metadata for the indexer to copy. Its chunks are taken to carry no id and no readers, and are never served. The stand-in assumes the service leaves a field with no source null rather than refusing it; this is observed behavior, and no test here can show it.
@@ -68,7 +65,6 @@ Bootstrap comes from the environment, read where it is used:
 - `AZURE_SEARCH_ENDPOINT` and `AZURE_SEARCH_INDEX` (default `chunks`) name the index.
 - `AZURE_STORAGE_RESOURCE_ID` names the account the data source reads (the job only).
 - `AZURE_OPENAI_EMBEDDING_MODEL` names the model behind `AZURE_OPENAI_EMBEDDING_DEPLOYMENT`, which the skill and the vectorizer name beside it.
-- The planner's deadline and its in-flight cap size one replica: `KNOWLEDGE_PLANNER_DEADLINE_MS` (8000), `KNOWLEDGE_PLANNER_INFLIGHT` (6).
 - The knowledge base's planning model: `AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT` and `AZURE_OPENAI_KNOWLEDGE_BASE_MODEL` (the job writes it into the base; the template names the `chat` deployment).
 
 Everything an operator tunes is the `knowledge` document in App Configuration. It is read through `@platform/config`'s cached reader, refreshed once per settings refresh interval (`CONFIG_TTL_MS`, 30 s), and merged leaf by leaf over these defaults, so a portal edit can retune a bound and never remove one:
@@ -79,19 +75,13 @@ Everything an operator tunes is the `knowledge` document in App Configuration. I
 | `retrieval.tool` | `own` | Who runs the agents' search: `own`, the backend's function, or `foundry`, the knowledge base as the Agent Service's own tool, called as the signed-in person, which this package serves with the base (made whichever engine is named) and its MCP address (`knowledgeBaseMcpUrl`); the deploy's `RETRIEVAL_TOOL` is the default when it is set. |
 | `retrieval.reasoningEffort` | `minimal` | The effort a typed turn's knowledge-base search asks for: `minimal`, `low` or `medium`. |
 | `retrieval.voiceReasoningEffort` | none | The same for a live session; unset, the typed one. |
-| `retrieval.deadlineMs` | 8000 | The bound on one search request of a typed turn, and on the tag vocabulary's facet query, a second to a minute. |
+| `retrieval.deadlineMs` | 8000 | The bound on one search request of a typed turn, a second to a minute. |
 | `retrieval.voiceDeadlineMs` | 8000 | The bound on one search request of a live session, a second to a minute. |
 | `retrieval.candidateMultiplier` | 10 | Candidates pulled before flooring and diversifying, per result asked for; the service reranks at most fifty. |
 | `retrieval.rerankerFloor` | 1.9 | The relevance floor on the reranker's 0–4 score. |
 | `retrieval.maxPerDocument` | 3 | Results one document may hold. |
 | `retrieval.vectorWeight` | 1 | The vector arm's weight against the text arm's fixed 1. |
 | `retrieval.semanticRanker` | true | Whether the service's reranker runs; off, there is no score to floor on. |
-| `retrieval.tagVocabularyMax` | 300 | Tags the planner is told exist, commonest first. |
-| `planner.enabled` | true | Off, every question is the fallback plan, the search that preceded the planner. |
-| `planner.gate` | true | Off, every question is planned, whether or not it holds anything a filter could act on. |
-| `planner.tagsShown` | 120 | Tags shown to the model. |
-| `planner.tagSelectivity` | 0.5 | How common a tag may be, as a fraction of the commonest, and still count as signal; when that would leave none, every tag counts. |
-| `planner.subjectTags` | `[]` | Tags that name the corpus itself, beside the product's own. |
 | `indexer.chunkChars` | 2000 | The split skill's page, read when the job makes the skillset. |
 | `indexer.overlapChars` | 200 | Characters each page repeats from the one before; shorter than the page, or the stored pair is refused. |
 | `indexer.ocr` | true | Whether pictures are read by OCR. |
