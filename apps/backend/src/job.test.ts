@@ -436,8 +436,6 @@ test("the agent step makes the toolbox and both agents' versions for the route r
 			AZURE_SEARCH_ENDPOINT: "https://svc.search.windows.net",
 			AZURE_SEARCH_INDEX: undefined,
 			FOUNDRY_KNOWLEDGE_CONNECTION: "knowledge-base",
-			FOUNDRY_TOOL_RAI_POLICY:
-				"/subscriptions/0/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/account/raiPolicies/tool-results",
 		}),
 		configure({
 			AZURE_OPENAI_RESOURCE_NAME: "account",
@@ -463,60 +461,42 @@ test("the agent step makes the toolbox and both agents' versions for the route r
 		return tools.map((tool) => String(tool.name ?? tool.type));
 	};
 	const ROUTE =
-		"the knowledge base is the Agent Service's own tool on both agents";
+		"the knowledge base is the Agent Service's own tool on the typed agent";
 	try {
 		const handed = await STEPS.agent?.();
 		expect(handed).toContain("version 1 for web; voice 1 (cascade)");
 		expect(handed).toContain(ROUTE);
 		expect(toolsOf("assistant", "1")).toContain("mcp");
 		expect(toolsOf("assistant", "1")).not.toContain("knowledgeSearch");
-		expect(toolsOf("assistant-voice", "1").at(-1)).toBe("toolbox");
-		expect(toolsOf("assistant-voice", "1")).not.toContain("knowledgeSearch");
-		const boxes = foundry.state.toolboxes.get("knowledge-base") ?? [];
-		expect(boxes).toHaveLength(1);
-		expect(boxes[0]).toMatchObject({
-			tools: [
-				{
-					type: "mcp",
-					server_url:
-						"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
-					project_connection_id: "knowledge-base",
-				},
-			],
-			policies: {
-				rai_config: {
-					rai_policy_name: expect.stringMatching(/raiPolicies\/tool-results$/),
-				},
-			},
-		});
-		// Again: the same versions, and no second toolbox version.
+		// A live session's search stays the backend's function, whichever route a typed turn takes.
+		expect(toolsOf("assistant-voice", "1")).toContain("knowledgeSearch");
+		// Again: the same versions.
 		expect(await STEPS.agent?.()).toBe(handed);
-		expect(foundry.state.toolboxes.get("knowledge-base")).toHaveLength(1);
 
 		// Switched back: versions that hold the backend's function, and no word of the service's tool.
 		documents.knowledge = { retrieval: { tool: "own" } };
 		resetKnowledgeSettings();
 		const own = await STEPS.agent?.();
-		expect(own).toContain("version 2 for web; voice 2 (cascade)");
+		expect(own).toContain("version 2 for web; voice 1 (cascade)");
 		expect(own).not.toContain(ROUTE);
 		expect(toolsOf("assistant", "2")).toContain("knowledgeSearch");
 		expect(toolsOf("assistant", "2")).not.toContain("mcp");
-		expect(toolsOf("assistant-voice", "2")).toContain("knowledgeSearch");
-		expect(toolsOf("assistant-voice", "2")).not.toContain("toolbox");
 
 		// Handed over again, with the search switched off under its key: neither the function nor the service's tool.
 		documents.knowledge = { retrieval: { tool: "foundry" } };
 		documents.tools = { enabled_tools: ["lookupRecord"] };
 		resetKnowledgeSettings();
 		const off = await STEPS.agent?.();
-		expect(off).toContain("version 3 for web; voice 3 (cascade)");
-		for (const agent of ["assistant", "assistant-voice"]) {
-			const tools = toolsOf(agent, "3");
+		expect(off).toContain("version 3 for web; voice 2 (cascade)");
+		for (const [agent, version] of [
+			["assistant", "3"],
+			["assistant-voice", "2"],
+		] as const) {
+			const tools = toolsOf(agent, version);
 			expect(tools).toContain("lookupRecord");
-			for (const search of ["knowledgeSearch", "mcp", "toolbox"])
+			for (const search of ["knowledgeSearch", "mcp"])
 				expect(tools, agent).not.toContain(search);
 		}
-		expect(foundry.state.toolboxes.get("knowledge-base")).toHaveLength(1);
 	} finally {
 		for (const restore of restores.reverse()) restore();
 		resetAgentSettings();

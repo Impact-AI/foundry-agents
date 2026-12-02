@@ -108,11 +108,11 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* The base retrieves over the index as it is, chunks with no verdict included.
 - *What Agent on Azure does:* `knowledgeSearch` reads the chunks the base chose back under `injection eq false`, so the agent's model is handed none without a clean verdict; above `minimal` effort the base's own planning model still works over what the base retrieved. The hybrid engine, the default, never retrieves one ([documents](documents.md#retrieval-through-a-knowledge-base)).
 
-**The Agent Service's knowledge-base tool carries nothing of the backend's.** With `retrieval.tool` at `foundry` the service asks the base itself: no served filter, no reranker floor, no reasoning effort and no deadline of the backend's reach that search.
+**The Agent Service's knowledge-base tool carries nothing of the backend's.** With `retrieval.tool` at `foundry` the service asks the base itself on a typed turn: no served filter, no reranker floor, no reasoning effort and no deadline of the backend's reach that search.
 
 - *Whose:* The service, partly as Microsoft Learn describes it and partly as observed.
-- *Evidence:* The tool's one input is the question ([Connect agents to Foundry IQ knowledge bases](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/foundry-iq-connect)); a base's source persists no filter on the GA version. Observed: an agent version's own guardrail does not screen this tool's result, a toolbox's policy with an indirect-attack filter after the tool call does, all or nothing, and a prompt agent refuses a toolbox tool at run time.
-- *What Agent on Azure does:* The route is refused unless Azure AI Search itself enforces the readers. The index it reads holds only chunks Prompt Shields found clean, since the job copies no other into it. The voice agent also takes the tool through a toolbox under the `tool-results` guardrail; nothing screens a typed turn's results at the call. A document open to `all` is open whatever `access.globalDocumentAccess` says ([security](security.md#the-agent-service-as-the-searcher)).
+- *Evidence:* The tool's one input is the question ([Connect agents to Foundry IQ knowledge bases](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/foundry-iq-connect)); a base's source persists no filter on the GA version. Observed: an agent version's own guardrail does not screen this tool's result; a toolbox's policy with an indirect-attack filter after the tool call does, and a prompt agent refuses a toolbox tool at run time.
+- *What Agent on Azure does:* The route is refused unless Azure AI Search itself enforces the readers. The index it reads holds only chunks Prompt Shields found clean, since the job copies no other into it. Nothing screens a result at the call. A document open to `all` is open whatever `access.globalDocumentAccess` says ([security](security.md#the-agent-service-as-the-searcher)).
 
 **Nothing the template can set bounds what the service's tool returns.** How many passages one call of the knowledge base's tool hands the model, and how large they are, is the service's, per API version of the tool's address.
 
@@ -126,17 +126,17 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* Given the first response's `mcp_call` items back, whole or trimmed, with or without the `mcp_list_tools` item, the request is accepted and the model answers that it found nothing. Given the same result as a function call and its output, it answers from it.
 - *What Agent on Azure does:* The turn carries each result of the knowledge base's tool to the next request, and into the thread's history, as a function call of the tool's name and its output ([events.ts](../platform/agent/src/foundry/turn/events.ts)).
 
-**A live session lists the knowledge base's tool only for a caller who may write agents.** Microsoft documents Foundry Agent Consumer as the role of a person who only calls an agent.
+**A live session is listed the knowledge base's tool only for a caller with a role over the whole project.** Microsoft documents Foundry Agent Consumer as the role of a person who only calls an agent.
 
 - *Whose:* The service, as observed.
-- *Evidence:* Under Foundry Agent Consumer, on the agent or on the project, a typed turn on the agent's own endpoint runs the tool as the person, and the voice agent's socket opens with the toolbox's tools not listed (`mcp_list_tools.failed`, no reason given). Adding the rights to read agents, connections and responses changes nothing. Under Foundry User the tool is listed and runs.
-- *What Agent on Azure does:* Typed turns ask the agent's own endpoint, so they need no more than that role. The group the template assigns holds Foundry User, for the live session's sake ([security](security.md#the-agent-service-as-the-searcher)).
+- *Evidence:* Under Foundry Agent Consumer, on the agent or on the project, a typed turn on the agent's own endpoint runs the tool as the person. The voice agent's socket opens under the same role and the session is listed no tool of the service's (`mcp_list_tools.failed`, no reason given), whether the knowledge base is named through a toolbox or as an `mcp` tool on the version itself. Adding the rights to read agents, connections and responses changes nothing. Under Foundry User, the project's whole data plane, both forms are listed and run as the person.
+- *What Agent on Azure does:* People hold Foundry Agent Consumer on the typed agent and nothing more, so a live session searches through the backend's `knowledgeSearch`, by the person's Search token, on both settings of `retrieval.tool` ([security](security.md#a-live-session-searches-through-the-backend)).
 
 **The service searches as a person only when a person calls it.** The Agent Service names the caller to Azure AI Search; called by an application or a managed identity it names nobody, and the search returns only the documents open to everyone.
 
 - *Whose:* The service, as Microsoft Learn describes it and as observed.
-- *Evidence:* [Connect agents to Foundry IQ knowledge bases](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/foundry-iq-connect): "When the calling principal is a user, Agent Service sets the header from that user's context." Observed on typed responses and on a live session's socket. The person needs a role on the Foundry project to be answered at all.
-- *What Agent on Azure does:* On this route the backend makes a turn's responses and opens a live session's socket with the person's own token, and refuses the turn when it has none (`foundry_token_missing`, `foundry_token_expired`); it never falls back to its own identity. People hold Foundry User on the project, through the group named in `FOUNDRY_USERS_GROUP_ID` ([deployment](deployment.md#letting-the-agent-service-search-as-the-person)).
+- *Evidence:* [Connect agents to Foundry IQ knowledge bases](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/foundry-iq-connect): "When the calling principal is a user, Agent Service sets the header from that user's context." Observed on typed responses and on a live session's socket. The person needs a role on the agent to be answered at all.
+- *What Agent on Azure does:* On this route the backend makes a typed turn's responses with the person's own token, and refuses the turn when it has none (`foundry_token_missing`, `foundry_token_expired`); it never falls back to its own identity. People hold Foundry Agent Consumer on the typed agent, through the group named in `FOUNDRY_USERS_GROUP_ID` ([deployment](deployment.md#letting-the-agent-service-search-as-the-person)).
 
 **One sign-in request names one resource.** The identity provider issues a sign-in's consent prompt for the permissions of one resource, so a sign-in that asks for the Search permission cannot also ask for the Foundry one.
 
@@ -144,17 +144,17 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* A request whose scopes name two resources is refused; a refresh token is redeemed for another resource only where consent for it already exists.
 - *What Agent on Azure does:* With both switches on, the sign-in names Azure AI Search and the Foundry permission rests on admin consent for the tenant, which the provision's hooks ask for. Without it nobody is issued a token for the project, and every turn on the service's route is refused ([deployment](deployment.md#letting-the-agent-service-search-as-the-person)).
 
-**A live session on the service's route is opened on one token.** The socket carries the person's token once, at its opening, and Entra issues tokens of about an hour. What the service does with a search after that token's end is not documented.
+**A socket opened as a person keeps searching as them past its token's end.** A live session's socket carries its bearer once, at its opening.
 
-- *Whose:* The service and the identity provider, as observed.
-- *Evidence:* The token is the socket's bearer; nothing in the protocol renews it. Observed: a session kept busy went on searching as the same person for minutes after its token's end, trimmed as before, so the service does not end a search at the token's expiry; how long it goes on is not known.
-- *What Agent on Azure does:* The frontend redeems a fresh token for a session, and the backend opens one only on a token with fifty minutes left, or the session's own length where that is shorter. Treat a session longer than its token as one whose searches may stop, and treat an open session as holding its person's access to its own end: whether the service asks again, on that socket, for a group or a role taken from them meanwhile is not known. A new session carries a new token.
+- *Whose:* The service, as observed.
+- *Evidence:* A voice agent's session opened with a person's token, and kept busy, went on running the service's knowledge-base tool as that person for minutes after the token's end, trimmed as before; how long it goes on is not known, nor whether a group or a role taken from the person meanwhile is asked again.
+- *What Agent on Azure does:* Opens no socket as a person: a live session's socket is the backend's, and each of its searches carries the person's Search token, which is checked for its life every time ([security](security.md#azure-ai-search-as-the-enforcer)).
 
 **On the service's route the sources are what the tool's result names, and no more.** The unmatched terms and the ready media addresses come from the backend's `knowledgeSearch`. With `retrieval.tool` at `foundry` the backend reads only the tool's result as it passes.
 
 - *Whose:* Agent on Azure, by design; the result's shape is the service's, as observed.
-- *Evidence:* A typed turn's result carries each passage's document id and title. A live session's carries a title and the text, and no id.
-- *What Agent on Azure does:* An answer has its sources row, typed or spoken, without unmatched terms. A live session's are found by title in the library as the person asking, so two documents of one title show as the first, and a title the person cannot read shows none. A picture's ready address is not in a result. The stage's library, its reader and `showLibrary` are the backend's own queries, by the person's Search token, and are unchanged.
+- *Evidence:* A typed turn's result carries each passage's document id and title.
+- *What Agent on Azure does:* A typed answer has its sources row, without unmatched terms. A picture's ready address is not in a result. The stage's library, its reader and `showLibrary` are the backend's own queries, by the person's Search token, and are unchanged.
 
 **The knowledge-retrieval billing plan is not in the template.** A knowledge base bills retrieval tokens on the search service, and the template cannot set the `knowledgeRetrieval` plan: AVM `search-service` 0.13.0 has no such property.
 

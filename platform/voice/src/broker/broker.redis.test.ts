@@ -266,24 +266,6 @@ async function until(
 }
 
 t(
-	"the socket is opened as the backend's identity, or with the person's own bearer when the binding carries one",
-	async () => {
-		const bearer = (fake: ReturnType<typeof agent>) =>
-			fake.upgrades.at(-1)?.headers.get("authorization");
-		const plain = agent();
-		await started(backend(plain), person("plain"), "thread-plain");
-		expect(bearer(plain)).toBe("Bearer test-token");
-		const fake = agent();
-		await started(
-			backend(fake, { host: hostFor({ token: "person.own.token" }) }),
-			person("own"),
-			"thread-own",
-		);
-		expect(bearer(fake)).toBe("Bearer person.own.token");
-	},
-);
-
-t(
 	"a relayed round trip: the start admitted and ready, the person's update echoed after the service's own, the thread so far given, the audio both ways, the words in the pane, and the end settled once with only what was said",
 	async () => {
 		const fake = agent({

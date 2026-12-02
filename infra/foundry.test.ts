@@ -48,6 +48,7 @@ const ROLES: Record<string, string> = {
 	"ba92f5b4-2d11-453d-a403-e96b0029c9fe": "Storage Blob Data Contributor",
 	"b7e6dc6d-f1e8-4753-8033-0f276bb0955b": "Storage Blob Data Owner",
 	"2a2b9908-6ea1-4ae2-8e65-a410df84e7d1": "Storage Blob Data Reader",
+	"eed3b665-ab3a-47b6-8f48-c9382fb1dad6": "Foundry Agent Consumer",
 	"8ebe5a00-799e-43f5-93ac-243d3dce84a7": "Search Index Data Contributor",
 	"1407120a-92aa-4202-b7e9-c0e197c71c8f": "Search Index Data Reader",
 	"7ca78c08-252a-4471-8644-bb5ff32d4ba0": "Search Service Contributor",
@@ -137,10 +138,9 @@ for (const hardened of [false, true]) {
 
 function guardedDeployments(overrides: Record<string, unknown>) {
 	const d = deployment(overrides);
-	// The deployments' guardrail, and the one a toolbox screens a tool's results with.
-	const policies = ofType(d, RAI).map((p) => String(p.name).split("/").pop());
-	expect(policies.sort()).toEqual(["default-indirect", "tool-results"]);
-	const name = "default-indirect";
+	const policies = ofType(d, RAI);
+	expect(policies).toHaveLength(1);
+	const name = String(policies[0]?.name).split("/").pop();
 	const deployments = ofType(d, DEPLOYMENT);
 	for (const each of deployments)
 		expect(
@@ -221,31 +221,6 @@ it("the guardrail is DefaultV2 with indirect attacks blocked, and keeps every de
 	expect(policy.contentFilters.every((f) => f.enabled && f.blocking)).toBe(
 		true,
 	);
-});
-
-it("a second guardrail screens what a tool call returned, for the knowledge toolbox alone, made after the deployments", () => {
-	const models = nested(deployment(), "modelAccount");
-	const policy = models.resources.find(
-		(r) => r.type === RAI && String(r.name).endsWith("/tool-results"),
-	);
-	expect(
-		props<{ contentFilters: { name: string; source: string }[] }>(
-			policy,
-		).contentFilters.map((f) => `${f.name} ${f.source}`),
-	).toEqual([
-		"Jailbreak Prompt",
-		"Indirect Attack Prompt",
-		"Indirect Attack PostToolCall",
-	]);
-	expect(policy?.dependsOn).toContain("deployments");
-	expect(String(models.outputs.toolGuardrail)).toMatch(
-		/raiPolicies\/.+\/tool-results$/,
-	);
-	// No deployment and no agent version carries it.
-	for (const each of ofType(deployment(), DEPLOYMENT))
-		expect(props<{ raiPolicyName: string }>(each).raiPolicyName).not.toBe(
-			"tool-results",
-		);
 });
 
 it("agent versions name the guardrail by its resource id, which the service requires", () => {
@@ -591,11 +566,10 @@ it("with retrievalTool foundry the project gains the knowledge base's MCP endpoi
 	const envOf = (symbol: string, name: string) =>
 		JSON.stringify(nested(d, symbol)).includes(`"name":"${name}"`);
 	expect(envOf("backendApp", "FOUNDRY_KNOWLEDGE_CONNECTION")).toBe(true);
-	expect(envOf("backendApp", "FOUNDRY_TOOL_RAI_POLICY")).toBe(true);
 	expect(envOf("frontendApp", "AUTH_FOUNDRY_DELEGATION")).toBe(true);
 });
 
-it("a group named in foundryUsersGroupId holds Foundry User on the project and nothing else; unset, nobody who signs in holds a role", () => {
+it("a group named in foundryUsersGroupId may call the typed agent and holds nothing on the project; unset, nobody who signs in holds a role", async () => {
 	const GROUP = "99999999-8888-7777-6666-555555555555";
 	const groups = (overrides: Record<string, unknown>) =>
 		assignments(deployment(overrides)).filter(
@@ -606,8 +580,16 @@ it("a group named in foundryUsersGroupId holds Foundry User on the project and n
 	expect(held).toHaveLength(1);
 	expect(held[0]).toMatchObject({
 		holder: `unknown: ${GROUP}`,
-		role: "Foundry User",
+		role: "Foundry Agent Consumer",
 		module: "foundry",
 	});
-	expect(held[0]?.on).toContain("/projects/");
+	// At the one agent's scope, under the name the application gives its typed agent.
+	const product = await Bun.file(
+		`${import.meta.dir}/../apps/backend/src/product.ts`,
+	).text();
+	const agent = /const AGENT_ID = "([^"]+)"/.exec(product)?.[1];
+	expect(agent).toBeTruthy();
+	expect(held[0]?.on).toEndWith(
+		`/projects/agents/<reference(modelAccount).outputs.name.value>/agent/${agent}`,
+	);
 });

@@ -220,7 +220,7 @@ export const STEPS: Record<string, StepRunner> = {
 		const warnings = notes.map((note) => `; ${note}`).join("");
 		// Which search the versions just made carry: the backend's function, or the service's own tool.
 		const search = (await product.knowledgeBase?.())
-			? "; the knowledge base is the Agent Service's own tool on both agents, called as the signed-in person (retrieval.tool is foundry)"
+			? "; the knowledge base is the Agent Service's own tool on the typed agent, called as the signed-in person, and a live session searches through the backend (retrieval.tool is foundry)"
 			: "";
 		return `${store}; version ${versions.join(", ")} for ${typed.join(", ")}; voice ${spoken}; ${pruned} old version(s) pruned${threads}${search}${warnings}`;
 	},

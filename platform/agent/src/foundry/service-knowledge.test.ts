@@ -8,7 +8,7 @@ import {
 	type ServiceKnowledgeBase,
 } from "../index";
 import type { FoundryAgentHost } from "./host";
-import { FAKE_RAI_POLICY, type FakeFoundry } from "./testing/fake-foundry";
+import type { FakeFoundry } from "./testing/fake-foundry";
 import { foundryParityFactory } from "./testing/parity-factory";
 
 /**
@@ -22,13 +22,11 @@ import { foundryParityFactory } from "./testing/parity-factory";
 const SEARCH = "librarySearch";
 const STEPS = "steps";
 const VOICE_AGENT = "sample-voice";
-const TOOL_POLICY = FAKE_RAI_POLICY.replace("default-indirect", "tool-results");
 const BASE: ServiceKnowledgeBase = {
 	replaces: SEARCH,
 	serverUrl:
 		"https://svc.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
 	connection: "knowledge-base",
-	raiPolicy: TOOL_POLICY,
 };
 const MCP_TOOL = {
 	type: "mcp",
@@ -260,44 +258,31 @@ t(
 );
 
 t(
-	"the deploy's step makes the toolbox under the tool guardrail and both agents' versions for the route chosen, once however often it runs, and puts the backend's function back when switched",
+	"the deploy's step makes the typed agent's version for the route chosen and leaves the voice agent on the backend's function, once however often it runs, and puts the function back when switched",
 	async () => {
 		const own = await host.prime(["web", "live"]);
-		const voiceOwn = own.voice.cascade ?? "";
-		expect(namesOf(toolsOf(VOICE_AGENT, voiceOwn))).toEqual([
-			"showShelf",
-			SEARCH,
-			STEPS,
-		]);
-		expect(fake.state.toolboxes.size).toBe(0);
+		const spokenTools = ["showShelf", SEARCH, STEPS];
+		expect(namesOf(toolsOf(VOICE_AGENT, own.voice.cascade ?? ""))).toEqual(
+			spokenTools,
+		);
 
 		handedOver = BASE;
 		try {
 			const handed = await host.prime(["web", "live"]);
-			const boxes = fake.state.toolboxes.get("knowledge-base") ?? [];
-			expect(boxes).toHaveLength(1);
-			expect(boxes[0]).toMatchObject({
-				tools: [MCP_TOOL],
-				policies: { rai_config: { rai_policy_name: TOOL_POLICY } },
-			});
-			expect(JSON.stringify(boxes[0])).not.toContain("headers");
 			expect(namesOf(toolsOf("sample", handed.versions[0] ?? ""))).toEqual([
 				"showShelf",
 				"mcp",
 				STEPS,
 			]);
-			const spoken = toolsOf(VOICE_AGENT, handed.voice.cascade ?? "");
-			expect(namesOf(spoken)).toEqual(["showShelf", STEPS, "toolbox"]);
-			expect(spoken.at(-1)).toEqual({
-				type: "toolbox",
-				toolbox_name: "knowledge-base",
-				toolbox_version: "1",
-			});
+			// A live session's search stays the backend's: the same voice version, with its function.
+			expect(handed.voice).toEqual(own.voice);
+			expect(namesOf(toolsOf(VOICE_AGENT, handed.voice.cascade ?? ""))).toEqual(
+				spokenTools,
+			);
 			// Again, and from a host that remembers nothing: the same versions, nothing made twice.
 			const versions = () => [
 				fake.state.agents.get("sample")?.length,
 				fake.state.agents.get(VOICE_AGENT)?.length,
-				fake.state.toolboxes.get("knowledge-base")?.length,
 			];
 			const made = versions();
 			expect(await host.prime(["web", "live"])).toMatchObject({
@@ -321,67 +306,28 @@ t(
 );
 
 t(
-	"handed over, a live session is bound to the person's own token for its socket, or refused by name; on Voice Live alone the backend's search stays",
+	"handed over, a live session still searches through the backend's function, and asks for no token of the person's for the project",
 	async () => {
-		const request = (sessionId: string, foundryToken?: string) => ({
-			sessionId,
-			maxSessionSeconds: 3600,
-			tier: "base" as const,
-			locale: "en",
-			caller: { oid: me, groups: [], tier: "base" as const, foundryToken },
-		});
-		const bind = (id: string, token?: string) =>
-			host.liveVoiceBinding(me, `thread-${id}`, request(id, token));
-		const settle = (id: string) =>
-			host.settleLiveVoice(me, `thread-${id}`, { sessionId: id, spoken: [] });
-
-		const own = await bind("voice-own", tokenOf(me, HOUR));
-		if (own.kind !== "bound") throw new Error("not bound");
-		expect(own.binding).not.toHaveProperty("token");
-		expect(own.binding.tools.onServer(SEARCH)).toBe(true);
-		await settle("voice-own");
-
 		handedOver = BASE;
 		try {
-			const mine = tokenOf(me, HOUR);
-			const handed = await bind("voice-handed", mine);
-			if (handed.kind !== "bound") throw new Error("not bound");
-			expect(handed.binding.token).toBe(mine);
-			// The search is the service's: no call for it reaches the backend.
-			expect(handed.binding.tools.onServer(SEARCH)).toBe(false);
-			expect(handed.binding.tools.onServer(STEPS)).toBe(true);
-			expect(namesOf(toolsOf(VOICE_AGENT, handed.binding.version))).toEqual([
+			const bound = await host.liveVoiceBinding(me, "thread-voice", {
+				sessionId: "voice",
+				maxSessionSeconds: 3600,
+				tier: "base" as const,
+				locale: "en",
+				caller: { oid: me, groups: [], tier: "base" as const },
+			});
+			if (bound.kind !== "bound") throw new Error("not bound");
+			expect(bound.binding.tools.onServer(SEARCH)).toBe(true);
+			expect(namesOf(toolsOf(VOICE_AGENT, bound.binding.version))).toEqual([
 				"showShelf",
+				SEARCH,
 				STEPS,
-				"toolbox",
 			]);
-			await settle("voice-handed");
-
-			for (const [id, token, reason] of [
-				["voice-none", undefined, "foundry_token_missing"],
-				// A turn's worth of life is not a session's.
-				["voice-short", tokenOf(me, 10 * 60_000), "foundry_token_expired"],
-			] as const) {
-				expect(await bind(id, token), id).toEqual({
-					kind: "refused",
-					refusal: { code: "caller.refused", status: 403, reason },
-				});
-				// The thread is not left held by a session that never opened.
-				const after = await bind(id, mine);
-				expect(after.kind, id).toBe("bound");
-				await settle(id);
-			}
-
-			const undo = factory.editAgent({ voice: { runtime: "voiceLive" } });
-			try {
-				const direct = await bind("voice-direct");
-				if (direct.kind !== "bound") throw new Error("not bound");
-				expect(direct.binding).not.toHaveProperty("token");
-				expect(direct.binding.tools.onServer(SEARCH)).toBe(true);
-				await settle("voice-direct");
-			} finally {
-				undo();
-			}
+			await host.settleLiveVoice(me, "thread-voice", {
+				sessionId: "voice",
+				spoken: [],
+			});
 		} finally {
 			handedOver = null;
 		}

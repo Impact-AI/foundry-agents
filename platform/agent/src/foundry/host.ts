@@ -88,12 +88,11 @@ import {
 	type SaidMessage,
 	type TurnRequest,
 } from "../turn/input";
-import { runInTurnScope, type TurnScope } from "../turn/scope";
+import type { TurnScope } from "../turn/scope";
 import { type ManagedVoiceModel, managedVoiceModel } from "../voice-models";
 import { Warmer } from "../warmup";
 import {
 	type AgentKind,
-	ensureToolboxVersion,
 	hasStatus,
 	kindOptions,
 	projectClient,
@@ -101,9 +100,7 @@ import {
 import {
 	agentDefinition,
 	chatDeployment,
-	definitionHash,
 	functionTools,
-	knowledgeBaseTool,
 	PERSONALIZATION_INPUT,
 	type PromptAgentDefinition,
 	type RealtimeDeployment,
@@ -113,7 +110,6 @@ import { eraseResource } from "./erase";
 import { boundHistory, HistoryItemTooLarge, removeHistoryOf } from "./history";
 import { openThread } from "./open-thread";
 import {
-	LIVE_TOKEN_LIFE_MS,
 	type PersonTokenRefusal,
 	personToken,
 	TURN_TOKEN_LIFE_MS,
@@ -206,14 +202,10 @@ const TITLE_SWEEP_MS = 2_000;
 /** A thread is named near its start: the newest items it is named from. */
 const TITLE_ITEMS_READ = 40;
 
-/** A live session's tools: the backend's it answers, and the knowledge base when the service asks it itself. */
+/** A live session's tools: the backend's it answers. */
 interface SessionTools {
 	serverTools: ProductTools;
-	knowledgeBase: ServiceKnowledgeBase | null;
 }
-
-/** The toolbox a voice agent takes the knowledge base's tool through. */
-const KNOWLEDGE_TOOLBOX = "knowledge-base";
 
 /** How long a stop waits for the turns it ended: with the queues' own bound, inside what a shutdown leaves its closes. */
 const STOP_WAIT_MS = 5_000;
@@ -280,8 +272,6 @@ export class FoundryAgentHost implements AgentHost {
 	private readonly running = new Set<RunningEntry>();
 	/** The same end, for a turn another replica is streaming. */
 	private readonly ends: ThreadEnds;
-	/** The knowledge toolbox's versions this replica has found or made, by definition. */
-	private readonly toolboxes = new Map<string, Promise<string>>();
 
 	constructor(readonly product: AgentProduct) {
 		this.controls = new Set(product.clientTools.map((t) => t.name));
@@ -493,30 +483,6 @@ export class FoundryAgentHost implements AgentHost {
 			),
 			...skillTools(fittingSkills(skills, turn, skillsEnabled)),
 		};
-	}
-
-	/**
-	 * The version of the toolbox that holds the knowledge base's tool for a
-	 * voice agent, under the guardrail that screens its results: found or
-	 * made once per definition and remembered by this replica.
-	 */
-	private async knowledgeToolbox(
-		base: ServiceKnowledgeBase,
-	): Promise<{ name: string; version: string }> {
-		const tools = [knowledgeBaseTool(base)];
-		const hash = definitionHash({ tools, policy: base.raiPolicy ?? null });
-		let version = this.toolboxes.get(hash);
-		if (!version) {
-			version = ensureToolboxVersion(
-				KNOWLEDGE_TOOLBOX,
-				tools,
-				base.raiPolicy,
-				hash,
-			);
-			this.toolboxes.set(hash, version);
-			version.catch(() => this.toolboxes.delete(hash));
-		}
-		return { name: KNOWLEDGE_TOOLBOX, version: await version };
 	}
 
 	/** The version's definition for a turn of this shape. */
@@ -1129,11 +1095,10 @@ export class FoundryAgentHost implements AgentHost {
 		return composeTurnPrompt(this.product, this.prompt, scope, {
 			channel: "spoken",
 			withheld: accountable ? [] : [WEB_SEARCH],
-			// Voice Live on its own has no agent to carry the service's tool: there the backend's search stays.
-			handedOver:
-				(await agentSettings()).voice.runtime === "voiceLive"
-					? null
-					: await this.product.knowledgeBase?.(),
+			// A live session's search is the backend's own, whoever runs a typed turn's:
+			// the service lists a tool of its own to a live session only for a caller
+			// who may write agents, which no person holds (observed behavior).
+			handedOver: null,
 		});
 	}
 
@@ -1151,7 +1116,6 @@ export class FoundryAgentHost implements AgentHost {
 					webSearch: prompt.turn.enabledTools.includes(WEB_SEARCH),
 				}),
 			},
-			knowledgeBase: prompt.handedOver,
 		};
 	}
 
@@ -1204,7 +1168,7 @@ export class FoundryAgentHost implements AgentHost {
 	/** The definition a voice version of `shape` is made of, and the audio documents it read: saved as a version on a voice agent, sent as the session's update on Voice Live. */
 	private async voiceDefinition(
 		prompt: TurnPrompt,
-		{ serverTools, knowledgeBase }: SessionTools,
+		{ serverTools }: SessionTools,
 		shape: Parameters<FoundryAgentHost["ensureVoiceVersion"]>[2],
 	): Promise<{ definition: VoiceAgentDefinition; audio: VoiceAudio }> {
 		const voice = this.voice();
@@ -1213,11 +1177,10 @@ export class FoundryAgentHost implements AgentHost {
 			throw new Error(
 				"speech-to-speech needs a realtime deployment or a managed model",
 			);
-		const [settings, audio, tools, toolbox, model] = await Promise.all([
+		const [settings, audio, tools, model] = await Promise.all([
 			agentSettings(),
 			voice.audio(),
 			functionTools(this.product.clientTools, serverTools),
-			knowledgeBase ? this.knowledgeToolbox(knowledgeBase) : undefined,
 			managed
 				? managed.name
 				: realtime
@@ -1235,7 +1198,6 @@ export class FoundryAgentHost implements AgentHost {
 			voiceName: shape.voice ?? audio.voices.base,
 			raiPolicy: envString("FOUNDRY_RAI_POLICY"),
 			interim: shape.interim,
-			...(toolbox ? { toolbox } : {}),
 			...(shape.heard ? { heard: shape.heard } : {}),
 		});
 		return { definition, audio };
@@ -1270,22 +1232,10 @@ export class FoundryAgentHost implements AgentHost {
 	 */
 	private liveTools(
 		scope: TurnScope,
-		{ serverTools, knowledgeBase }: SessionTools,
+		{ serverTools }: SessionTools,
 		sessionId: string,
 	): LiveVoiceTools {
-		const sources = knowledgeBase?.sources;
 		return {
-			...(sources
-				? {
-						found: async (output) => {
-							try {
-								return await runInTurnScope(scope, () => sources(output));
-							} catch {
-								return [];
-							}
-						},
-					}
-				: {}),
 			inBrowser: (name) => this.controls.has(name),
 			onServer: (name) => Object.hasOwn(serverTools, name),
 			run: async (name, args) => {
@@ -1370,17 +1320,6 @@ export class FoundryAgentHost implements AgentHost {
 			};
 			const prompt = await this.liveTurnPrompt(scope);
 			const tools = await this.voiceTools(prompt);
-			// The service searches as whoever opens the socket: the session is the person's, or it is refused.
-			const asPerson = tools.knowledgeBase
-				? personToken(
-						caller,
-						Math.min(LIVE_TOKEN_LIFE_MS, request.maxSessionSeconds * 1000),
-					)
-				: null;
-			if (asPerson && "refusal" in asPerson) {
-				await releaseClaim(hold, request.sessionId);
-				return liveRefused(personTokenRefused(asPerson.refusal).refusal);
-			}
 			// The person's tier picks the engine — or a voice tester's tuning does — and with it the version the client asks for.
 			const documents = await voice.audio();
 			const effective = effectiveVoice(
@@ -1437,7 +1376,6 @@ export class FoundryAgentHost implements AgentHost {
 						: {}),
 				});
 			const common = {
-				...(asPerson ? { token: asPerson.token } : {}),
 				maxSteps: settings.foundry.maxSteps,
 				tools: this.liveTools(scope, tools, request.sessionId),
 				history,
@@ -1747,7 +1685,7 @@ function callerRefused(refusal: CallerRefusal): {
 }
 
 /**
- * A turn or a session whose search the service runs, with no token of the
+ * A turn whose search the service runs, with no token of the
  * person's to ask it as: refused by name, 403, before a model is asked
  * anything. Never answered as the backend's identity instead.
  */

@@ -184,13 +184,6 @@ export interface LiveVoiceBinding {
 	 * runtime and the model, for the usage lines).
 	 */
 	runtime?: { kind: "voiceLive"; model: string };
-	/**
-	 * The person's own bearer for the project, when the session's knowledge
-	 * search is the service's tool: the socket is opened with it, so every
-	 * search the session makes is this person's. Absent: the backend's
-	 * identity opens the socket.
-	 */
-	token?: string;
 	/** How the session's calls are answered: the person's tools on the backend, their controls in their browser. */
 	tools: LiveVoiceTools;
 	/**
@@ -239,8 +232,6 @@ export interface LiveVoiceTools {
 		name: string,
 		args: string,
 	): Promise<{ output: string; sources: DocumentSource[] }>;
-	/** The library documents a result of the service's own knowledge-base tool handed the model, when the session's version carries that tool: the session reports each such result as it arrives. Never throws. */
-	found?(output: string): Promise<DocumentSource[]>;
 }
 
 /**

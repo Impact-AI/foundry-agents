@@ -317,8 +317,8 @@ Who runs the agents' search is the `knowledge` document's `retrieval.tool`
 `foundry` the product hands the knowledge base to the host
 (`serviceKnowledgeBase`, `src/product/tools/knowledge-search.ts`), the gate
 reads the person's token for the Foundry project from its own forwarded
-header (`foundryTokenOf`), and `callerIdentity` carries it to the turn or
-the live session, which is asked of the Agent Service as that person. The
+header (`foundryTokenOf`), and `callerIdentity` carries it to the typed
+turn, which is asked of the Agent Service as that person. The
 same file refuses the setting at start and in the job unless sign-in is
 Entra, Search enforces the readers and the project has the tool's
 connection (`serviceToolRefusal`).

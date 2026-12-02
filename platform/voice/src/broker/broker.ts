@@ -619,10 +619,7 @@ export class VoiceBroker {
 			return openSession({
 				target,
 				connect: {
-					// The person's own bearer where the binding carries one: the service then searches as them.
-					token: binding.token
-						? async () => binding.token as string
-						: this.deps.token,
+					token: this.deps.token,
 					timeoutMs: live.connectTimeoutMs,
 					observe: owner.observe,
 				},

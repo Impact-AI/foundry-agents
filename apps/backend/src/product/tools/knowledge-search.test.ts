@@ -231,7 +231,6 @@ test("the knowledge base is handed to the Agent Service only on retrieval.tool f
 		});
 		return scopedEnv({
 			FOUNDRY_KNOWLEDGE_CONNECTION: connection,
-			FOUNDRY_TOOL_RAI_POLICY: "/subscriptions/s/raiPolicies/tool-results",
 		});
 	};
 	resetSearchClients();
@@ -254,7 +253,6 @@ test("the knowledge base is handed to the Agent Service only on retrieval.tool f
 			serverUrl:
 				"https://search.test/knowledgebases/chunks-kb/mcp?api-version=2026-10-01",
 			connection: "knowledge-base",
-			raiPolicy: "/subscriptions/s/raiPolicies/tool-results",
 		});
 		// The backend's search by default, and wherever the hand-over cannot be served.
 		for (const [access, tool, connection] of [

@@ -429,37 +429,3 @@ test("a managed model is sent an effort only from its own list, on either engine
 		sessionReasoning("cascade", settings, undefined, model("gpt-5-mini")),
 	).toBeNull();
 });
-
-test("a voice agent's version takes the knowledge base through a toolbox version, beside its functions, with no header and no input for a token", () => {
-	const version = (toolbox?: { name: string; version: string }) =>
-		voiceAgentDefinition({
-			fixed: "Decline.",
-			tools: [
-				{
-					type: "function",
-					name: "steps",
-					description: "Take one more step.",
-					parameters: { type: "object", properties: {} },
-					strict: false,
-				},
-			],
-			languages: { codes: ["en"] },
-			engine: "cascade",
-			model: "chat",
-			settings: DEFAULT_AGENT_SETTINGS.voice,
-			voiceName: "base-voice",
-			...(toolbox ? { toolbox } : {}),
-		});
-	const handed = version({ name: "knowledge-base", version: "3" });
-	expect(handed.tools.at(-1)).toEqual({
-		type: "toolbox",
-		toolbox_name: "knowledge-base",
-		toolbox_version: "3",
-	});
-	expect(handed.tools.map((t) => t.type)).toEqual(["function", "toolbox"]);
-	expect(JSON.stringify(handed)).not.toContain("authorization");
-	expect(Object.keys(handed.structured_inputs).sort()).toEqual(
-		Object.keys(version().structured_inputs).sort(),
-	);
-	expect(version().tools.map((t) => t.type)).toEqual(["function"]);
-});

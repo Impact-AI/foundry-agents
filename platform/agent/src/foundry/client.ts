@@ -1,10 +1,6 @@
 import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import {
-	type AgentDefinitionUnion,
-	AIProjectClient,
-	type ToolboxToolUnion,
-} from "@azure/ai-projects";
+import { type AgentDefinitionUnion, AIProjectClient } from "@azure/ai-projects";
 import {
 	createHttpHeaders,
 	type HttpClient,
@@ -341,42 +337,6 @@ export async function createAgentVersion(
 		{
 			metadata,
 			...(definition.kind === "voice" ? { foundryFeatures: VOICE_AGENTS } : {}),
-		},
-	);
-	return created.version;
-}
-
-/**
- * The version of a toolbox that holds exactly `tools` under `policy`, made
- * when there is none: found by the hash in its metadata, as an agent's
- * version is, so a deploy and every replica name the same one. A toolbox's
- * versions are immutable, and a second version of one definition is
- * harmless.
- */
-export async function ensureToolboxVersion(
-	name: string,
-	tools: readonly object[],
-	policy: string | undefined,
-	hash: string,
-): Promise<string> {
-	const toolboxes = projectClient().toolboxes;
-	try {
-		for await (const version of toolboxes.listVersions(name, {
-			order: "desc",
-		}))
-			if (version.metadata?.hash === hash) return version.version;
-	} catch (err) {
-		// No toolbox of that name yet: the first version makes it.
-		if (!hasStatus(err, 404)) throw err;
-	}
-	const created = await toolboxes.createVersion(
-		name,
-		tools as unknown as ToolboxToolUnion[],
-		{
-			metadata: { hash },
-			...(policy
-				? { policies: { rai_config: { rai_policy_name: policy } } }
-				: {}),
 		},
 	);
 	return created.version;

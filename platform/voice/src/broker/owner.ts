@@ -346,22 +346,6 @@ export class SessionOwner {
 				if (event.item.type === "message" && event.item.role === "assistant")
 					this.placed.add(event.item.id);
 				break;
-			case "response.output_item.done": {
-				// A search the service ran itself: what it found is this turn's, and the words of the response that ran it come before it.
-				const { found } = this.session.binding.tools;
-				const output = (event.item as { output?: unknown }).output;
-				if (
-					found &&
-					event.item.type === "mcp_call" &&
-					typeof output === "string"
-				) {
-					this.retrieving.add(event.response_id);
-					void found(output).then((sources) => {
-						this.retrieved = uniqueSources(this.retrieved, sources);
-					});
-				}
-				break;
-			}
 			case "response.created":
 				this.withdrawRetry();
 				this.renewSoon();

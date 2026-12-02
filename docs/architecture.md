@@ -337,7 +337,7 @@ Two system identities hold roles too, and neither is a person's:
   - Cognitive Services OpenAI User on the Foundry account, through which the memory store calls `small` and `embedding`. It is granted whichever store `memory.store` names, so changing the setting never needs a provision.
 - **AI Search's**, its indexer's: Storage Blob Data Reader, and Cognitive Services User on the Foundry account.
 
-People who sign in hold no Azure role at all: every Azure call is made by one of these identities, and who a person is decides only what is asked for. The one exception is opt-in: with `retrieval.tool` at `foundry` the Agent Service is called as the person, who then holds Foundry User on the project through the group named in `FOUNDRY_USERS_GROUP_ID` ([security](security.md#the-agent-service-as-the-searcher)).
+People who sign in hold no Azure role at all: every Azure call is made by one of these identities, and who a person is decides only what is asked for. The one exception is opt-in: with `retrieval.tool` at `foundry` the Agent Service is called as the person for a typed turn, who then holds Foundry Agent Consumer on the typed agent, and no role on the project, through the group named in `FOUNDRY_USERS_GROUP_ID` ([security](security.md#the-agent-service-as-the-searcher)).
 
 Why the split:
 

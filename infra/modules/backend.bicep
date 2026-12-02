@@ -18,7 +18,7 @@ param settingsEndpoint string
 @description('The Cosmos DB account endpoint and the database on it that holds the accounts, the persona and the thread index.')
 param cosmos { endpoint: string, database: string }
 @description('The Foundry project the agent runs in, the guardrail its versions carry, the one a toolbox screens a tool\'s results with, and the connection the knowledge base\'s tool runs under (empty: none was made).')
-param foundry { endpoint: string, raiPolicy: string, toolRaiPolicy: string, knowledgeConnection: string }
+param foundry { endpoint: string, raiPolicy: string, knowledgeConnection: string }
 @description('The container every library is uploaded to: the job describes and indexes it, the backend reads its pictures and its text documents.')
 param libraryContainer string
 @description('The container the deployment\'s logo is read from, apart from the library.')
@@ -99,7 +99,6 @@ var env = [
   { name: 'FOUNDRY_PROJECT_ENDPOINT', value: foundry.endpoint }
   { name: 'FOUNDRY_RAI_POLICY', value: foundry.raiPolicy }
   { name: 'FOUNDRY_KNOWLEDGE_CONNECTION', value: foundry.knowledgeConnection }
-  { name: 'FOUNDRY_TOOL_RAI_POLICY', value: foundry.toolRaiPolicy }
   { name: 'FOUNDRY_MEMORY_STORE', value: '' }
   { name: 'FOUNDRY_REQUEST_DEADLINE_MS', value: '' }
   { name: 'AZURE_OPENAI_RESOURCE_NAME', value: modelsResourceName }

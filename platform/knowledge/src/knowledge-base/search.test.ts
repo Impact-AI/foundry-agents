@@ -472,20 +472,6 @@ test("the documents behind the base's own tool result are read from each passage
 		{ documentId: "doc-b", title: "Shift plan" },
 	];
 	expect(toolResultDocuments(output)).toEqual(expected);
-	// A live session's result: a bare list, each passage under its document's title and no id.
-	expect(
-		toolResultDocuments(
-			JSON.stringify([
-				{ ref_id: 0, title: "Depot checklist", content: "Arrive early." },
-				{ ref_id: 1, title: "Depot checklist", content: "Lock up." },
-				{ ref_id: 2, title: "Shift plan", content: "Mondays." },
-				{ ref_id: 3, content: "No title." },
-			]),
-		),
-	).toEqual([
-		{ documentId: null, title: "Depot checklist" },
-		{ documentId: null, title: "Shift plan" },
-	]);
-	for (const other of ["not json", "{}", '{"documents":"x"}', null, 3])
+	for (const other of ["not json", "{}", '{"documents":"x"}', "[]", null, 3])
 		expect(toolResultDocuments(other)).toEqual([]);
 });

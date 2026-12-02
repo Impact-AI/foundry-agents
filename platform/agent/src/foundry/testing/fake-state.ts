@@ -83,8 +83,6 @@ export interface FakeState {
 	versionSeq: Map<string, number>;
 	/** How many of each agent's newest versions its listing leaves out, as the service's listing trails a version just made. A read by number sees them. */
 	listingLag: number;
-	/** Each toolbox's versions, oldest first: immutable, a new one for every change. */
-	toolboxes: Map<string, Record<string, unknown>[]>;
 	stores: Map<string, Record<string, unknown>>;
 	memories: Map<string, MemoryRecord>;
 	updates: Map<string, UpdateRecord>;
@@ -116,7 +114,6 @@ export function newState(): FakeState {
 		agents: new Map(),
 		versionSeq: new Map(),
 		listingLag: 0,
-		toolboxes: new Map(),
 		stores: new Map(),
 		memories: new Map(),
 		updates: new Map(),

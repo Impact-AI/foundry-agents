@@ -44,10 +44,7 @@ export function requireVoiceOptIn(headers: Headers): void {
 		);
 }
 
-export function checkedVoiceDefinition(
-	value: Body,
-	state?: Pick<FakeState, "toolboxes">,
-): Body {
+export function checkedVoiceDefinition(value: Body): Body {
 	text(value, "model");
 	if (value.model_type !== "managed" && value.model_type !== "self_deployed")
 		throw new HttpError(
@@ -82,17 +79,10 @@ export function checkedVoiceDefinition(
 	if (!Array.isArray(tools))
 		throw new HttpError(400, "definition.tools is a list");
 	for (const tool of tools as Body[]) {
-		// A toolbox of the project's, at a version it holds: how a voice agent takes a tool the service runs.
-		if (tool.type === "toolbox") {
-			const held = state?.toolboxes.get(text(tool, "toolbox_name"));
-			if (!held?.some((v) => v.version === text(tool, "toolbox_version")))
-				throw new HttpError(400, "the toolbox version does not exist");
-			continue;
-		}
 		if (tool.type !== "function")
 			throw new HttpError(
 				400,
-				"a voice agent's tools here are functions and a toolbox",
+				"every tool of a voice agent here is a function",
 			);
 		text(tool, "name");
 		if (

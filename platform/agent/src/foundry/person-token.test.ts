@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-	LIVE_TOKEN_LIFE_MS,
-	personToken,
-	TURN_TOKEN_LIFE_MS,
-} from "./person-token";
+import { personToken, TURN_TOKEN_LIFE_MS } from "./person-token";
 
 /** A token as the identity provider shapes one, unsigned: only what it says of itself is read here. */
 function tokenOf(oid: string, lifeMs: number): string {
@@ -45,14 +41,10 @@ test("the person's token is used only when it names the verified caller and has 
 	expect(personToken(caller(short), TURN_TOKEN_LIFE_MS)).toEqual({
 		token: short,
 	});
-	expect(personToken(caller(short), LIVE_TOKEN_LIFE_MS)).toEqual({
-		refusal: "foundry_token_expired",
-	});
 	expect(
 		personToken(caller(tokenOf("oid-1", 30_000)), TURN_TOKEN_LIFE_MS),
 	).toEqual({ refusal: "foundry_token_expired" });
 	expect(
 		personToken(caller(tokenOf("oid-1", -HOUR)), TURN_TOKEN_LIFE_MS),
 	).toEqual({ refusal: "foundry_token_expired" });
-	expect(LIVE_TOKEN_LIFE_MS).toBe(50 * 60_000);
 });

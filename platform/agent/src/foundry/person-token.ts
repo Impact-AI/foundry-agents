@@ -1,7 +1,7 @@
 import type { CallerIdentity } from "../turn/scope";
 
 /**
- * The person's own bearer for the project, for a turn or a live session
+ * The person's own bearer for the project, for a turn
  * whose knowledge search the Agent Service runs: the service searches as
  * whoever called it, so the call has to be the person's. The backend's
  * identity is never used in its place: the service would answer such a
@@ -17,20 +17,11 @@ import type { CallerIdentity } from "../turn/scope";
 export type PersonTokenRefusal =
 	/** The request carries no token of this person's for the project. */
 	| "foundry_token_missing"
-	/** The token ends before the turn or the session could. */
+	/** The token ends before the turn could. */
 	| "foundry_token_expired";
 
 /** A typed turn's token has at least this left: a request sent with it could otherwise outlive it. */
 export const TURN_TOKEN_LIFE_MS = 60_000;
-
-/**
- * A live session's has this, or the session's own length when that is
- * shorter: the socket is opened once and the service searches on that
- * token for as long as the session lasts. The web app asks the identity
- * provider for one with 55 minutes left, of the hour to hour and a half a
- * token lives; the rest is the way here.
- */
-export const LIVE_TOKEN_LIFE_MS = 50 * 60_000;
 
 export function personToken(
 	caller: CallerIdentity | null,
