@@ -26,6 +26,9 @@ export function wasBlocked(error: unknown): boolean {
 
 export function readTurnRefusal(error: unknown): TurnRefusal | null {
 	if (typeof error !== "object" || error === null) return null;
+	// The run began and the Agent Service refused the person: sending again changes nothing.
+	if ((error as { code?: unknown }).code === "turn.forbidden")
+		return { code: "assistant_forbidden", retryAfter: 0 };
 	const failed = error as {
 		status?: unknown;
 		payload?: unknown;

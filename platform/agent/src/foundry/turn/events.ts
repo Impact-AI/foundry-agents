@@ -10,6 +10,7 @@ import {
 	citationMarkerFilter,
 	withoutCitationMarkers,
 } from "../../turn/citation-markers";
+import { hasStatus } from "../client";
 import type { InputItem } from "./input";
 
 /**
@@ -71,14 +72,26 @@ export interface ReadOptions {
 	cited?: CitedSource[];
 	/** The caller's own stop: a stream it ends is not a failure of the service's. */
 	signal?: AbortSignal;
+	/** The response is asked as the person: a 403 is the service refusing them, not a failure. */
+	asPerson?: boolean;
 	emit(event: TurnEvent): void;
 }
 
-/** The turn's end when the service refused it: blocked when its content filter said so, failed otherwise. */
+/**
+ * The turn's end when the service refused it: blocked when its content
+ * filter said so, forbidden when it was asked as a person and answered 403
+ * (the person holds no role that lets them call the agent), failed otherwise.
+ */
 export function failureEvent(
 	error: unknown,
 	reason: string,
+	asPerson = false,
 ): Extract<TurnEvent, { type: "error" }> {
+	if (asPerson && hasStatus(error, 403)) {
+		problems.report("agent.turn.person_forbidden", { status: 403 });
+		console.warn("[agent] the service refused the person a turn was asked as");
+		return { type: "error", code: "turn.forbidden" };
+	}
 	const filtered = contentFilterRefusal(error);
 	if (filtered) {
 		problems.report("agent.turn.blocked", { reason: "content_filter" });
@@ -368,7 +381,7 @@ export async function readResponse(
 			kind: "failed",
 			event: options.signal?.aborted
 				? stoppedEvent()
-				: failureEvent(err, "stream"),
+				: failureEvent(err, "stream", options.asPerson),
 		};
 	}
 	const held = markers.flush();

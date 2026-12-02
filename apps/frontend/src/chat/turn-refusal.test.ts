@@ -43,3 +43,12 @@ test("a typed turn refused while the voice channel still holds the thread is nam
 		retryAfter: 60,
 	});
 });
+
+test("a run the Agent Service refused the person is named as no access, not reported as an answer cut off", () => {
+	expect(readTurnRefusal(runError("turn.forbidden"))).toEqual({
+		code: "assistant_forbidden",
+		retryAfter: 0,
+	});
+	expect(wasBlocked(runError("turn.forbidden"))).toBe(false);
+	expect(readTurnRefusal(runError("turn.failed"))).toBeNull();
+});

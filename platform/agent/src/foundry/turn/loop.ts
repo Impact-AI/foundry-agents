@@ -248,10 +248,10 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		const startedAt = performance.now();
 		firstContentAt = null;
 		// Never throws: a stream that breaks is a response that failed.
-		const response = await readResponse(
-			stepEvents(ctx, input, wordsOnly),
-			read,
-		);
+		const response = await readResponse(stepEvents(ctx, input, wordsOnly), {
+			...read,
+			asPerson: !!ctx.asPerson,
+		});
 		if (response.responseId) responseIds.push(response.responseId);
 		written.push(...response.items);
 		if (response.usage)

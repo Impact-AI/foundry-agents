@@ -195,7 +195,8 @@ Errors cross the boundary as `{ code }` with the status; metered refusals use
 **The run route.** The events of `POST /agent/run` are the reasoning, the
 text, the tool calls and the results of the backend's own tools, the pages
 cited, then `RUN_FINISHED`. A failed turn ends with `RUN_ERROR` carrying
-`turn.failed` or `turn.blocked` (the content filter) and no cause. The memory
+`turn.failed`, `turn.blocked` (the content filter) or `turn.forbidden` (the
+Agent Service refused the person the turn was asked as) and no cause. The memory
 scope is the caller's account id.
 
 - A body that is not a run this route accepts is `400 { code: "turn.invalid" }`.

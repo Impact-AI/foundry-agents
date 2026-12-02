@@ -24,6 +24,7 @@ export const ERROR_CODES = [
 	"settings_refused",
 	"account_deactivated",
 	"foundry_token_missing",
+	"assistant_forbidden",
 	"erase_incomplete",
 	"unsupported_type",
 	"unavailable",

@@ -144,6 +144,12 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* A request whose scopes name two resources is refused; a refresh token is redeemed for another resource only where consent for it already exists.
 - *What Agent on Azure does:* With both switches on, the sign-in names Azure AI Search and the Foundry permission rests on admin consent for the tenant, which the provision's hooks ask for. Without it nobody is issued a token for the project, and every turn on the service's route is refused ([deployment](deployment.md#letting-the-agent-service-search-as-the-person)).
 
+**A new group membership counts from the person's next token.** A token names the groups its holder was in when it was issued. A person added to a group is seen as a member, by Azure AI Search's readers filter and by a role assigned to the group, only once they hold a token issued after the change.
+
+- *Whose:* The identity provider and the services that read its tokens, as observed.
+- *Evidence:* A role held through a group began to apply some minutes after the membership was made, and a document open to the group stayed absent from the person's results for the rest of the session they were already signed in to.
+- *What Agent on Azure does:* Nothing in the template shortens this. After a change of membership the person signs out and in again; until then a typed turn may be refused (`turn.forbidden`) and a search returns what the earlier token could read.
+
 **A socket opened as a person keeps searching as them past its token's end.** A live session's socket carries its bearer once, at its opening.
 
 - *Whose:* The service, as observed.

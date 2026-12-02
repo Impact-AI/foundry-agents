@@ -75,8 +75,9 @@ describes them.
     reply drew on: of the documents a product tool's result named, the ones the
     reply's text names by title, or all of them when it names none
     (`turn/named-sources.ts`). A turn ends with a `finish` or an `error`:
-    `turn.failed`, or `turn.blocked` when the content filter refused, with its
-    category logged and never sent.
+    `turn.failed`, `turn.blocked` when the content filter refused, with its
+    category logged and never sent, or `turn.forbidden` when the service
+    answered 403 to a response asked as the person.
   - `parity` is the acceptance suite every implementation passes.
   - Nothing the contract, the two stores' interfaces (`memory/interface.ts`,
     `history/interface.ts`) or the turn's shared rules and item types

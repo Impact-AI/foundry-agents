@@ -533,6 +533,7 @@
 		"settings_refused": "El servicio de voz ha rechazado los ajustes de audio de esta sesión — vuelve a abrir el canal y, si cambiaste el ajuste de voz, prueba otra supresión de ruido.",
 		"account_deactivated": "Esta cuenta ha sido desactivada.",
 		"foundry_token_missing": "El asistente no pudo actuar en tu nombre: tu inicio de sesión no incluye el permiso necesario, o ha caducado. Cierra la sesión y vuelve a iniciarla.",
+		"assistant_forbidden": "Tu cuenta no tiene acceso al asistente. Pide acceso a tu administrador.",
 		"erase_incomplete": "No se pudo eliminar todo. Vuelve a intentarlo para repetir los pasos pendientes. Contacta con la organización que gestiona la aplicación si la eliminación sigue fallando.",
 		"unsupported_type": "Ese tipo de archivo no se puede mostrar aquí.",
 		"unavailable": "El servicio no está disponible ahora mismo. Inténtalo de nuevo en breve.",

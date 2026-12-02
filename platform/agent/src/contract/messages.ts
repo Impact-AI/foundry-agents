@@ -80,10 +80,11 @@ export type TurnEvent =
 	| { type: "finish"; reason: string; usage: TurnUsage }
 	/**
 	 * The turn ended without an answer: `turn.blocked` when the content
-	 * filter refused it, `turn.failed` for anything else. The filter's
+	 * filter refused it, `turn.forbidden` when the service refused the
+	 * person it was asked as, `turn.failed` for anything else. The filter's
 	 * category and every other cause stay on the server.
 	 */
-	| { type: "error"; code: "turn.failed" | "turn.blocked" };
+	| { type: "error"; code: "turn.failed" | "turn.blocked" | "turn.forbidden" };
 
 /** A stored message, as a thread is read back. */
 export interface ThreadMessage {

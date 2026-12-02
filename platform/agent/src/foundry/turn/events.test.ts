@@ -286,3 +286,36 @@ test("the knowledge base's tool, run by the service, is carried to the next requ
 		},
 	]);
 });
+
+test("a response asked as a person and answered 403 ends the turn forbidden, under its own code; the same answer to the backend's identity is a failed turn", async () => {
+	const refused = Object.assign(new Error("403 PermissionDenied"), {
+		status: 403,
+	});
+	const reported = spyOn(problems, "report");
+	try {
+		const emitted: TurnEvent[] = [];
+		const asPerson = await readResponse(stream([], refused), {
+			emit: (e) => emitted.push(e),
+			runsOn: () => "server",
+			asPerson: true,
+		});
+		expect(asPerson.end).toEqual({
+			kind: "failed",
+			event: { type: "error", code: "turn.forbidden" },
+		});
+		expect(reported.mock.calls).toEqual([
+			["agent.turn.person_forbidden", { status: 403 }],
+		]);
+		reported.mockClear();
+		const asBackend = await read([], refused);
+		expect(asBackend.result.end).toEqual({
+			kind: "failed",
+			event: { type: "error", code: "turn.failed" },
+		});
+		expect(reported.mock.calls).toEqual([
+			["agent.turn.failed", { reason: "stream" }],
+		]);
+	} finally {
+		reported.mockRestore();
+	}
+});

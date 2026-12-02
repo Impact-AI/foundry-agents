@@ -537,6 +537,7 @@
 		"settings_refused": "Il servizio vocale ha rifiutato le impostazioni audio di questa sessione — riapri il canale e, se hai cambiato la regolazione della voce, prova un'altra riduzione del rumore.",
 		"account_deactivated": "Questo account è stato disattivato.",
 		"foundry_token_missing": "L’assistente non ha potuto agire a tuo nome: il tuo accesso non include l’autorizzazione necessaria, oppure è scaduta. Esci e accedi di nuovo.",
+		"assistant_forbidden": "Il tuo account non ha accesso all’assistente. Chiedi l’accesso al tuo amministratore.",
 		"erase_incomplete": "Non è stato possibile eliminare tutto. Riprova per ripetere i passaggi rimanenti. Contatta l’organizzazione che gestisce l’app se l’eliminazione continua a non riuscire.",
 		"unsupported_type": "Questo tipo di file non può essere mostrato qui.",
 		"unavailable": "Il servizio non è disponibile in questo momento. Riprova tra poco.",

@@ -156,7 +156,9 @@ forwarded properties. The backend accepts no request id there and refuses a run
 that carries one, so the agent removes that one mark and passes on anything
 else a browser put there, to be refused. A run the backend refuses before it
 starts arrives as its status and code. A run that ends with `turn.blocked`
-(the content filter) says only that the assistant cannot help with it.
+(the content filter) says only that the assistant cannot help with it, and one
+that ends with `turn.forbidden` says the account has no access to the assistant
+and to ask the administrator, not to send the message again.
 
 ## Layout
 

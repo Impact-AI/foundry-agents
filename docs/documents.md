@@ -52,7 +52,7 @@ Collect your badge at reception…
 
 - **Which documents get a chip.** Of the documents retrieved, the ones whose title the reply's text names, matched case-insensitively and reading past Markdown emphasis. The persona asks the assistant to name the document it drew on in plain words. When the reply names none, all of them get a chip, so a reply that drew on the library never has an empty row.
 - **What a chip says.** It says which documents the reply named or was handed. Nothing checks each claim in the reply against them.
-- **When they are decided.** Once, as the turn ends, on both engines. In a live session they go under the answer the voice spoke, from what the session's calls retrieved since the person last spoke, drawn under that line of the voice panel's transcript.
+- **When they are decided.** Once, as the turn ends, on both engines. In a live session they go under the answer the voice spoke, from what the session's calls retrieved since the person last spoke, drawn under that line of the voice panel's transcript; when the voice answers in several responses, a document goes under the first whose words, with those before it, name it.
 - **How the candidates are found** differs by engine. On the hybrid engine the `knowledgeSearch` tool names the documents its result handed the model. On the knowledge base the backend reads the `knowledge_base_retrieve` call's own output, where each reference names its chunk by the index's document URL. It resolves the keys under the caller's readers clause and the served filter (`documentsByChunk`). A `url_citation` annotation from the service takes the same path; it is also read, but is not always there.
 - **Web pages.** A web page the assistant cited is not a chip: a source is always a library document.
 
