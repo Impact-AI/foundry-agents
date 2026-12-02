@@ -126,6 +126,12 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* Given the first response's `mcp_call` items back, whole or trimmed, with or without the `mcp_list_tools` item, the request is accepted and the model answers that it found nothing. Given the same result as a function call and its output, it answers from it.
 - *What Agent on Azure does:* The turn carries each result of the knowledge base's tool to the next request, and into the thread's history, as a function call of the tool's name and its output ([events.ts](../platform/agent/src/foundry/turn/events.ts)).
 
+**A live session lists the knowledge base's tool only for a caller who may write agents.** Microsoft documents Foundry Agent Consumer as the role of a person who only calls an agent.
+
+- *Whose:* The service, as observed.
+- *Evidence:* Under Foundry Agent Consumer, on the agent or on the project, a typed turn on the agent's own endpoint runs the tool as the person, and the voice agent's socket opens with the toolbox's tools not listed (`mcp_list_tools.failed`, no reason given). Adding the rights to read agents, connections and responses changes nothing. Under Foundry User the tool is listed and runs.
+- *What Agent on Azure does:* Typed turns ask the agent's own endpoint, so they need no more than that role. The group the template assigns holds Foundry User, for the live session's sake ([security](security.md#the-agent-service-as-the-searcher)).
+
 **The service searches as a person only when a person calls it.** The Agent Service names the caller to Azure AI Search; called by an application or a managed identity it names nobody, and the search returns only the documents open to everyone.
 
 - *Whose:* The service, as Microsoft Learn describes it and as observed.

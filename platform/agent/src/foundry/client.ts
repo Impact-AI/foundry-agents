@@ -215,7 +215,8 @@ export function resetFoundryClients(): void {
  * it, not only until the headers arrive. The body is the service's, not the
  * SDK's typed request: an agent reference, structured inputs and the
  * conversation are the Agent Service's fields. Asked as the process's
- * identity unless `asPerson` carries a bearer.
+ * identity unless `asPerson` carries a bearer, and then on the agent's own
+ * endpoint (`agentResponsesUrl`), not the project's route.
  */
 export async function* streamResponse(
 	body: Record<string, unknown>,
@@ -227,25 +228,46 @@ export async function* streamResponse(
 	const release = await roleLimiter("chat").acquire(signal);
 	const stalled = new AbortController();
 	try {
-		const stream = await openaiClient().responses.create(
-			{ ...body, stream: true } as Parameters<
-				OpenAI["responses"]["create"]
-			>[0] & { stream: true },
-			{
-				signal: signal
-					? AbortSignal.any([signal, stalled.signal])
-					: stalled.signal,
-				// A request's own header replaces the client's.
-				...(asPerson
-					? { headers: { Authorization: `Bearer ${asPerson}` } }
-					: {}),
-			},
-		);
+		const within = signal
+			? AbortSignal.any([signal, stalled.signal])
+			: stalled.signal;
+		const stream: AsyncIterable<unknown> = asPerson
+			? await openaiClient().post<AsyncIterable<unknown>>(
+					agentResponsesUrl(body),
+					{
+						body: { ...body, stream: true },
+						stream: true,
+						signal: within,
+						// A request's own header replaces the client's.
+						headers: { Authorization: `Bearer ${asPerson}` },
+					},
+				)
+			: await openaiClient().responses.create(
+					{ ...body, stream: true } as Parameters<
+						OpenAI["responses"]["create"]
+					>[0] & { stream: true },
+					{ signal: within },
+				);
 		for await (const event of withinIdle(stream, idleMs, stalled))
 			yield event as unknown as { type: string; [field: string]: unknown };
 	} finally {
 		release();
 	}
+}
+
+/**
+ * Where a response is asked for as a person: the agent's own endpoint. The
+ * project's Responses route asks its caller for the right to write agents
+ * (`agents/write`), which only a role over the whole project carries; the
+ * agent's endpoint asks for the right to call it (`endpoints/interact`),
+ * which Foundry Agent Consumer is, and takes the same body, with the
+ * version named in `agent_reference`. Known from how the service answers.
+ */
+export function agentResponsesUrl(body: Record<string, unknown>): string {
+	const name = (body.agent_reference as { name?: unknown } | undefined)?.name;
+	if (typeof name !== "string" || !name)
+		throw new Error("a response asked as a person names its agent");
+	return `${foundryEndpoint()}/agents/${encodeURIComponent(name)}/endpoint/protocols/openai/responses?api-version=v1`;
 }
 
 /**

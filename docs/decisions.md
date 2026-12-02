@@ -316,7 +316,7 @@ The served filter and the readers clause go on each call, and the read-back appl
 - *Falling back to the backend's identity when a person has no token.* Public-only results would read as "nothing found for you".
 - *The backend exchanging a token on-behalf-of the person.* The same cost as in decision 32: the registration's credential on the backend, and a second consent path.
 
-**What would change this.** The tool taking a filter and a per-call effort the caller sets, so the shield applies to what it returns. A narrower built-in role that lets a person be answered by one agent and nothing else, on the Responses route and the voice endpoint alike. The service returning the tool's passages to the caller in a documented shape, so an answer can name its sources.
+**What would change this.** The tool taking a filter and a per-call effort the caller sets, so the shield applies to what it returns. Foundry Agent Consumer, the role that lets a person be answered by one agent and nothing else, covering a live session's toolbox as it covers a typed turn. The service returning the tool's passages to the caller in a documented shape, so an answer's sources rest on more than what was observed.
 
 ## 28. The agent subnet's egress: open by default, a NAT gateway and a service-tag allow list by opt-in
 

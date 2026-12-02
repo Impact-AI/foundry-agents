@@ -171,6 +171,7 @@ t(
 		]);
 		expect(seen?.bearer).toBeTruthy();
 		expect(seen?.bearer).not.toBe(forwarded);
+		expect(seen?.route).toBe("project");
 	},
 );
 
@@ -190,6 +191,8 @@ t(
 			// Two responses: the call, then the words. Both the person's.
 			expect(asked).toHaveLength(2);
 			expect(asked.map((seen) => seen.bearer)).toEqual([mine, mine]);
+			// On the agent's own endpoint, which asks a person for no right over the project.
+			expect(asked.map((seen) => seen.route)).toEqual(["agent", "agent"]);
 			const tools = toolsOf("sample", asked[0]?.agent.version ?? "");
 			expect(namesOf(tools)).toEqual(["showShelf", "mcp", STEPS]);
 			expect(tools.find((tool) => tool.type === "mcp")).toEqual(MCP_TOOL);
