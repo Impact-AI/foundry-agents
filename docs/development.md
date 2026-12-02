@@ -12,7 +12,7 @@ Read this page when you change the code. It shows how to run Agent on Azure on y
   ```sh
   docker run -d --name agent-redis -p 6379:6379 redis:7-alpine
   docker run -d --name agent-cosmos -p 8081:8081 -p 8080:8080 -e ENABLE_TELEMETRY=false \
-    mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-EN20261008
+    mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-EN20261123
   ```
 
 - From the repository root: `bun install --frozen-lockfile`. A bare `bun install` re-resolves versions and rewrites `bun.lock`; do that only to upgrade, on purpose. Either install also points your clone's `core.hooksPath` at [`.githooks/`](../.githooks/pre-commit) (the root package's `prepare` script), whose pre-commit hook runs Biome on the staged files; skip it once with `git commit --no-verify`.

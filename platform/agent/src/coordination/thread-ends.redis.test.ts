@@ -1,5 +1,10 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { closeRedis, getRedis, type KeyNamespace } from "@platform/redis";
+import {
+	closeRedis,
+	closeSubscriber,
+	getRedis,
+	type KeyNamespace,
+} from "@platform/redis";
 import {
 	REDIS_AVAILABLE,
 	sweepNamespace,
@@ -27,6 +32,7 @@ afterEach(async () => {
 
 afterAll(async () => {
 	await closeRedis();
+	closeSubscriber();
 });
 
 withRedis(
