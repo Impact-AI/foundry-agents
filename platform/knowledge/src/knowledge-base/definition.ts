@@ -163,10 +163,11 @@ export function knowledgeBaseUrl(): string {
  * endpoint names its argument `queries` on this version and
  * `query_variants` on the previews; an agent is not affected, since the
  * Agent Service lists the tool with `query_variants` and makes the call
- * itself on either. The version also decides how much one call hands the
- * model: this one returns up to ten passages, a preview several times as
- * many, and a base's `retrieveDefaults` (preview) changes neither on this
- * endpoint. Known from how the two services behave together.
+ * itself on either. One call hands the model five passages on this
+ * version unless the base's `retrieveDefaults.maxOutputDocuments` (a
+ * preview property, which this endpoint honors) names fewer; a preview
+ * address with several query variants returned several times as much.
+ * Known from how the two services behave together.
  */
 export const KNOWLEDGE_BASE_MCP_API_VERSION = "2026-10-01";
 
