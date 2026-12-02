@@ -155,7 +155,7 @@ export const STEPS: Record<string, StepRunner> = {
 			console.warn(`[settings] ${line}`);
 		// An edit since the last deploy that cannot work here fails this deploy; the backend's own guards cover one made after it.
 		assertCompatible(choicesFromDocuments(stored), deployment);
-		// So does an `access` document the sign-in mode cannot serve, or a search the Agent Service cannot run as the person.
+		// So does an `access` document the sign-in mode cannot serve, or a search the Agent Service cannot hold to the person asking.
 		await assertEnforceableSettled();
 		const persona = personaLine(await prompt.sync());
 		return [
@@ -220,7 +220,7 @@ export const STEPS: Record<string, StepRunner> = {
 		const warnings = notes.map((note) => `; ${note}`).join("");
 		// Which search the versions just made carry: the backend's function, or the service's own tool.
 		const search = (await product.knowledgeBase?.())
-			? "; the knowledge base is the Agent Service's own tool on the typed agent, called as the signed-in person, and a live session searches through the backend (retrieval.tool is foundry)"
+			? "; the knowledge base is the Agent Service's own tool on the typed agent, searched by the signed-in person's Search token, and a live session searches through the backend (retrieval.tool is foundry)"
 			: "";
 		return `${store}; version ${versions.join(", ")} for ${typed.join(", ")}; voice ${spoken}; ${pruned} old version(s) pruned${threads}${search}${warnings}`;
 	},

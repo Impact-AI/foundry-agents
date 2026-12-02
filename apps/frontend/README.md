@@ -157,8 +157,8 @@ that carries one, so the agent removes that one mark and passes on anything
 else a browser put there, to be refused. A run the backend refuses before it
 starts arrives as its status and code. A run that ends with `turn.blocked`
 (the content filter) says only that the assistant cannot help with it, and one
-that ends with `turn.forbidden` says the account has no access to the assistant
-and to ask the administrator, not to send the message again.
+that ends with `turn.search_refused` says the library could not be searched as
+the person and to sign out and in again, not to send the message again.
 
 ## Layout
 
@@ -240,10 +240,7 @@ does. `AUTH_MODE` picks the one provider the sign-in page registers:
   on the encrypted session token and is never on the session a browser
   reads; the server redeems it for the person's Search token
   (`src/search-token.ts`) and forwards that to the backend beside the caller
-  assertion (`src/backend/client.ts`). With `AUTH_FOUNDRY_DELEGATION=1`, for a
-  deployment whose agents' search the Agent Service runs as the person, the
-  server redeems the same refresh token for the person's token for the
-  Foundry project and forwards it the same way, in a header of its own.
+  assertion (`src/backend/client.ts`).
 - `local`: for trying Agent on Azure with no app registration yet. It asks for
   a name and no password, and every sign-in is a new person. The name is only
   what the assistant calls you. The account behind it is random, so nobody can

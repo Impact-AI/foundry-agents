@@ -195,8 +195,9 @@ Errors cross the boundary as `{ code }` with the status; metered refusals use
 **The run route.** The events of `POST /agent/run` are the reasoning, the
 text, the tool calls and the results of the backend's own tools, the pages
 cited, then `RUN_FINISHED`. A failed turn ends with `RUN_ERROR` carrying
-`turn.failed`, `turn.blocked` (the content filter) or `turn.forbidden` (the
-Agent Service refused the person the turn was asked as) and no cause. The memory
+`turn.failed`, `turn.blocked` (the content filter) or `turn.search_refused`
+(the Agent Service's knowledge-base tool did not accept the person's Search
+token) and no cause. The memory
 scope is the caller's account id.
 
 - A body that is not a run this route accepts is `400 { code: "turn.invalid" }`.
@@ -316,10 +317,10 @@ is refused at start and by the job (`src/auth/enforcement.ts`).
 Who runs the agents' search is the `knowledge` document's `retrieval.tool`
 ([configuration](../../docs/configuration.md#who-runs-the-search)). On
 `foundry` the product hands the knowledge base to the host
-(`serviceKnowledgeBase`, `src/product/tools/knowledge-search.ts`), the gate
-reads the person's token for the Foundry project from its own forwarded
-header (`foundryTokenOf`), and `callerIdentity` carries it to the typed
-turn, which is asked of the Agent Service as that person. The
+(`serviceKnowledgeBase`, `src/product/tools/knowledge-search.ts`), and
+`callerIdentity` carries the person's Search token to the typed turn, whose
+responses hand it to the Agent Service for the tool's calls; the backend's
+own identity asks for the responses, as on `own`. The
 same file refuses the setting at start and in the job unless sign-in is
 Entra, Search enforces the readers and the project has the tool's
 connection (`serviceToolRefusal`).

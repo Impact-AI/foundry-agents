@@ -5,12 +5,11 @@ import type {
 } from "../../contract/messages";
 import { WEB_SEARCH } from "../../contract/product";
 import { problems } from "../../keys";
-import { contentFilterRefusal } from "../../turn/blocked";
+import { contentFilterRefusal, serviceErrorOf } from "../../turn/blocked";
 import {
 	citationMarkerFilter,
 	withoutCitationMarkers,
 } from "../../turn/citation-markers";
-import { hasStatus } from "../client";
 import type { InputItem } from "./input";
 
 /**
@@ -72,25 +71,32 @@ export interface ReadOptions {
 	cited?: CitedSource[];
 	/** The caller's own stop: a stream it ends is not a failure of the service's. */
 	signal?: AbortSignal;
-	/** The response is asked as the person: a 403 is the service refusing them, not a failure. */
-	asPerson?: boolean;
+	/** The response carries the person's Search token for the service's knowledge-base tool: a tool call the service refuses for the request's sake is that token refused. */
+	searchAsPerson?: boolean;
 	emit(event: TurnEvent): void;
 }
 
 /**
  * The turn's end when the service refused it: blocked when its content
- * filter said so, forbidden when it was asked as a person and answered 403
- * (the person holds no role that lets them call the agent), failed otherwise.
+ * filter said so, failed otherwise — but for a response that carried the
+ * person's Search token and failed on a tool call the service lays to the
+ * request (`tool_user_error`), which is how Azure AI Search refusing that
+ * token arrives: the whole response fails, and a token that has run out
+ * reads the same as one that is malformed (observed behavior). That one
+ * ends `turn.search_refused`, so the person is told to sign in again
+ * rather than to send the message again.
  */
 export function failureEvent(
 	error: unknown,
 	reason: string,
-	asPerson = false,
+	searchAsPerson = false,
 ): Extract<TurnEvent, { type: "error" }> {
-	if (asPerson && hasStatus(error, 403)) {
-		problems.report("agent.turn.person_forbidden", { status: 403 });
-		console.warn("[agent] the service refused the person a turn was asked as");
-		return { type: "error", code: "turn.forbidden" };
+	if (searchAsPerson && serviceErrorOf(error)?.code === "tool_user_error") {
+		problems.report("agent.turn.search_token_refused", { reason });
+		console.warn(
+			"[agent] the service's knowledge-base tool refused a turn's search: the person's Search token was not accepted",
+		);
+		return { type: "error", code: "turn.search_refused" };
 	}
 	const filtered = contentFilterRefusal(error);
 	if (filtered) {
@@ -368,11 +374,18 @@ export async function readResponse(
 					read.responseId = response?.id ?? read.responseId;
 					end = {
 						kind: "failed",
-						event: failureEvent(response?.error, "response"),
+						event: failureEvent(
+							response?.error,
+							"response",
+							options.searchAsPerson,
+						),
 					};
 					break;
 				case "error":
-					end = { kind: "failed", event: failureEvent(event, "stream") };
+					end = {
+						kind: "failed",
+						event: failureEvent(event, "stream", options.searchAsPerson),
+					};
 					break;
 			}
 		}
@@ -381,7 +394,7 @@ export async function readResponse(
 			kind: "failed",
 			event: options.signal?.aborted
 				? stoppedEvent()
-				: failureEvent(err, "stream", options.asPerson),
+				: failureEvent(err, "stream", options.searchAsPerson),
 		};
 	}
 	const held = markers.flush();

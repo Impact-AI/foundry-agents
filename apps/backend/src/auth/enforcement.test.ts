@@ -4,7 +4,7 @@ import {
 	stagedSettings,
 } from "@platform/knowledge/testing";
 import { scopedEnv } from "@platform/test-support";
-import { foundryTokenOf, searchTokenOf } from "./caller";
+import { searchTokenOf } from "./caller";
 import {
 	assertEnforceable,
 	assertEnforceableSettled,
@@ -78,21 +78,6 @@ test("the person's Search token is the forwarded header, as it came; absent or b
 	);
 	expect(searchTokenOf(request({ "x-search-authorization": "  " }))).toBeNull();
 	expect(searchTokenOf(request({}))).toBeNull();
-});
-
-test("the person's token for the Foundry project is its own forwarded header, read the same way", () => {
-	const request = (headers: Record<string, string>) =>
-		new Request("http://backend.test/agent/run", { headers });
-	expect(foundryTokenOf(request({ "x-foundry-authorization": "d.e.f" }))).toBe(
-		"d.e.f",
-	);
-	expect(
-		foundryTokenOf(request({ "x-foundry-authorization": " " })),
-	).toBeNull();
-	// The Search token is never read as it.
-	expect(
-		foundryTokenOf(request({ "x-search-authorization": "a.b.c" })),
-	).toBeNull();
 });
 
 const READERS = {

@@ -336,7 +336,7 @@ Two system identities hold roles too, and neither is a person's:
   - Cognitive Services OpenAI User on the Foundry account, through which the memory store calls `small` and `embedding`. It is granted whichever store `memory.store` names, so changing the setting never needs a provision.
 - **AI Search's**, its indexer's: Storage Blob Data Reader, and Cognitive Services User on the Foundry account.
 
-People who sign in hold no Azure role at all: every Azure call is made by one of these identities, and who a person is decides only what is asked for. The one exception is opt-in: with `retrieval.tool` at `foundry` the Agent Service is called as the person for a typed turn, who then holds Foundry Agent Consumer on the typed agent, and no role on the project, through the group named in `FOUNDRY_USERS_GROUP_ID` ([security](security.md#the-agent-service-as-the-searcher)).
+People who sign in hold no Azure role at all: every Azure call is made by one of these identities, and who a person is decides only what is asked for. That holds with `retrieval.tool` at `foundry` too: the backend's identity asks the Agent Service for a typed turn's responses and hands it the person's Search token, which the service's tool searches with ([security](security.md#the-agent-service-as-the-searcher)).
 
 Why the split:
 
@@ -485,7 +485,7 @@ The service's own skills (preview) are not used: a prompt agent version that pin
 - It then reads the chunks the base chose by key under the served filter, in the base's order (`knowledgeBaseSearch` in `platform/knowledge/src/knowledge-base/search.ts`).
 - The search service calls the planning model as its own identity, on the route its vectorizer already takes.
 
-One decision answers both channels (`knowledgeBaseRetrieval`). With `access.enforceAccessControl` on, both channels ask the base with the caller's readers clause as a filter, and the read-back applies it again. A spoken search's passages and sources are a typed one's. By default the base is not the agent's own tool, on either channel: that tool takes no per-call effort and hands the model chunks no filter of the backend's has read. `retrieval.tool: foundry` is the opt-in that makes it so, with the Agent Service called as the signed-in person ([decisions](decisions.md), decision 27; [limitations](limitations.md)).
+One decision answers both channels (`knowledgeBaseRetrieval`). With `access.enforceAccessControl` on, both channels ask the base with the caller's readers clause as a filter, and the read-back applies it again. A spoken search's passages and sources are a typed one's. By default the base is not the agent's own tool, on either channel: that tool takes no per-call effort and hands the model chunks no filter of the backend's has read. `retrieval.tool: foundry` is the opt-in that makes it so for a typed turn, with the person's Search token handed to the Agent Service on each response ([decisions](decisions.md), decision 27; [limitations](limitations.md)).
 
 The `sources` event under a reply is decided once, at the end of the turn, for both engines. Of every document the retrieval handed the model, it lists the ones whose title the reply's text names (case-insensitively, reading past Markdown emphasis), or all of them when it names none (`platform/agent/src/turn/named-sources.ts`, `finishEvents` in `platform/agent/src/foundry/turn/loop.ts`). What a person sees of it is in [documents](documents.md#a-library).
 

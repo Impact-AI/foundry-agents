@@ -14,15 +14,7 @@ import { authMode } from "@platform/identity/claims";
  * read, and the server redeems it here for a Search token, forwarded to the
  * backend beside the caller assertion (`backend/client.ts`).
  *
- * The person's token for the Foundry project travels the same way, with
- * `AUTH_FOUNDRY_DELEGATION` on: redeemed here from the same refresh token
- * and forwarded beside the Search token, for a deployment whose agents'
- * search the Agent Service runs as the person (`retrieval.tool:
- * "foundry"`). One sign-in request names one resource, so with both
- * switches on the sign-in asks for the Search permission and the Foundry
- * one rests on the consent an administrator gave for the tenant.
- *
- * Edge-safe: `auth.config.ts` reads the switches and the scopes.
+ * Edge-safe: `auth.config.ts` reads the switch and the scope.
  */
 
 /** The delegated permission on Azure AI Search a person's token is issued for. */
@@ -36,53 +28,12 @@ export function searchPermissionsOn(): boolean {
 	return envFlag("AUTH_SEARCH_PERMISSIONS") && authMode() === "entra";
 }
 
-/** The delegated permission on the Foundry API a person's token for the project is issued for. */
-export const FOUNDRY_SCOPE = "https://ai.azure.com/user_impersonation";
-
-/** Whether this deployment redeems a token for the Foundry project for each person: its switch, under the provider's sign-in only. */
-export function foundryDelegationOn(): boolean {
-	return envFlag("AUTH_FOUNDRY_DELEGATION") && authMode() === "entra";
-}
-
-/**
- * What the sign-in asks for beyond `openid profile email`, or nothing: a
- * refresh token and one resource's permission — Search's when its switch
- * is on, the Foundry one when only that is.
- */
-export function signInScope(): string {
-	if (searchPermissionsOn()) return ` ${SEARCH_SIGN_IN_SCOPE}`;
-	return foundryDelegationOn() ? ` offline_access ${FOUNDRY_SCOPE}` : "";
-}
-
-/** A resource a person's token is redeemed for: its scope, and how a refusal is said. */
-interface Resource {
-	scope: string;
-	code: "search_token" | "foundry_token";
-	name: string;
-	/** What the person goes without until a sign-in that carries the permission. */
-	without: string;
-}
-
-const SEARCH: Resource = {
-	scope: SEARCH_SCOPE,
-	code: "search_token",
-	name: "Azure AI Search",
-	without: "the library is not searched for this person",
-};
-
-const FOUNDRY: Resource = {
-	scope: FOUNDRY_SCOPE,
-	code: "foundry_token",
-	name: "the Foundry project",
-	without: "this person's turns and live sessions are refused",
-};
-
 interface Held {
 	token: string;
 	expiresAt: number;
 }
 
-/** The tokens this process holds, by resource and account, most recently redeemed last; and the redemptions in flight. */
+/** The tokens this process holds, by account, most recently redeemed last; and the redemptions in flight. */
 const held = new Map<string, Held>();
 const redeeming = new Map<string, Promise<string | null>>();
 
@@ -108,10 +59,7 @@ function tokenEndpoint(): string | null {
 		: null;
 }
 
-async function redeem(
-	resource: Resource,
-	refreshToken: string,
-): Promise<Held | null> {
+async function redeem(refreshToken: string): Promise<Held | null> {
 	const endpoint = tokenEndpoint();
 	const clientId = envString("AUTH_MICROSOFT_ENTRA_ID_ID");
 	const clientSecret = envString("AUTH_MICROSOFT_ENTRA_ID_SECRET");
@@ -123,7 +71,7 @@ async function redeem(
 			client_id: clientId,
 			client_secret: clientSecret,
 			refresh_token: refreshToken,
-			scope: resource.scope,
+			scope: SEARCH_SCOPE,
 		}),
 		signal: AbortSignal.timeout(5_000),
 		cache: "no-store",
@@ -140,7 +88,7 @@ async function redeem(
 	) {
 		// The provider's error code only: its description can name the account.
 		console.error(
-			`[auth] ${resource.code}.refused: the identity provider issued no token for ${resource.name} (${response.status}${typeof body?.error === "string" ? ` ${body.error}` : ""}); ${resource.without} until a sign-in that carries the permission`,
+			`[auth] search_token.refused: the identity provider issued no Azure AI Search token (${response.status}${typeof body?.error === "string" ? ` ${body.error}` : ""}); the library is not searched for this person until a sign-in that carries the permission`,
 		);
 		return null;
 	}
@@ -157,35 +105,16 @@ async function redeem(
  * the provider unreachable — which the backend answers by refusing the
  * search by name, never by searching as nobody.
  */
-export function searchTokenFor(
+export async function searchTokenFor(
 	accountId: string,
 	refreshToken: string,
 	minLifeMs = MIN_LIFE_MS,
 ): Promise<string | null> {
-	return tokenFor(SEARCH, accountId, refreshToken, minLifeMs);
-}
-
-/** The same for the Foundry project: null is answered by the backend refusing the turn by name, never by asking as itself. */
-export function foundryTokenFor(
-	accountId: string,
-	refreshToken: string,
-	minLifeMs = MIN_LIFE_MS,
-): Promise<string | null> {
-	return tokenFor(FOUNDRY, accountId, refreshToken, minLifeMs);
-}
-
-async function tokenFor(
-	resource: Resource,
-	account: string,
-	refreshToken: string,
-	minLifeMs: number,
-): Promise<string | null> {
-	const accountId = `${resource.code} ${account}`;
 	const have = held.get(accountId);
 	if (have && have.expiresAt - Date.now() > minLifeMs) return have.token;
 	let pending = redeeming.get(accountId);
 	if (!pending) {
-		pending = redeem(resource, refreshToken)
+		pending = redeem(refreshToken)
 			.then((got) => {
 				held.delete(accountId);
 				if (!got) return null;
@@ -198,7 +127,7 @@ async function tokenFor(
 			})
 			.catch((err) => {
 				console.error(
-					`[auth] ${resource.code}.unreachable: ${err instanceof Error ? err.name : "error"} redeeming a token for ${resource.name}`,
+					`[auth] search_token.unreachable: ${err instanceof Error ? err.name : "error"} redeeming a token for Azure AI Search`,
 				);
 				return null;
 			})

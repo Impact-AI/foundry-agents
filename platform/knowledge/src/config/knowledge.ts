@@ -40,9 +40,9 @@ export type RetrievalEngine = (typeof RETRIEVAL_ENGINES)[number];
 /**
  * Who runs a search the agents make. `own`: the backend, as its function
  * tool, on the engine above. `foundry`: the Agent Service, as the knowledge
- * base's own tool (Foundry IQ) on each agent's version, called as the
- * signed-in person so Azure AI Search trims what it returns to them; the
- * backend then sees neither the query nor the passages.
+ * base's own tool (Foundry IQ) on the typed agent's version, given the
+ * signed-in person's Search token so Azure AI Search trims what it returns
+ * to them; the backend then puts no filter of its own on the search.
  */
 export const RETRIEVAL_TOOLS = ["own", "foundry"] as const;
 export type RetrievalTool = (typeof RETRIEVAL_TOOLS)[number];
@@ -63,7 +63,7 @@ export interface KnowledgeSettings {
 	retrieval: {
 		/** Which engine a search runs on, typed or spoken. */
 		engine: RetrievalEngine;
-		/** Who runs the agents' search: the backend's function tool, or the knowledge base as the Agent Service's tool, called as the person. */
+		/** Who runs the agents' search: the backend's function tool, or the knowledge base as the Agent Service's tool, searched by the person's Search token. */
 		tool: RetrievalTool;
 		/** The knowledge base's reasoning effort for a typed turn's search, and a live session's unless `voiceReasoningEffort` names one, while `engine` is `knowledgeBase`; above `minimal` it needs the base's planning model. */
 		reasoningEffort: KnowledgeBaseEffort;

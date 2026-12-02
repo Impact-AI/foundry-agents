@@ -11,8 +11,6 @@ param insightsName string
 param agentTracing bool
 @description('Who may use the project: create agent versions, conversations and responses. Scoped to the project, never the account.')
 param projectUsers RoleAssignment[]
-@description('A Microsoft Entra group whose members may call the typed agent as themselves, by object id; empty: nobody.')
-param agentCallersGroupId string
 @description('The knowledge base the agents ask as the Agent Service\'s own tool, by its name on the search service; empty: the backend runs the search, and no connection is made for it.')
 param knowledgeBase string
 
@@ -141,28 +139,6 @@ resource projectRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
     }
   }
 ]
-
-// Foundry Agent Consumer on the typed agent alone: the right to call that
-// agent's own endpoint as oneself, and no other act on the project. The
-// agent is the application's, made by the deploy's job after the provision
-// (`apps/backend/src/product.ts` names it; `infra/foundry.test.ts` holds the
-// two equal), and a role is assigned at its scope before it exists.
-var typedAgent = 'assistant'
-var agentConsumer = 'eed3b665-ab3a-47b6-8f48-c9382fb1dad6'
-#disable-next-line BCP081
-resource typed 'Microsoft.CognitiveServices/accounts/projects/agents@2025-12-01' existing = {
-  parent: project
-  name: typedAgent
-}
-resource agentCallers 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(agentCallersGroupId)) {
-  scope: typed
-  name: guid(project.id, typedAgent, agentCallersGroupId, agentConsumer)
-  properties: {
-    principalId: agentCallersGroupId
-    principalType: 'Group'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', agentConsumer)
-  }
-}
 
 // The project's workspace id: the prefix, written as a GUID, of the
 // containers the Agent Service makes in Storage.

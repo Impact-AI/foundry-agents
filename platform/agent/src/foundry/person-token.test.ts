@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { personToken, TURN_TOKEN_LIFE_MS } from "./person-token";
+import { personSearchToken } from "./person-token";
 
-/** A token as the identity provider shapes one, unsigned: only what it says of itself is read here. */
+/** A token as the identity provider shapes one, unsigned: only what it says of itself is read. */
 function tokenOf(oid: string, lifeMs: number): string {
 	const part = (value: object) =>
 		Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -10,41 +10,27 @@ function tokenOf(oid: string, lifeMs: number): string {
 
 const HOUR = 60 * 60_000;
 
-test("the person's token is used only when it names the verified caller and has the life the work needs; anything else is refused by name", () => {
-	const caller = (foundryToken?: string | null) => ({
+test("a turn's Search token is the verified caller's own with life left, and anything else is no token", () => {
+	const caller = (searchToken?: string | null) => ({
 		oid: "oid-1",
 		groups: [],
 		tier: "base" as const,
-		foundryToken,
+		searchToken,
 	});
 	const good = tokenOf("oid-1", HOUR);
-	expect(personToken(caller(good), TURN_TOKEN_LIFE_MS)).toEqual({
-		token: good,
-	});
+	expect(personSearchToken(caller(good))).toBe(good);
 	for (const absent of [
 		undefined,
 		null,
 		"",
 		"not-a-token",
 		"a.b.c",
-		// Somebody else's token, whoever forwarded it.
+		// Somebody else's, however it reached this request.
 		tokenOf("oid-2", HOUR),
+		// It would end under the turn, or has ended.
+		tokenOf("oid-1", 30_000),
+		tokenOf("oid-1", -HOUR),
 	])
-		expect(personToken(caller(absent), TURN_TOKEN_LIFE_MS)).toEqual({
-			refusal: "foundry_token_missing",
-		});
-	expect(personToken(null, TURN_TOKEN_LIFE_MS)).toEqual({
-		refusal: "foundry_token_missing",
-	});
-	// Enough for a turn is not enough for a live session, which searches on it to its end.
-	const short = tokenOf("oid-1", 10 * 60_000);
-	expect(personToken(caller(short), TURN_TOKEN_LIFE_MS)).toEqual({
-		token: short,
-	});
-	expect(
-		personToken(caller(tokenOf("oid-1", 30_000)), TURN_TOKEN_LIFE_MS),
-	).toEqual({ refusal: "foundry_token_expired" });
-	expect(
-		personToken(caller(tokenOf("oid-1", -HOUR)), TURN_TOKEN_LIFE_MS),
-	).toEqual({ refusal: "foundry_token_expired" });
+		expect(personSearchToken(caller(absent))).toBeNull();
+	expect(personSearchToken(null)).toBeNull();
 });

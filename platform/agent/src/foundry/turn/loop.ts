@@ -10,7 +10,7 @@ import type { TurnShape } from "../../history/interface";
 import { namedSources, uniqueSources } from "../../turn/named-sources";
 import { runInTurnScope, type TurnScope } from "../../turn/scope";
 import { hasStatus, streamResponse } from "../client";
-import { PERSONALIZATION_INPUT } from "../definition";
+import { PERSONALIZATION_INPUT, SEARCH_TOKEN_INPUT } from "../definition";
 import {
 	type FunctionCall,
 	failureEvent,
@@ -75,8 +75,8 @@ export interface LoopContext {
 	controls: ReadonlySet<string>;
 	maxSteps: number;
 	signal?: AbortSignal;
-	/** The person's own bearer for the project, when the turn's knowledge search is the service's tool: every response is then asked as them. */
-	asPerson?: string;
+	/** The person's own Search token, when the turn's knowledge search is the service's tool: every response then carries it as a structured input, which the service puts on the tool's calls. */
+	searchToken?: string;
 	/** The documents a result of the service's own knowledge-base tool handed the model, when the turn has that tool. */
 	serviceSources?: (
 		output: string,
@@ -176,25 +176,18 @@ async function* stepEvents(
 		...ctx.shape.fields,
 		...(wordsOnly ? { tool_choice: "none" } : {}),
 		truncation: "auto",
-		structured_inputs: { [PERSONALIZATION_INPUT]: ctx.personalization },
+		structured_inputs: {
+			[PERSONALIZATION_INPUT]: ctx.personalization,
+			...(ctx.searchToken ? { [SEARCH_TOKEN_INPUT]: ctx.searchToken } : {}),
+		},
 	});
 	try {
-		yield* streamResponse(
-			body(ctx.agent.version),
-			ctx.signal,
-			undefined,
-			ctx.asPerson,
-		);
+		yield* streamResponse(body(ctx.agent.version), ctx.signal);
 	} catch (err) {
 		// A version pruned under a replica that still pinned it: made again once.
 		if (!hasStatus(err, 404)) throw err;
 		ctx.agent.version = await ctx.reensure();
-		yield* streamResponse(
-			body(ctx.agent.version),
-			ctx.signal,
-			undefined,
-			ctx.asPerson,
-		);
+		yield* streamResponse(body(ctx.agent.version), ctx.signal);
 	}
 }
 
@@ -250,7 +243,7 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		// Never throws: a stream that breaks is a response that failed.
 		const response = await readResponse(stepEvents(ctx, input, wordsOnly), {
 			...read,
-			asPerson: !!ctx.asPerson,
+			searchAsPerson: !!ctx.searchToken,
 		});
 		if (response.responseId) responseIds.push(response.responseId);
 		written.push(...response.items);

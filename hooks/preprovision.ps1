@@ -202,9 +202,3 @@ if ($LASTEXITCODE -ne 0) { throw 'preprovision: could not set AZURE_PRINCIPAL_TY
 $env:KEY_VAULT_HOLDS = $(if ($held.Count) { $held -join ',' } else { 'none' })
 try { & (Join-Path $PSScriptRoot 'entra.ps1') -Mode register } catch { Write-Warning $_ }
 $global:LASTEXITCODE = 0
-
-# The group whose members may call the assistant, made where
-# RETRIEVAL_TOOL=foundry names none, before the template assigns it its role.
-# This one fails the provision: without a group nobody could be answered.
-& (Join-Path $PSScriptRoot 'entra.ps1') -Mode group
-if ($LASTEXITCODE -ne 0) { exit 1 }

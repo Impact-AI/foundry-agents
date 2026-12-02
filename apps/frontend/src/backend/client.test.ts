@@ -252,17 +252,3 @@ test("the person's Search token rides beside the assertion where the caller has 
 	// The assertion still says who is calling; the token is not in it.
 	expect(forwarded.Authorization).not.toContain("a.b.c");
 });
-
-test("the person's token for the Foundry project rides the same way, in a header of its own", async () => {
-	const forwarded = await callerHeaders({
-		...caller,
-		searchToken: "a.b.c",
-		foundryToken: "d.e.f",
-	});
-	expect(forwarded["x-search-authorization"]).toBe("a.b.c");
-	expect(forwarded["x-foundry-authorization"]).toBe("d.e.f");
-	expect(forwarded.Authorization).not.toContain("d.e.f");
-	expect(
-		await callerHeaders({ ...caller, foundryToken: "d.e.f" }),
-	).not.toHaveProperty("x-search-authorization");
-});

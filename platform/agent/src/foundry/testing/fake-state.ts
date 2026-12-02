@@ -38,10 +38,6 @@ export interface SeenTurn {
 	agent: { name: string; version: string };
 	/** The request's body as sent. */
 	body: Record<string, unknown>;
-	/** The bearer the response was asked with: the process's identity, or a person's own. */
-	bearer?: string;
-	/** Which route it was asked on: the project's, or the agent's own endpoint. */
-	route?: "project" | "agent";
 }
 
 export interface VersionRecord {

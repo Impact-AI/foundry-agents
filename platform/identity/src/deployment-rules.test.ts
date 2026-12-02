@@ -55,18 +55,6 @@ test("asking a sign-in for a Search token needs the provider's sign-in: under th
 		).toBe("");
 });
 
-test("AUTH_FOUNDRY_DELEGATION under the local sign-in is refused: nobody would issue the person's token for the project", () => {
-	expect(
-		problems({ ...DEPLOYED, AUTH_MODE: "local", AUTH_FOUNDRY_DELEGATION: "1" }),
-	).toContain("AUTH_FOUNDRY_DELEGATION is on and AUTH_MODE is local");
-	expect(
-		problems({ ...DEPLOYED, AUTH_MODE: "entra", AUTH_FOUNDRY_DELEGATION: "1" }),
-	).toBe("");
-	expect(
-		problems({ ...DEPLOYED, AUTH_MODE: "local", AUTH_FOUNDRY_DELEGATION: "" }),
-	).toBe("");
-});
-
 test("a demo deployment may run the local sign-in; a mode that does not exist is refused", () => {
 	expect(problems({ ...DEPLOYED, AUTH_MODE: "local" })).toBe("");
 	expect(problems({ ...DEPLOYED, HARDENED: "0", AUTH_MODE: "local" })).toBe("");

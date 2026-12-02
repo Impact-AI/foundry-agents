@@ -40,7 +40,7 @@ test("web search is the service's tool, and every backend tool is a function too
 	]);
 });
 
-test("a prompt agent's version carries the knowledge base as the service's mcp tool under the connection, with no header naming who asks; without it, none", async () => {
+test("a prompt agent's version carries the knowledge base as the service's mcp tool under the connection, its one header the person's Search token as a required structured input; without it, neither", async () => {
 	const input = {
 		fixed: "Be brief.",
 		clientTools: [],
@@ -67,10 +67,16 @@ test("a prompt agent's version carries the knowledge base as the service's mcp t
 			require_approval: "never",
 			allowed_tools: ["knowledge_base_retrieve"],
 			project_connection_id: "knowledge-base",
+			headers: { "x-ms-query-source-authorization": "{{search_auth_token}}" },
 		});
-		// The person's part of the prompt is the one structured input: no token is one.
-		expect(Object.keys(handed.structured_inputs)).toEqual(["personalization"]);
+		// Required, so a response that carries no token is refused rather than searched as nobody.
+		expect(handed.structured_inputs.search_auth_token).toEqual({
+			description: expect.any(String),
+			schema: { type: "string" },
+			required: true,
+		});
 		const own = await agentDefinition(input);
 		expect(own.tools.map((t) => t.type)).not.toContain("mcp");
+		expect(Object.keys(own.structured_inputs)).toEqual(["personalization"]);
 	}
 });

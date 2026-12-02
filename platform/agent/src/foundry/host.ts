@@ -109,11 +109,7 @@ import {
 import { eraseResource } from "./erase";
 import { boundHistory, HistoryItemTooLarge, removeHistoryOf } from "./history";
 import { openThread } from "./open-thread";
-import {
-	type PersonTokenRefusal,
-	personToken,
-	TURN_TOKEN_LIFE_MS,
-} from "./person-token";
+import { personSearchToken } from "./person-token";
 import { spokenRecord } from "./spoken";
 import {
 	listThreadDocuments,
@@ -557,6 +553,7 @@ export class FoundryAgentHost implements AgentHost {
 				liveContext: input.liveContext ?? [],
 				caller: input.caller ?? null,
 			};
+			const searchToken = personSearchToken(scope.caller);
 			const {
 				parts,
 				turn,
@@ -564,23 +561,13 @@ export class FoundryAgentHost implements AgentHost {
 				handedOver: knowledgeBase,
 			} = await composeTurnPrompt(this.product, this.prompt, scope, {
 				withheld: (await webSearchAvailable(scope.caller)) ? [] : [WEB_SEARCH],
-				// A thread kept in the service's conversations is answered on the
-				// backend's own search: its responses are stored in a conversation
-				// the backend's identity made.
-				handedOver:
-					opened.thread.store === "foundry"
-						? null
-						: await this.product.knowledgeBase?.(),
+				// The service's tool searches as the person whose Search token the
+				// response carries. With no token of theirs the search stays the
+				// backend's, which refuses by name: never the service's with an
+				// empty token, which answers with the documents open to everyone.
+				handedOver: searchToken ? await this.product.knowledgeBase?.() : null,
 			});
 			const serverTools = await this.turnTools(turn, gating.skillsEnabled);
-			// The service searches as whoever asks it: the turn is the person's, or it is refused.
-			const asPerson = knowledgeBase
-				? personToken(scope.caller, TURN_TOKEN_LIFE_MS)
-				: null;
-			if (asPerson && "refusal" in asPerson) {
-				await release();
-				return personTokenRefused(asPerson.refusal);
-			}
 			const definition = await this.definitionFor(
 				turn,
 				parts.fixed,
@@ -595,7 +582,7 @@ export class FoundryAgentHost implements AgentHost {
 				personalization: parts.personalization,
 				registered: new Set(offered.map((t) => t.name)),
 				serverTools,
-				...(asPerson ? { asPerson: asPerson.token } : {}),
+				...(knowledgeBase && searchToken ? { searchToken } : {}),
 				...(knowledgeBase?.sources
 					? { serviceSources: knowledgeBase.sources }
 					: {}),
@@ -720,8 +707,8 @@ export class FoundryAgentHost implements AgentHost {
 			personalization: string;
 			registered: ReadonlySet<string>;
 			serverTools: ReturnType<AgentProduct["tools"]>;
-			/** The person's bearer the turn's responses are asked with, when the service runs its search. */
-			asPerson?: string;
+			/** The person's Search token the turn's responses carry, when the service runs its search. */
+			searchToken?: string;
 			/** How a result of the service's knowledge-base tool names its documents, when the turn has that tool. */
 			serviceSources?: ServiceKnowledgeBase["sources"];
 			runId: string;
@@ -791,7 +778,7 @@ export class FoundryAgentHost implements AgentHost {
 								input: opened.prepared.input,
 								shape: opened.prepared.shape,
 								serverTools: run.serverTools,
-								asPerson: run.asPerson,
+								searchToken: run.searchToken,
 								serviceSources: run.serviceSources,
 								registered: run.registered,
 								controls: this.controls,
@@ -1096,8 +1083,8 @@ export class FoundryAgentHost implements AgentHost {
 			channel: "spoken",
 			withheld: accountable ? [] : [WEB_SEARCH],
 			// A live session's search is the backend's own, whoever runs a typed turn's:
-			// the service lists a tool of its own to a live session only for a caller
-			// who may write agents, which no person holds (observed behavior).
+			// on a voice agent the service fills no structured input into a tool's
+			// headers, so its tool could not be told who is asking (observed behavior).
 			handedOver: null,
 		});
 	}
@@ -1681,22 +1668,6 @@ function callerRefused(refusal: CallerRefusal): {
 		code: "caller.refused",
 		status: refusal.status,
 		reason: refusal.code,
-	};
-}
-
-/**
- * A turn whose search the service runs, with no token of the
- * person's to ask it as: refused by name, 403, before a model is asked
- * anything. Never answered as the backend's identity instead.
- */
-function personTokenRefused(reason: PersonTokenRefusal): {
-	kind: "refused";
-	refusal: { code: "caller.refused"; status: 403; reason: string };
-} {
-	problems.report("agent.turn.person_token", { status: 403, reason });
-	return {
-		kind: "refused",
-		refusal: { code: "caller.refused", status: 403, reason },
 	};
 }
 

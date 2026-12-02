@@ -36,11 +36,15 @@ export const KNOWLEDGE_SEARCH = "knowledgeSearch";
 /**
  * The other route, by the `knowledge` document's `retrieval.tool`: set to
  * `foundry`, the tool below leaves a typed turn's version and the Agent
- * Service asks the knowledge base itself, as the person, under the project
- * connection the template made. The backend then sees neither the query nor
- * the passages: nothing here filters, screens or names them. So it is
- * handed over only while Azure AI Search itself holds the index to the
- * person asking, by the settings and as the index is seen to behave.
+ * Service asks the knowledge base itself, under the project connection the
+ * template made, with the person's Search token on each call: the same
+ * token the search below sends, handed to the service with every response
+ * of the turn. The backend then sees the passages only as the service
+ * returns them: nothing here filters or screens them. So it is handed over
+ * only while Azure AI Search itself holds the index to the person asking,
+ * by the settings and as the index is seen to behave; and a turn that
+ * carries no token of the person's keeps the tool below, which refuses by
+ * name.
  */
 export async function serviceKnowledgeBase(): Promise<ServiceKnowledgeBase | null> {
 	const connection = envString("FOUNDRY_KNOWLEDGE_CONNECTION");

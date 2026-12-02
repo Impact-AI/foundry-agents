@@ -287,34 +287,46 @@ test("the knowledge base's tool, run by the service, is carried to the next requ
 	]);
 });
 
-test("a response asked as a person and answered 403 ends the turn forbidden, under its own code; the same answer to the backend's identity is a failed turn", async () => {
-	const refused = Object.assign(new Error("403 PermissionDenied"), {
-		status: 403,
-	});
+test("a response that carried the person's Search token and failed on a tool call of the request's ends the turn search-refused, however the service says it; without a token of theirs the same answer is a failed turn", async () => {
+	// As the service writes it: a token that has run out and one that is malformed read the same.
+	const error = {
+		type: "invalid_request_error",
+		code: "tool_user_error",
+		message: "A user error occurred while executing a tool call.",
+	};
+	const said: [string, StreamEvent[], Error | undefined][] = [
+		[
+			"response",
+			[{ type: "response.failed", response: { id: "resp_1", error } }],
+			undefined,
+		],
+		["stream", [{ ...error, type: "error" }], undefined],
+		["stream", [], Object.assign(new Error("400"), { status: 400, error })],
+	];
 	const reported = spyOn(problems, "report");
 	try {
-		const emitted: TurnEvent[] = [];
-		const asPerson = await readResponse(stream([], refused), {
-			emit: (e) => emitted.push(e),
-			runsOn: () => "server",
-			asPerson: true,
-		});
-		expect(asPerson.end).toEqual({
-			kind: "failed",
-			event: { type: "error", code: "turn.forbidden" },
-		});
-		expect(reported.mock.calls).toEqual([
-			["agent.turn.person_forbidden", { status: 403 }],
-		]);
-		reported.mockClear();
-		const asBackend = await read([], refused);
-		expect(asBackend.result.end).toEqual({
-			kind: "failed",
-			event: { type: "error", code: "turn.failed" },
-		});
-		expect(reported.mock.calls).toEqual([
-			["agent.turn.failed", { reason: "stream" }],
-		]);
+		for (const [reason, events, thrown] of said) {
+			reported.mockClear();
+			const withToken = await readResponse(stream(events, thrown), {
+				emit: () => {},
+				runsOn: () => "server",
+				searchAsPerson: true,
+			});
+			expect(withToken.end, reason).toEqual({
+				kind: "failed",
+				event: { type: "error", code: "turn.search_refused" },
+			});
+			expect(reported.mock.calls).toEqual([
+				["agent.turn.search_token_refused", { reason }],
+			]);
+			reported.mockClear();
+			const without = await read(events, thrown);
+			expect(without.result.end, reason).toEqual({
+				kind: "failed",
+				event: { type: "error", code: "turn.failed" },
+			});
+			expect(reported.mock.calls).toEqual([["agent.turn.failed", { reason }]]);
+		}
 	} finally {
 		reported.mockRestore();
 	}

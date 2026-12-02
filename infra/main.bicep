@@ -170,11 +170,9 @@ param historyStore string = ''
 @description('What answers a search, typed or spoken: hybrid, or knowledgeBase. Empty: hybrid.')
 @allowed(['', 'hybrid', 'knowledgeBase'])
 param retrievalEngine string = ''
-@description('Who runs the agents\' search: own, the backend\'s function tool, or foundry, the knowledge base as the Agent Service\'s own tool (Foundry IQ), called as the signed-in person. foundry makes the project connection the tool runs under and has the web app redeem each sign-in for the person\'s token for the project; it needs Entra sign-in and an access document whose enforcedBy is searchPermissions. Empty: own.')
+@description('Who runs the agents\' search: own, the backend\'s function tool, or foundry, the knowledge base as the Agent Service\'s own tool (Foundry IQ), which searches as the signed-in person by their Azure AI Search token. foundry makes the project connection the tool runs under; it needs Entra sign-in, authSearchPermissions and an access document whose enforcedBy is searchPermissions. Empty: own.')
 @allowed(['', 'own', 'foundry'])
 param retrievalTool string = ''
-@description('The object id of a Microsoft Entra group whose members may call the typed agent as themselves: Foundry Agent Consumer on that one agent, which is what a person needs for the Agent Service to answer a turn made as them (retrievalTool foundry) and nothing more. Empty: nobody is assigned here, and each person needs the role some other way.')
-param foundryUsersGroupId string = ''
 @description('What answers a live session: speechToSpeech or cascade. Empty: speechToSpeech.')
 @allowed(['', 'speechToSpeech', 'cascade'])
 param voiceEngine string = ''
@@ -566,10 +564,6 @@ module foundry 'modules/foundry.bicep' = {
       assignment(migrate.principalId, 'ServicePrincipal', foundryUser)
       assignment(operator.id, operator.type, foundryUser)
     ]
-    // The people the Agent Service answers when a typed turn is made as them:
-    // it refuses a caller with no role, whoever the backend is. Theirs is the
-    // right to call that one agent, never a role on the project.
-    agentCallersGroupId: foundryUsersGroupId
     knowledgeBase: retrievalTool == 'foundry' ? '${searchIndex}-kb' : ''
   }
 }
@@ -685,7 +679,6 @@ module frontendApp 'modules/frontend.bicep' = {
     authMode: signInMode
     authRequireRole: roleRequired
     authSearchPermissions: authSearchPermissions
-    authFoundryDelegation: retrievalTool == 'foundry'
   }
 }
 

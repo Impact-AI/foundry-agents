@@ -48,7 +48,6 @@ const ROLES: Record<string, string> = {
 	"ba92f5b4-2d11-453d-a403-e96b0029c9fe": "Storage Blob Data Contributor",
 	"b7e6dc6d-f1e8-4753-8033-0f276bb0955b": "Storage Blob Data Owner",
 	"2a2b9908-6ea1-4ae2-8e65-a410df84e7d1": "Storage Blob Data Reader",
-	"eed3b665-ab3a-47b6-8f48-c9382fb1dad6": "Foundry Agent Consumer",
 	"8ebe5a00-799e-43f5-93ac-243d3dce84a7": "Search Index Data Contributor",
 	"1407120a-92aa-4202-b7e9-c0e197c71c8f": "Search Index Data Reader",
 	"7ca78c08-252a-4471-8644-bb5ff32d4ba0": "Search Service Contributor",
@@ -566,30 +565,4 @@ it("with retrievalTool foundry the project gains the knowledge base's MCP endpoi
 	const envOf = (symbol: string, name: string) =>
 		JSON.stringify(nested(d, symbol)).includes(`"name":"${name}"`);
 	expect(envOf("backendApp", "FOUNDRY_KNOWLEDGE_CONNECTION")).toBe(true);
-	expect(envOf("frontendApp", "AUTH_FOUNDRY_DELEGATION")).toBe(true);
-});
-
-it("a group named in foundryUsersGroupId may call the typed agent and holds nothing on the project; unset, nobody who signs in holds a role", async () => {
-	const GROUP = "99999999-8888-7777-6666-555555555555";
-	const groups = (overrides: Record<string, unknown>) =>
-		assignments(deployment(overrides)).filter(
-			(a) => a.principalType === "Group",
-		);
-	expect(groups({ retrievalTool: "foundry" })).toEqual([]);
-	const held = groups({ foundryUsersGroupId: GROUP });
-	expect(held).toHaveLength(1);
-	expect(held[0]).toMatchObject({
-		holder: `unknown: ${GROUP}`,
-		role: "Foundry Agent Consumer",
-		module: "foundry",
-	});
-	// At the one agent's scope, under the name the application gives its typed agent.
-	const product = await Bun.file(
-		`${import.meta.dir}/../apps/backend/src/product.ts`,
-	).text();
-	const agent = /const AGENT_ID = "([^"]+)"/.exec(product)?.[1];
-	expect(agent).toBeTruthy();
-	expect(held[0]?.on).toEndWith(
-		`/projects/agents/<reference(modelAccount).outputs.name.value>/agent/${agent}`,
-	);
 });

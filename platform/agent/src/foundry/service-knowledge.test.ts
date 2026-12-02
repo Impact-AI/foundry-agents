@@ -14,9 +14,8 @@ import { foundryParityFactory } from "./testing/parity-factory";
 /**
  * The knowledge base as the service's own tool, on the stand-in service:
  * what each agent's version carries when the product hands the search over
- * and when it does not, whose bearer a turn's responses and a live
- * session's socket are asked with, and what a turn with no token of the
- * person's comes to.
+ * and when it does not, how the person's Search token reaches a turn's
+ * responses, and what a turn with no token of the person's comes to.
  */
 
 const SEARCH = "librarySearch";
@@ -35,6 +34,7 @@ const MCP_TOOL = {
 	require_approval: "never",
 	allowed_tools: ["knowledge_base_retrieve"],
 	project_connection_id: "knowledge-base",
+	headers: { "x-ms-query-source-authorization": "{{search_auth_token}}" },
 };
 
 /** What the product's hook answers now; a test edits it as a change of the setting would. */
@@ -90,7 +90,7 @@ const product: AgentProduct = {
 function tokenOf(oid: string, lifeMs: number): string {
 	const part = (value: object) =>
 		Buffer.from(JSON.stringify(value)).toString("base64url");
-	return `${part({ alg: "none" })}.${part({ oid, aud: "https://ai.azure.com", exp: Math.floor((Date.now() + lifeMs) / 1000) })}.sig`;
+	return `${part({ alg: "none" })}.${part({ oid, aud: "https://search.azure.com", exp: Math.floor((Date.now() + lifeMs) / 1000) })}.sig`;
 }
 
 const HOUR = 60 * 60_000;
@@ -116,7 +116,7 @@ afterAll(async () => {
 	await factory.teardown();
 });
 
-function turn(threadId: string, foundryToken?: string | null): TurnInput {
+function turn(threadId: string, searchToken?: string | null): TurnInput {
 	return {
 		resourceId: me,
 		threadId,
@@ -125,7 +125,7 @@ function turn(threadId: string, foundryToken?: string | null): TurnInput {
 		],
 		surface: "web",
 		languageName: "English",
-		caller: { oid: me, groups: [], tier: "base", foundryToken },
+		caller: { oid: me, groups: [], tier: "base", searchToken },
 	};
 }
 
@@ -156,8 +156,13 @@ const toolsOf = (name: string, version: string) =>
 const namesOf = (tools: Record<string, unknown>[]) =>
 	tools.map((tool) => String(tool.name ?? tool.type));
 
+/** The Search token a response carried as its structured input, or undefined for none. */
+const tokenIn = (seen: { body: Record<string, unknown> } | undefined) =>
+	(seen?.body.structured_inputs as Record<string, unknown> | undefined)
+		?.search_auth_token;
+
 t(
-	"while the backend searches, a turn runs on a version holding its function and is asked as the backend's identity, whatever token was forwarded",
+	"while the backend searches, a turn runs on a version holding its function, and no response carries the person's token, whatever was forwarded",
 	async () => {
 		const forwarded = tokenOf(me, HOUR);
 		await drain(await host.startTurn(turn("thread-own", forwarded)));
@@ -167,68 +172,42 @@ t(
 			SEARCH,
 			STEPS,
 		]);
-		expect(seen?.bearer).toBeTruthy();
-		expect(seen?.bearer).not.toBe(forwarded);
-		expect(seen?.route).toBe("project");
+		expect(JSON.stringify(seen?.body)).not.toContain(forwarded);
 	},
 );
 
 t(
-	"handed over, a turn runs on a version holding the service's tool in place of the backend's function, and every response is asked with the person's own token",
+	"handed over, a turn runs on a version holding the service's tool in place of the backend's function, and every response carries the person's Search token as issued, on both history stores",
 	async () => {
 		handedOver = BASE;
 		try {
-			const mine = tokenOf(me, HOUR);
-			const before = fake.turns().length;
-			fake.script({ calls: [{ id: "call_steps", name: STEPS, args: {} }] });
-			const events = await drain(
-				await host.startTurn(turn("thread-handed", mine)),
-			);
-			expect(events.at(-1)?.type).toBe("finish");
-			const asked = fake.turns().slice(before);
-			// Two responses: the call, then the words. Both the person's.
-			expect(asked).toHaveLength(2);
-			expect(asked.map((seen) => seen.bearer)).toEqual([mine, mine]);
-			// On the agent's own endpoint, which asks a person for no right over the project.
-			expect(asked.map((seen) => seen.route)).toEqual(["agent", "agent"]);
-			const tools = toolsOf("sample", asked[0]?.agent.version ?? "");
-			expect(namesOf(tools)).toEqual(["showShelf", "mcp", STEPS]);
-			expect(tools.find((tool) => tool.type === "mcp")).toEqual(MCP_TOOL);
-			// The token is the call's credential and nothing else: not an input, not in the body.
-			expect(JSON.stringify(asked[0]?.body)).not.toContain(mine);
-		} finally {
-			handedOver = null;
-		}
-	},
-);
-
-t(
-	"handed over, a turn with no token of the person's is refused by name before a model is asked anything, never answered as the backend's identity",
-	async () => {
-		handedOver = BASE;
-		try {
-			for (const [threadId, token, reason] of [
-				["thread-none", undefined, "foundry_token_missing"],
-				[
-					"thread-theirs",
-					tokenOf("somebody-else", HOUR),
-					"foundry_token_missing",
-				],
-				["thread-spent", tokenOf(me, 5_000), "foundry_token_expired"],
-			] as const) {
-				const before = fake.turns().length;
-				const outcome = await host.startTurn(turn(threadId, token));
-				expect(outcome, threadId).toEqual({
-					kind: "refused",
-					refusal: { code: "caller.refused", status: 403, reason },
-				});
-				expect(fake.turns().length, threadId).toBe(before);
+			for (const store of ["own", "foundry"] as const) {
+				const undo = factory.editAgent({ history: { store } });
+				try {
+					const mine = tokenOf(me, HOUR);
+					const before = fake.turns().length;
+					fake.script({ calls: [{ id: "call_steps", name: STEPS, args: {} }] });
+					const events = await drain(
+						await host.startTurn(turn(`thread-handed-${store}`, mine)),
+					);
+					expect(events.at(-1)?.type, store).toBe("finish");
+					const asked = fake
+						.turns()
+						.slice(before)
+						.filter((seen) => seen.agent.name === "sample");
+					// Two responses: the call, then the words. Both carry the token, with no scheme before it.
+					expect(asked.map(tokenIn), store).toEqual([mine, mine]);
+					// A thread the service keeps is answered in its conversation, the backend's own.
+					expect("conversation" in (asked[0]?.body ?? {}), store).toBe(
+						store === "foundry",
+					);
+					const tools = toolsOf("sample", asked[0]?.agent.version ?? "");
+					expect(namesOf(tools), store).toEqual(["showShelf", "mcp", STEPS]);
+					expect(tools.find((tool) => tool.type === "mcp")).toEqual(MCP_TOOL);
+				} finally {
+					undo();
+				}
 			}
-			// The claim went back with the refusal: the same thread answers once a token rides along.
-			const again = await drain(
-				await host.startTurn(turn("thread-none", tokenOf(me, HOUR))),
-			);
-			expect(again.at(-1)?.type).toBe("finish");
 		} finally {
 			handedOver = null;
 		}
@@ -236,22 +215,25 @@ t(
 );
 
 t(
-	"a thread kept in the service's conversations stays on the backend's search, asked as the backend's identity",
+	"handed over, a turn with no token of the person's keeps the backend's function, which refuses by name: the service's tool is never asked with an empty token",
 	async () => {
-		const undo = factory.editAgent({ history: { store: "foundry" } });
+		handedOver = BASE;
 		try {
-			handedOver = BASE;
-			const mine = tokenOf(me, HOUR);
-			await drain(await host.startTurn(turn("thread-conversation", mine)));
-			const seen = lastTurn();
-			expect(namesOf(toolsOf("sample", seen?.agent.version ?? ""))).toEqual([
-				"showShelf",
-				SEARCH,
-				STEPS,
-			]);
-			expect(seen?.bearer).not.toBe(mine);
+			for (const [threadId, token] of [
+				["thread-none", undefined],
+				["thread-theirs", tokenOf("somebody-else", HOUR)],
+				["thread-spent", tokenOf(me, 5_000)],
+			] as const) {
+				const events = await drain(await host.startTurn(turn(threadId, token)));
+				expect(events.at(-1)?.type, threadId).toBe("finish");
+				const seen = lastTurn();
+				expect(
+					namesOf(toolsOf("sample", seen?.agent.version ?? "")),
+					threadId,
+				).toEqual(["showShelf", SEARCH, STEPS]);
+				expect(tokenIn(seen), threadId).toBeUndefined();
+			}
 		} finally {
-			undo();
 			handedOver = null;
 		}
 	},
@@ -306,7 +288,7 @@ t(
 );
 
 t(
-	"handed over, a live session still searches through the backend's function, and asks for no token of the person's for the project",
+	"handed over, a live session still searches through the backend's function",
 	async () => {
 		handedOver = BASE;
 		try {

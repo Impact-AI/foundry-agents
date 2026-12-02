@@ -118,17 +118,6 @@ export const callerAssertion = defineAssertion<CallerClaims>({
  */
 export const SEARCH_TOKEN_HEADER = "x-search-authorization";
 
-/**
- * The header the person's own access token for the Foundry project
- * (`https://ai.azure.com`) is forwarded in, raw, the same way — only where
- * the deployment asks for one at sign-in (`AUTH_FOUNDRY_DELEGATION`). The
- * backend calls the Agent Service with it, as the person, for the turns and
- * live sessions whose search the service runs (`retrieval.tool:
- * "foundry"`); a token naming anybody but the assertion's caller is never
- * used.
- */
-export const FOUNDRY_TOKEN_HEADER = "x-foundry-authorization";
-
 /** What a caller may touch: one memory scope. */
 export interface ScopeClaims {
 	rid: string;

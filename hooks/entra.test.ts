@@ -46,10 +46,6 @@ type Tenant = {
 		assigned?: string[];
 	};
 	refuse?: string;
-	/** The tenant's service principal for the Foundry API does not carry https://ai.azure.com among its names. */
-	foundryByIdOnly?: boolean;
-	/** The ids of the groups the tenant already has under the name `<env>-assistant-users`. */
-	groups?: string[];
 	/** Azure AI Search's delegated permission, as the tenant holds it. */
 	search?: {
 		/** The tenant has no service principal for Azure AI Search. */
@@ -97,9 +93,7 @@ echo "$line" >> "${calls}"
 case "$*" in
 ${tenant.refuse ? `*"${tenant.refuse}"*) echo "ERROR: Insufficient privileges to complete the operation." >&2; exit 1 ;;` : ""}
 *"--query user.type"*) echo ${tenant.userType ?? "user"} ;;
-"ad sp list"*"https://ai.azure.com"*) ${tenant.foundryByIdOnly ? ":" : "echo search-app"} ;;
 "ad sp list"*) ${tenant.search?.absent ? ":" : "echo search-app"} ;;
-"ad sp show --id 18a66f5f-dbdf-4c17-9dd7-1634712a9cbe --query appId"*) echo search-app ;;
 "ad sp show --id search-app --query oauth2PermissionScopes"*) echo scope-1 ;;
 "ad sp show --id search-app --query id"*) echo search-sp ;;
 *"--query requiredResourceAccess"*) ${tenant.search?.held ? "echo scope-1" : ":"} ;;
@@ -107,9 +101,6 @@ ${tenant.refuse ? `*"${tenant.refuse}"*) echo "ERROR: Insufficient privileges to
 "account show --query tenantId"*) echo ${tenant.selectedTenant ?? "t1"} ;;
 "account show --subscription sub --query tenantId"*) echo t1 ;;
 "ad signed-in-user show"*) echo deployer-1 ;;
-"ad group list"*) printf '%s\\n' ${(tenant.groups ?? []).join(" ")} ;;
-"ad group create"*) echo group-new ;;
-"ad group member add"*) : ;;
 "ad app list"*) ${existing ? "echo app-found" : ":"} ;;
 "ad app owner list"*) ${existing?.owned ? "echo deployer-1" : ":"} ;;
 "ad app create"*) echo app-new ;;
@@ -519,12 +510,10 @@ const SEARCHING = { ...ENTRA, AUTH_SEARCH_PERMISSIONS: "true" };
 const REGISTERED = { ...SEARCHING, AUTH_MICROSOFT_ENTRA_ID_ID: "app-1" };
 const SEARCH_FILTER =
 	"servicePrincipalNames/any(n:n eq 'https://search.azure.com')";
-const FOUNDRY_FILTER =
-	"servicePrincipalNames/any(n:n eq 'https://ai.azure.com')";
-/** What the script asks of, and does to, an API's permission on `app`: Azure AI Search's unless `filter` names another. */
-const searchCalls = (app: string, filter = SEARCH_FILTER) => ({
+/** What the script asks of, and does to, Azure AI Search's permission on `app`. */
+const searchCalls = (app: string) => ({
 	lookup: [
-		`ad sp list --filter ${filter} --query [0].appId -o tsv`,
+		`ad sp list --filter ${SEARCH_FILTER} --query [0].appId -o tsv`,
 		"ad sp show --id search-app --query oauth2PermissionScopes[?value=='user_impersonation'].id -o tsv",
 		`ad app show --id ${app} --query requiredResourceAccess[?resourceAppId=='search-app'].resourceAccess[].id -o tsv`,
 	],
@@ -537,22 +526,22 @@ const searchCalls = (app: string, filter = SEARCH_FILTER) => ({
 });
 const permission = (calls: string[]) =>
 	calls.filter((c) =>
-		/^ad (sp list|sp show --id (search-app|18a66f5f)|app permission)|requiredResourceAccess/.test(
+		/^ad (sp list|sp show --id search-app|app permission)|requiredResourceAccess/.test(
 			c,
 		),
 	);
 /** The steps by hand, with the registration's id filled in. */
-function expectStepsByHand(said: string, app: string, filter = SEARCH_FILTER) {
+function expectStepsByHand(said: string, app: string) {
 	expect(said).toContain("AADSTS65001");
-	expect(said).toContain("then Grant\nadmin consent");
+	expect(said).toContain("Grant admin consent");
 	expect(said).toContain(
-		`api="$(az ad sp list --filter "${filter}" --query "[0].appId" -o tsv)"`,
+		`search="$(az ad sp list --filter "${SEARCH_FILTER}" --query "[0].appId" -o tsv)"`,
 	);
 	expect(said).toContain(
-		`scope="$(az ad sp show --id "$api" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"`,
+		`scope="$(az ad sp show --id "$search" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"`,
 	);
 	expect(said).toContain(
-		`az ad app permission add --id ${app} --api "$api" --api-permissions "$scope=Scope"`,
+		`az ad app permission add --id ${app} --api "$search" --api-permissions "$scope=Scope"`,
 	);
 	expect(said).toContain(`az ad app permission admin-consent --id ${app}`);
 	// Not the report of a registration that failed: the deployment has its sign-in.
@@ -701,128 +690,6 @@ eachTwin(
 );
 
 eachTwin(
-	"with RETRIEVAL_TOOL at foundry the registration gets the Foundry API's delegated permission and admin consent too, after Azure AI Search's and on its own; any other value asks for nothing",
-	(shell) => {
-		const existing = { owned: true, roles: [], redirectUris: [CALLBACK] };
-		const both = run(
-			shell,
-			{ ...REGISTERED, RETRIEVAL_TOOL: "foundry" },
-			"redirect",
-			{ existing },
-		);
-		const search = searchCalls("app-1");
-		const foundry = searchCalls("app-1", FOUNDRY_FILTER);
-		expect(both.exitCode).toBe(0);
-		expect(permission(both.calls)).toEqual([
-			...search.lookup,
-			search.add,
-			...search.grants,
-			search.consent,
-			...foundry.lookup,
-			foundry.add,
-			...foundry.grants,
-			foundry.consent,
-		]);
-		expect(both.said).toContain(
-			"granted admin consent for user_impersonation on Azure Machine Learning Services",
-		);
-
-		// Without the Search switch the Foundry permission is still asked for.
-		const alone = run(
-			shell,
-			{
-				...ENTRA,
-				AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
-				RETRIEVAL_TOOL: "foundry",
-			},
-			"redirect",
-			{ existing },
-		);
-		expect(permission(alone.calls)).toEqual([
-			...foundry.lookup,
-			foundry.add,
-			...foundry.grants,
-			foundry.consent,
-		]);
-		for (const other of ["own", "Foundry", ""]) {
-			const none = run(
-				shell,
-				{
-					...ENTRA,
-					AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
-					RETRIEVAL_TOOL: other,
-				},
-				"redirect",
-				{ existing },
-			);
-			expect(permission(none.calls), other).toEqual([]);
-		}
-	},
-);
-
-eachTwin(
-	"a deployer who may not consent to the Foundry permission is told what that costs — every turn refused, not a failed sign-in — with the steps by hand, and nothing fails",
-	(shell) => {
-		const { exitCode, said } = run(
-			shell,
-			{
-				...ENTRA,
-				AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
-				RETRIEVAL_TOOL: "foundry",
-			},
-			"redirect",
-			{
-				existing: { owned: true, roles: [], redirectUris: [CALLBACK] },
-				refuse: "permission admin-consent",
-			},
-		);
-		expect(exitCode).toBe(0);
-		expect(said).toContain(
-			"entra: admin consent for the Foundry project (RETRIEVAL_TOOL) is not in\nplace",
-		);
-		expect(said).toContain(
-			"Azure Machine Learning Services is on the registration env-1-sign-in,\nand admin consent was not granted",
-		);
-		expect(said).toContain("foundry_token_missing");
-		expect(said).toContain("Letting the Agent Service search as the person");
-		expectStepsByHand(said, "app-1", FOUNDRY_FILTER);
-		expect(said).toContain(
-			'[ -n "$api" ] || api=18a66f5f-dbdf-4c17-9dd7-1634712a9cbe',
-		);
-	},
-);
-
-eachTwin(
-	"where the tenant's service principal for the Foundry API does not carry the URI, the API is found by its application id and the permission and consent follow",
-	(shell) => {
-		const { exitCode, calls, said } = run(
-			shell,
-			{
-				...ENTRA,
-				AUTH_MICROSOFT_ENTRA_ID_ID: "app-1",
-				RETRIEVAL_TOOL: "foundry",
-			},
-			"redirect",
-			{
-				existing: { owned: true, roles: [], redirectUris: [CALLBACK] },
-				foundryByIdOnly: true,
-			},
-		);
-		const foundry = searchCalls("app-1", FOUNDRY_FILTER);
-		expect(exitCode).toBe(0);
-		expect(permission(calls)).toEqual([
-			foundry.lookup[0],
-			"ad sp show --id 18a66f5f-dbdf-4c17-9dd7-1634712a9cbe --query appId -o tsv",
-			...foundry.lookup.slice(1),
-			foundry.add,
-			...foundry.grants,
-			foundry.consent,
-		]);
-		expect(said).toContain("granted admin consent");
-	},
-);
-
-eachTwin(
 	"grants that cannot be read are asked for again rather than taken as given",
 	(shell) => {
 		for (const refuse of ["--query id", "list-grants"]) {
@@ -876,99 +743,5 @@ eachTwin(
 		// An environment that holds a client id is not registered again: its
 		// permission is the provision's second half's to give.
 		expect(run(shell, REGISTERED, "register").calls).toEqual([]);
-	},
-);
-
-const FOUNDRY = { ...ENTRA, RETRIEVAL_TOOL: "foundry" };
-const GROUP = "env-1-assistant-users";
-
-eachTwin(
-	"with the service's search and no group named, the group of people who may call the assistant is made under the environment's name, its id kept in the environment and the deployer its first member",
-	(shell) => {
-		const { exitCode, calls, sets, said } = run(shell, FOUNDRY, "group");
-		expect(exitCode).toBe(0);
-		expect(said).toContain(`made the group ${GROUP}`);
-		expect(graph(calls)).toEqual([
-			`ad group list --filter displayName eq '${GROUP}' --query [].id -o tsv`,
-			`ad group create --display-name ${GROUP} --mail-nickname ${GROUP} --description People who may use the assistant of env-1 --query id -o tsv`,
-			"ad signed-in-user show --query id -o tsv",
-			"ad group member add --group group-new --member-id deployer-1 -o none",
-		]);
-		expect(sets).toEqual(["set FOUNDRY_USERS_GROUP_ID group-new"]);
-	},
-);
-
-eachTwin(
-	"a group the tenant already has under that name is used as it is: none is made, nobody is added, and its id goes into the environment",
-	(shell) => {
-		const { exitCode, calls, sets, said } = run(shell, FOUNDRY, "group", {
-			groups: ["group-held"],
-		});
-		expect(exitCode).toBe(0);
-		expect(said).toContain(`using the group ${GROUP}`);
-		expect(graph(calls).filter((c) => /group (create|member)/.test(c))).toEqual(
-			[],
-		);
-		expect(sets).toEqual(["set FOUNDRY_USERS_GROUP_ID group-held"]);
-	},
-);
-
-eachTwin(
-	"a group id the environment names is somebody's choice and is never read or changed; nor is anything made without the service's search, for a pipeline, or with the setup switched off",
-	(shell) => {
-		for (const [env, tenant] of [
-			[{ ...FOUNDRY, FOUNDRY_USERS_GROUP_ID: "group-given" }, {}],
-			[ENTRA, {}],
-			[{ ...ENTRA, RETRIEVAL_TOOL: "own" }, {}],
-			[{ RETRIEVAL_TOOL: "foundry" }, {}],
-			[{ ...FOUNDRY, ENTRA_APP_SETUP: "false" }, {}],
-			[FOUNDRY, { userType: "servicePrincipal" }],
-		] as [Record<string, string>, Tenant][]) {
-			const { exitCode, calls, sets } = run(shell, env, "group", tenant);
-			expect({ env, exitCode }).toEqual({ env, exitCode: 0 });
-			expect({ env, graph: graph(calls) }).toEqual({ env, graph: [] });
-			expect({ env, sets }).toEqual({ env, sets: [] });
-		}
-		expect(
-			run(shell, FOUNDRY, "group", { userType: "servicePrincipal" }).said,
-		).toContain("set FOUNDRY_USERS_GROUP_ID");
-	},
-);
-
-eachTwin(
-	"a deployer who may not create groups, or a name two groups carry, fails with the way on: an existing group's id",
-	(shell) => {
-		const refused = run(shell, FOUNDRY, "group", {
-			refuse: "ad group create",
-		});
-		expect(refused.exitCode).toBe(1);
-		expect(refused.sets).toEqual([]);
-		expect(refused.said).toContain(`the group ${GROUP}`);
-		expect(refused.said).toContain(
-			"azd env set FOUNDRY_USERS_GROUP_ID <the group's object id>",
-		);
-		expect(refused.said).not.toContain("sign-in app registration");
-
-		const twice = run(shell, FOUNDRY, "group", {
-			groups: ["group-a", "group-b"],
-		});
-		expect(twice.exitCode).toBe(1);
-		expect(twice.sets).toEqual([]);
-		expect(twice.said).toContain(`more than one group is named ${GROUP}`);
-		expect(twice.said).toContain("azd env set FOUNDRY_USERS_GROUP_ID");
-	},
-);
-
-eachTwin(
-	"a deployer who cannot be added to the group just made is told how to add themselves, and the group stands",
-	(shell) => {
-		const { exitCode, sets, said } = run(shell, FOUNDRY, "group", {
-			refuse: "ad group member add",
-		});
-		expect(exitCode).toBe(0);
-		expect(sets).toEqual(["set FOUNDRY_USERS_GROUP_ID group-new"]);
-		expect(said).toContain(
-			"az ad group member add --group group-new --member-id <your object id>",
-		);
 	},
 );

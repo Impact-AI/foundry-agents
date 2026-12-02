@@ -31,7 +31,6 @@ export {
 	type CallerClaims,
 	callerAssertion,
 	defineAssertion,
-	FOUNDRY_TOKEN_HEADER,
 	SCOPE_ASSERTION_TTL_SECONDS,
 	type ScopeClaims,
 	SEARCH_TOKEN_HEADER,

@@ -203,8 +203,3 @@ fi
 # environment has none, so this provision writes its values to Key Vault
 # (hooks/entra.sh). Never fails the provision: what it could not do, it says.
 KEY_VAULT_HOLDS="${held:-none}" bash "$(dirname "$0")/entra.sh" register || true
-
-# The group whose members may call the assistant, made where
-# RETRIEVAL_TOOL=foundry names none, before the template assigns it its role.
-# This one fails the provision: without a group nobody could be answered.
-bash "$(dirname "$0")/entra.sh" group

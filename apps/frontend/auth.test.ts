@@ -227,17 +227,6 @@ test("the sign-in asks for the Search permission and a refresh token only with t
 	} as SessionParams);
 	expect(JSON.stringify(session)).not.toContain("refresh-1");
 	expect(JSON.stringify(session)).not.toContain("access-1");
-
-	// With the Foundry switch alone the sign-in names that permission; the refresh token is kept the same way.
-	restore();
-	restore = scopedEnv({ AUTH_MODE: "entra", AUTH_FOUNDRY_DELEGATION: "1" });
-	const delegating = buildAuthConfig("entra");
-	expect(scopeOf(delegating)).toBe(
-		"openid profile email offline_access https://ai.azure.com/user_impersonation",
-	);
-	expect(await delegating.callbacks.jwt(signIn)).toMatchObject({
-		searchRefreshToken: "refresh-1",
-	});
 });
 
 test("asking a sign-in for a Search token under the local sign-in refuses to start", () => {

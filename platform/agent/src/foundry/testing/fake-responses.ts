@@ -565,23 +565,8 @@ export function openaiRoutes(state: FakeState): Route[] {
 		},
 		{
 			method: "POST",
-			// The project's route, and an agent's own endpoint, which names its agent in the path.
-			pattern: new RegExp(
-				`^(?:${V1}/responses|/agents/([^/]+)/endpoint/protocols/openai/responses)$`,
-			),
-			handle({ body, headers, match, url }) {
-				const endpointOf = match[1];
-				if (endpointOf) {
-					if (url.searchParams.get("api-version") !== "v1")
-						throw new HttpError(400, "api-version=v1 is required");
-					const named = (body.agent_reference as { name?: string } | undefined)
-						?.name;
-					if (named && named !== endpointOf)
-						throw new HttpError(
-							400,
-							`agent_reference.name must match the endpoint agent name '${endpointOf}' or be omitted.`,
-						);
-				}
+			pattern: new RegExp(`^${V1}/responses$`),
+			handle({ body }) {
 				if ("agent" in body) throw new HttpError(400, "use agent_reference");
 				if (!("agent_reference" in body) && typeof body.model === "string")
 					return modelResponse(state, body);
@@ -650,8 +635,6 @@ export function openaiRoutes(state: FakeState): Route[] {
 					input,
 					agent: { name: reference.name, version: reference.version },
 					body,
-					bearer: (headers.get("authorization") ?? "").slice("Bearer ".length),
-					route: endpointOf ? "agent" : "project",
 				};
 				state.turns.push(turn);
 				const answer = nextAnswer(state, turn);

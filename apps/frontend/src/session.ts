@@ -9,12 +9,7 @@ import { holdsSession } from "@/auth.config";
 import type { Caller } from "./backend/client";
 import { getUserLocale } from "./i18n/locale";
 import type { Locale } from "./i18n/locales";
-import {
-	foundryDelegationOn,
-	foundryTokenFor,
-	searchPermissionsOn,
-	searchTokenFor,
-} from "./search-token";
+import { searchPermissionsOn, searchTokenFor } from "./search-token";
 
 /**
  * The session draws the interface; it never authorizes. The claims it carries
@@ -65,32 +60,26 @@ async function sessionRefreshToken(accountId: string): Promise<string | null> {
 /**
  * The verified caller behind this request, in this request's language, or
  * null when nobody is signed in on a session that holds. Where the
- * deployment asks a sign-in for them, the caller carries the person's
- * Search token and their token for the Foundry project, each with at least
- * `searchTokenLifeMs` left (absent: a turn's worth); a session signed in
- * before a switch has neither, and neither does one the provider will not
- * issue a token for.
+ * deployment asks a sign-in for one, the caller carries the person's Search
+ * token with at least `searchTokenLifeMs` left (absent: a turn's worth); a
+ * session signed in before the switch has none, and neither does one the
+ * provider will not issue a token for.
  */
 export async function readCaller(
 	options: { searchTokenLifeMs?: number } = {},
 ): Promise<Caller | null> {
 	const [session, locale] = await Promise.all([auth(), getUserLocale()]);
 	const caller = callerFromSession(session, locale);
-	const [search, foundry] = [searchPermissionsOn(), foundryDelegationOn()];
-	if (!caller || !(search || foundry)) return caller;
-	const { sub } = caller.claims;
-	const refreshToken = await sessionRefreshToken(sub);
-	if (!refreshToken) return caller;
-	const life = options.searchTokenLifeMs;
-	const [searchToken, foundryToken] = await Promise.all([
-		search ? searchTokenFor(sub, refreshToken, life) : null,
-		foundry ? foundryTokenFor(sub, refreshToken, life) : null,
-	]);
-	return {
-		...caller,
-		...(searchToken ? { searchToken } : {}),
-		...(foundryToken ? { foundryToken } : {}),
-	};
+	if (!caller || !searchPermissionsOn()) return caller;
+	const refreshToken = await sessionRefreshToken(caller.claims.sub);
+	const searchToken = refreshToken
+		? await searchTokenFor(
+				caller.claims.sub,
+				refreshToken,
+				options.searchTokenLifeMs,
+			)
+		: null;
+	return searchToken ? { ...caller, searchToken } : caller;
 }
 
 /** For pages: the caller, or the door. */

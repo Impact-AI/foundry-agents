@@ -63,9 +63,10 @@ describes them.
     product's. A product may also hand one of its tools' work to a knowledge
     base the service asks itself (`knowledgeBase()`, a
     `ServiceKnowledgeBase`): the host then takes that tool out of the
-    typed versions, puts the service's tool in, and asks the service as the
-    signed-in person on the agent's own endpoint, refusing a turn
-    that carries no token of theirs (`foundry/person-token.ts`). The turn the
+    typed versions, puts the service's tool in, and hands the service the
+    signed-in person's Search token with every response, as a structured
+    input the tool's header is filled from; a turn that carries no token of
+    theirs keeps the product's tool (`foundry/person-token.ts`). The turn the
     product is asked about names such a tool's key in `handedOver`, so its
     words can name the work without the tool.
   - `messages` is the wire format in both directions, with no SDK type on
@@ -76,8 +77,8 @@ describes them.
     reply's text names by title, or all of them when it names none
     (`turn/named-sources.ts`). A turn ends with a `finish` or an `error`:
     `turn.failed`, `turn.blocked` when the content filter refused, with its
-    category logged and never sent, or `turn.forbidden` when the service
-    answered 403 to a response asked as the person.
+    category logged and never sent, or `turn.search_refused` when the
+    service's knowledge-base tool did not accept the person's Search token.
   - `parity` is the acceptance suite every implementation passes.
   - Nothing the contract, the two stores' interfaces (`memory/interface.ts`,
     `history/interface.ts`) or the turn's shared rules and item types

@@ -81,9 +81,10 @@ export interface ClientTool {
 /**
  * A knowledge base the Agent Service asks itself, as its own tool on the
  * agent's version, in place of one of the product's tools: the base's MCP
- * endpoint, reached under a connection of the project. The service calls it
- * as whoever called the service, so the host makes those calls as the
- * signed-in person and Azure AI Search trims what comes back to them.
+ * endpoint, reached under a connection of the project. The host hands the
+ * service the signed-in person's Search token with each response, the
+ * service puts it on the tool's calls, and Azure AI Search trims what comes
+ * back to that person.
  */
 export interface ServiceKnowledgeBase {
 	/** The product's tool key it stands in for: taken out of the version, and the service's tool present only where that key is enabled. */

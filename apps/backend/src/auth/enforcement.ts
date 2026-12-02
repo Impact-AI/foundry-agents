@@ -27,10 +27,11 @@ export function enforcementRefusal(
 
 /**
  * The same for `retrieval.tool: "foundry"`, where the Agent Service runs
- * the agents' search itself, as the person: it needs a person's Microsoft
- * Entra token to call the service with, an index Azure AI Search trims by
- * that person (the service's tool carries no filter of the backend's, so
- * under the readers clause it would return every document), and the
+ * a typed turn's search itself, by the person's Search token: it needs a
+ * person's Microsoft Entra sign-in to issue that token, an index Azure AI
+ * Search trims by that person (the service's tool carries no filter of the
+ * backend's, so under the readers clause it would return every document),
+ * and the
  * project connection the tool runs under, which the template makes when
  * the deploy chose the tool (`RETRIEVAL_TOOL`).
  */
@@ -42,7 +43,7 @@ export function serviceToolRefusal(
 ): string | null {
 	if (tool !== "foundry") return null;
 	if (mode === "local")
-		return "retrieval.tool is foundry and AUTH_MODE is local — the Agent Service runs the search as the signed-in person, from their Microsoft Entra token, and a local sign-in has none. Set AUTH_MODE to entra, or retrieval.tool to own.";
+		return "retrieval.tool is foundry and AUTH_MODE is local — the Agent Service's tool searches by the signed-in person's Azure AI Search token, which their Microsoft Entra sign-in issues, and a local sign-in has none. Set AUTH_MODE to entra, or retrieval.tool to own.";
 	if (!searchTrims(access))
 		return "retrieval.tool is foundry and Azure AI Search does not enforce the readers — the Agent Service's knowledge-base tool carries no filter of the backend's, so only Search's own permissions hold a search to the person asking. Set access.enforceAccessControl to true and access.enforcedBy to searchPermissions (and run the job's index step), or retrieval.tool to own.";
 	if (!connection)
