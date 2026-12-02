@@ -12,10 +12,10 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@ai-sdk/azure": "4.0.119",
+		"@ai-sdk/azure": "4.0.131",
 		"@platform/config": "workspace:*",
 		"@platform/observability": "workspace:*",
-		"ai": "^7.0.166"
+		"ai": "^7.0.181"
 	},
 	"devDependencies": {
 		"@platform/test-support": "workspace:*",
