@@ -348,6 +348,35 @@ function restricted(relPath: string, ctx: Context): boolean {
 	return !readers.groups.includes(GLOBAL_ACCESS_GROUP);
 }
 
+/** Reads of the staging index the copy waits through for the scan's verdicts to show. */
+const VERDICT_READS = 20;
+
+/**
+ * The scan merged its verdicts into the staging index, and a search shows a
+ * write a moment after it is made. The copy reads by search and takes only
+ * chunks whose verdict it sees, so it waits until the index shows a verdict
+ * on every chunk but the ones the scan left unread. Past the wait it goes on:
+ * a chunk whose verdict is not shown yet is copied by the next load.
+ */
+async function verdictsShown(
+	read: Parameters<typeof walkChunks>[2],
+	scan: ShieldReport,
+	options: RunOptions,
+): Promise<void> {
+	if (scan.scanned === 0) return;
+	const waitMs = options.settleMs ?? Math.min(options.pollMs ?? 5_000, 2_000);
+	for (let reads = 0; reads < VERDICT_READS; reads++) {
+		let unread = 0;
+		for await (const chunk of walkChunks(null, [FIELD.injection], read))
+			if (typeof chunk.injection !== "boolean") unread++;
+		if (unread <= scan.withheld) return;
+		await new Promise((resolve) => setTimeout(resolve, waitMs));
+	}
+	console.warn(
+		"[library] the staging index does not show every verdict of the scan yet: the chunks without one are copied by the next load",
+	);
+}
+
 /**
  * The indexer's run, waited for until a search sees what it wrote, and the
  * scan a run that did not succeed still owes. While Azure AI Search
@@ -399,10 +428,12 @@ async function runAndScan(
 		if (!failure)
 			try {
 				// Read by Prompt Shields where the run wrote it: only what is found clean is copied to where anything can ask for it.
+				const staging = { client: stagingSearchClient(), options: {} };
 				staged = await shieldChunks(null, {
 					...(library ? { library } : {}),
-					read: { client: stagingSearchClient(), options: {} },
+					read: staging,
 				});
+				await verdictsShown(staging, staged, options);
 				await copyStaged();
 			} catch (err) {
 				failure = err instanceof Error ? err : new Error(String(err));
