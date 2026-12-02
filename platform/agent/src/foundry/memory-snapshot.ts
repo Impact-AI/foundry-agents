@@ -26,8 +26,11 @@ import type { HistoryStoreKind } from "../settings";
  * a short hash of each statement for that test, never the statements
  * themselves beside the block. An edit of the person's also clears the
  * snapshot on every thread of theirs (`clearMemorySnapshots`), so what they
- * wrote reaches their next turn; and a fresh read that fails sends nothing,
- * as a turn without a snapshot would, since it cannot tell what still holds.
+ * wrote reaches their next turn, and a turn that writes a snapshot reads
+ * memory again, uncached, and takes it off when a statement in it is gone
+ * (`heldStill`), so an edit between its read and its write leaves none;
+ * and a fresh read that fails sends nothing, as a turn without a snapshot
+ * would, since it cannot tell what still holds.
  */
 export interface MemorySnapshot {
 	/** The rendered block, or null when nothing was remembered. */
@@ -93,4 +96,13 @@ export function chooseMemory(
 			at: now.toISOString(),
 		},
 	};
+}
+
+/** Whether every statement `snapshot` was taken from is among `statements`. */
+export function heldStill(
+	snapshot: MemorySnapshot,
+	statements: readonly string[],
+): boolean {
+	const remembered = new Set(statements.map(digest));
+	return snapshot.held.every((h) => remembered.has(h));
 }

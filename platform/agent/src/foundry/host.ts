@@ -106,14 +106,17 @@ import {
 } from "./definition";
 import { eraseResource } from "./erase";
 import { boundHistory, HistoryItemTooLarge, removeHistoryOf } from "./history";
-import { chooseMemory, type MemorySnapshot } from "./memory-snapshot";
+import {
+	chooseMemory,
+	heldStill,
+	type MemorySnapshot,
+} from "./memory-snapshot";
 import { openThread } from "./open-thread";
 import { spokenRecord } from "./spoken";
 import {
 	clearMemorySnapshots,
 	keepThreadWindow,
 	listThreadDocuments,
-	memoryNotClearedSince,
 	nameUntitledThread,
 	readThreadDocument,
 	recentStamps,
@@ -559,8 +562,6 @@ export class FoundryAgentHost implements AgentHost {
 			};
 			// What is remembered as the thread's window holds it, the snapshot taken again where the window starts.
 			let snapshot: MemorySnapshot | undefined;
-			// No later than memory is read: an edit cleared after it leaves no snapshot of what was read.
-			const memoryReadAt = new Date().toISOString();
 			const { parts, turn, gating } = await composeTurnPrompt(
 				this.product,
 				this.prompt,
@@ -580,31 +581,34 @@ export class FoundryAgentHost implements AgentHost {
 				},
 			);
 			// Not kept costs the cache, never the turn: the next turn cuts, or snapshots, again.
-			const window = {
+			const notKept = (err: unknown) =>
+				reportFailure(
+					"agent",
+					"where a thread's window starts was not kept",
+					err,
+				);
+			await keepThreadWindow(input.resourceId, input.threadId, {
 				historyStart: opened.prepared.windowStart,
 				memory: snapshot,
-			};
-			await keepThreadWindow(
-				input.resourceId,
-				input.threadId,
-				window,
-				snapshot ? memoryNotClearedSince(memoryReadAt) : undefined,
+			}).catch(notKept);
+			// Memory read again after the write, past its cache: a statement an
+			// edit removed before this read takes the snapshot off here, and an
+			// edit that removes one after it finds the snapshot in its clear.
+			// One that cannot be read is not known to hold.
+			if (
+				snapshot &&
+				!(await this.memory.read(input.resourceId).then(
+					({ items }) =>
+						heldStill(
+							snapshot as MemorySnapshot,
+							items.map((item) => item.content),
+						),
+					() => false,
+				))
 			)
-				.catch((err: unknown) => {
-					// An edit of the person's cleared the snapshots since memory was read: none is kept of what was read.
-					if (!hasStatus(err, 412)) throw err;
-					return keepThreadWindow(input.resourceId, input.threadId, {
-						...window,
-						memory: null,
-					});
-				})
-				.catch((err: unknown) =>
-					reportFailure(
-						"agent",
-						"where a thread's window starts was not kept",
-						err,
-					),
-				);
+				await keepThreadWindow(input.resourceId, input.threadId, {
+					memory: null,
+				}).catch(notKept);
 			const serverTools = await this.turnTools(turn, gating.skillsEnabled);
 			const definition = await this.definitionFor(
 				turn,

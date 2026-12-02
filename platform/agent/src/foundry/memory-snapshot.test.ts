@@ -432,7 +432,6 @@ t(
 		try {
 			expect(forgot).toBe(true);
 			const thread = await readThreadDocument(who, threadId);
-			expect(thread?.memoryClearedAt).toBeString();
 			expect(JSON.stringify(thread?.memory ?? null)).not.toContain(
 				"I keep bees.",
 			);
@@ -441,6 +440,57 @@ t(
 		}
 	},
 );
+
+for (const edit of ["forget", "correct"] as const)
+	t(
+		`a second edit (${edit}) that lands on a thread whose snapshot is already cleared, between its turn's read of memory and its write, leaves nothing stored of what it took away`,
+		async () => {
+			const { resourceId: who } = await factory.person();
+			const threadId = `thread-second-${edit}`;
+			rememberWhatIsSaid();
+			try {
+				await run(turn(who, "thread-said", "I keep bees."));
+				await run(turn(who, "thread-sailed", "I sail."));
+				await run(turn(who, threadId, "Hello."));
+				const items = (await host.readMemory(who)).items;
+				const bees = items.find((item) => item.content === "I keep bees.");
+				const sail = items.find((item) => item.content === "I sail.");
+				// The first edit: every snapshot cleared, the bees still remembered.
+				expect(await host.removeMemoryItem(who, sail?.id ?? "-")).toBe(true);
+				expect((await readThreadDocument(who, threadId))?.memory).toBeNull();
+
+				let edited = false;
+				const restore = beforeThreadPatch(async (args) => {
+					const memory = (args[2] as { path: string; value: unknown }[]).find(
+						(op) => op.path === "/memory",
+					);
+					if (args[0] !== threadId || !memory?.value || edited) return;
+					edited = true;
+					if (edit === "forget")
+						expect(await host.forgetMemory(who)).toBe(true);
+					else
+						expect(
+							await host.updateMemoryItem(who, bees?.id ?? "-", "Keeps wasps."),
+						).toBeTruthy();
+				});
+				try {
+					await run(turn(who, threadId, "Still there?"));
+					expect(told()).toContain("I keep bees.");
+				} finally {
+					restore();
+				}
+				expect(edited).toBe(true);
+				expect(
+					JSON.stringify(
+						(await readThreadDocument(who, threadId))?.memory ?? null,
+					),
+				).not.toContain("I keep bees.");
+			} finally {
+				restoreExtractor();
+				await host.eraseResource(who);
+			}
+		},
+	);
 
 t(
 	"an edit that changes nothing — a correction or removal of no statement, a forget of nothing — leaves every snapshot as it was",

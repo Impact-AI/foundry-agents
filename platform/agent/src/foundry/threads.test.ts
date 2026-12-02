@@ -109,10 +109,6 @@ test("a clear reaches every thread that holds a snapshot, page after page, thoug
 	for (const id of [...held, "thread-m-first"]) {
 		const document = await readThreadDocument(who, id);
 		expect(document?.memory).toBeNull();
-		expect(document?.memoryClearedAt).toBeString();
 	}
 	expect(patched).not.toContain("thread-m-cleared");
-	expect(
-		(await readThreadDocument(who, "thread-m-cleared"))?.memoryClearedAt,
-	).toBeUndefined();
 });

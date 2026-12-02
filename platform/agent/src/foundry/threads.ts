@@ -60,8 +60,6 @@ export interface ThreadDocument extends CosmosDocument, ThreadHistory {
 	updatedAt: string;
 	/** What is remembered as the thread's typed turns send it (`memory-snapshot.ts`); null once an edit of the person's cleared it. Personal data: it goes with the document. */
 	memory?: MemorySnapshot | null;
-	/** When an edit of the person's last cleared `memory`, ISO UTC: a turn that read memory before then keeps no snapshot (`memoryNotClearedSince`). */
-	memoryClearedAt?: string;
 	/** On the service's conversations, a short hash of the screen's block the thread's conversation last took, and the turns since, `hash:n`; empty for none (`placePersonalization`): never the block itself. */
 	screenSent?: string;
 }
@@ -268,17 +266,12 @@ export function screenStill(read: string | undefined): string {
 		: `FROM c WHERE c.screenSent = ${JSON.stringify(read)}`;
 }
 
-/** The condition that no edit of the person's cleared the thread's memory snapshot since `readAt`, when a turn read memory. */
-export function memoryNotClearedSince(readAt: string): string {
-	return `FROM c WHERE NOT IS_DEFINED(c.memoryClearedAt) OR c.memoryClearedAt < ${JSON.stringify(readAt)}`;
-}
-
 /**
  * The memory snapshot cleared on every thread of the person's that holds
  * one, or has yet to take its first: what they removed, corrected or forgot
  * is not sent again, and what they wrote reaches their next turn on any
- * thread. Each is stamped with the time (`memoryClearedAt`), so a turn that
- * read memory before it keeps no snapshot of what it read. One page at a
+ * thread. A turn that read memory before the edit and writes its snapshot
+ * after this clear reads memory again and takes it off itself. One page at a
  * time, by id, which no write moves, so a thread a turn touches meanwhile
  * is still reached; a thread gone meanwhile is nothing to clear. A thread
  * whose clear fails does not stop the rest, which would otherwise keep the
@@ -290,7 +283,6 @@ export async function clearMemorySnapshots(
 	pageSize = THREAD_PAGE_MAX,
 ): Promise<void> {
 	const failures: unknown[] = [];
-	const clearedAt = new Date().toISOString();
 	let after = "";
 	for (;;) {
 		const page = await threads().query<ThreadDocument>(
@@ -309,7 +301,6 @@ export async function clearMemorySnapshots(
 			await threads()
 				.patch(document.id, resourceId, [
 					{ op: "set", path: "/memory", value: null },
-					{ op: "set", path: "/memoryClearedAt", value: clearedAt },
 				])
 				.catch((err: unknown) => failures.push(err));
 		const last = page.at(-1);
