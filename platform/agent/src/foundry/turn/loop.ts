@@ -154,10 +154,15 @@ export type LoopResult =
  * message after them. The conversation then keeps it, and it reads as part
  * of no message's words (`itemText`, `saidLines`). A screen gone empty is
  * said once ({@link LIVE_CONTEXT_CLEARED}), so the last one is not read as
- * still there. The answer's `screenSent` is the hash to keep once the turn
- * has finished; absent, nothing changed. A turn that sent one and ended any
- * other way keeps {@link SCREEN_UNSURE}, since the conversation may hold its
- * input or not, and the next turn sends the screen again.
+ * still there. The service truncates a long conversation from its oldest
+ * items (`truncation: "auto"`) and says nothing of it, so an unchanged
+ * screen is sent again once {@link SCREEN_RESEND_TURNS} turns have passed
+ * since it last was: the thread keeps the hash and that count, `hash:n`.
+ * The answer's `screenSent` is what to keep once the turn has finished;
+ * absent, nothing changes; `screenCarried` says the input carries the
+ * screen. A turn that carried one and ended any other way keeps
+ * {@link SCREEN_UNSURE}, since the conversation may hold its input or not,
+ * and the next turn sends the screen again.
  */
 export function placePersonalization(
 	parts: Pick<
@@ -166,7 +171,7 @@ export function placePersonalization(
 	>,
 	prepared: { input: InputItem[]; shape: TurnShape },
 	options: { breakpoint: boolean; screenSent?: string },
-): Pick<LoopContext, "personalization" | "input"> & { screenSent?: string } {
+): Pick<LoopContext, "personalization" | "input"> & ScreenToKeep {
 	if (prepared.shape.fields.store)
 		return screenedTurn(parts, prepared.input, options.screenSent ?? "");
 	const developer = (text: string, breakpoint = false): DeveloperNoteItem => ({
@@ -196,6 +201,19 @@ export function placePersonalization(
 /** What a thread keeps when it cannot tell which screen its conversation holds: never a hash, never empty, so the next turn sends the screen whatever it is. */
 export const SCREEN_UNSURE = "unsure";
 
+/**
+ * How many turns an unchanged screen goes unsent on the service's
+ * conversations before it is sent again, in case the service truncated the
+ * message that carried it.
+ * ponytail: a fixed count, not the service's truncation, which it does not
+ * report; a thread whose turns are long enough to be truncated within this
+ * many turns can still lose the screen until the count runs out.
+ */
+export const SCREEN_RESEND_TURNS = 20;
+
+/** What a turn on the service's conversations keeps of the screen once it finished, and whether its input carries the screen. */
+type ScreenToKeep = { screenSent?: string; screenCarried?: boolean };
+
 /** A short hash of the screen's block, or empty for none: what a thread keeps of the screen it last sent. */
 function screenHash(screen: string): string {
 	return screen
@@ -208,7 +226,7 @@ function screenedTurn(
 	parts: Pick<SystemPromptParts, "unscreened" | "screen">,
 	input: InputItem[],
 	screenSent: string,
-): Pick<LoopContext, "personalization" | "input"> & { screenSent?: string } {
+): Pick<LoopContext, "personalization" | "input"> & ScreenToKeep {
 	const personalization = parts.unscreened;
 	const hash = screenHash(parts.screen);
 	const said = input.findLastIndex(
@@ -217,7 +235,12 @@ function screenedTurn(
 			item.role === "user" &&
 			typeof item.content === "string",
 	);
-	if (hash === screenSent) return { personalization, input };
+	const [held = "", count] = screenSent.split(":");
+	const turns = Number(count ?? 0) + 1;
+	// No screen is nothing a truncation can take: it is not counted.
+	if (hash === held && !hash) return { personalization, input };
+	if (hash === held && turns < SCREEN_RESEND_TURNS)
+		return { personalization, input, screenSent: `${hash}:${turns}` };
 	const text = parts.screen || LIVE_CONTEXT_CLEARED;
 	// The browser's answers, with no words of the person's: the screen a control just changed, after them.
 	if (said < 0)
@@ -232,6 +255,7 @@ function screenedTurn(
 				},
 			],
 			screenSent: hash,
+			screenCarried: true,
 		};
 	const message = input[said] as MessageItem & { content: string };
 	const screened: MessageItem = {
@@ -245,6 +269,7 @@ function screenedTurn(
 		personalization,
 		input: input.map((item, i) => (i === said ? screened : item)),
 		screenSent: hash,
+		screenCarried: true,
 	};
 }
 

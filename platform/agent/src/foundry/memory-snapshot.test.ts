@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { cosmosDatabase, setCosmosDatabase } from "@platform/cosmos";
+import { cosmosDatabase } from "@platform/cosmos";
 import { REDIS_AVAILABLE } from "@platform/redis/testing";
 import type { AgentProduct, TurnEvent, TurnInput } from "../index";
 import type { FoundryAgentHost } from "./host";
 import { chooseMemory, type MemorySnapshot } from "./memory-snapshot";
 import type { FakeFoundry } from "./testing/fake-foundry";
 import { foundryParityFactory, REMEMBERED } from "./testing/parity-factory";
+import { beforeThreadPatch } from "./testing/thread-patches";
 import { readThreadDocument, type ThreadDocument } from "./threads";
 
 /**
@@ -192,25 +193,10 @@ function restoreExtractor() {
 }
 
 /** The threads container, its patches refused while `refuse` says so. */
-function refusePatches(refuse: (args: unknown[]) => boolean): () => void {
-	const real = cosmosDatabase();
-	setCosmosDatabase({
-		verify: (d) => real.verify(d),
-		container: (name) =>
-			new Proxy(real.container(name), {
-				get(target, field) {
-					const value = Reflect.get(target, field, target);
-					if (field !== "patch" || name !== "threads")
-						return typeof value === "function" ? value.bind(target) : value;
-					return async (...args: Parameters<typeof value>) => {
-						if (refuse(args)) throw new Error("the account is throttled");
-						return value.apply(target, args);
-					};
-				},
-			}),
+const refusePatches = (refuse: (args: unknown[]) => boolean) =>
+	beforeThreadPatch((args) => {
+		if (refuse(args)) throw new Error("the account is throttled");
 	});
-	return () => setCosmosDatabase(real);
-}
 
 t(
 	"what is remembered rides before the conversation as the thread's window began with it: the same bytes every turn while memory learns, and read afresh at a cut, in the same patch as the history's new start",
@@ -412,6 +398,74 @@ t(
 			const after = (await readThreadDocument(who, "thread-2"))?.memory;
 			expect(after?.block ?? "").not.toContain("I keep bees.");
 			expect(after?.held).toBeDefined();
+		} finally {
+			restoreExtractor();
+			await host.eraseResource(who);
+		}
+	},
+);
+
+t(
+	"a forget that lands after a turn read memory and before it kept its snapshot leaves no snapshot of what was forgotten",
+	async () => {
+		const { resourceId: who } = await factory.person();
+		const threadId = "thread-forgot-mid-turn";
+		rememberWhatIsSaid();
+		let forgot = false;
+		const restore = beforeThreadPatch(async (args) => {
+			const memory = (args[2] as { path: string; value: unknown }[]).find(
+				(op) => op.path === "/memory",
+			);
+			if (args[0] !== threadId || !memory?.value || forgot) return;
+			forgot = true;
+			expect(await host.forgetMemory(who)).toBe(true);
+		});
+		try {
+			await run(turn(who, "thread-said", "I keep bees."));
+			await run(turn(who, threadId, "Hello."));
+			// The turn read memory before the forget, and sent what it read.
+			expect(told()).toContain("I keep bees.");
+		} finally {
+			restore();
+			restoreExtractor();
+		}
+		try {
+			expect(forgot).toBe(true);
+			const thread = await readThreadDocument(who, threadId);
+			expect(thread?.memoryClearedAt).toBeString();
+			expect(JSON.stringify(thread?.memory ?? null)).not.toContain(
+				"I keep bees.",
+			);
+		} finally {
+			await host.eraseResource(who);
+		}
+	},
+);
+
+t(
+	"an edit that changes nothing — a correction or removal of no statement, a forget of nothing — leaves every snapshot as it was",
+	async () => {
+		const { resourceId: who } = await factory.person();
+		const threadId = "thread-edit-nothing";
+		rememberWhatIsSaid();
+		try {
+			await run(turn(who, "thread-said-first", "I keep bees."));
+			await run(turn(who, threadId, "Hello."));
+			const taken = (await readThreadDocument(who, threadId))?.memory;
+			expect(taken?.block).toContain("I keep bees.");
+			expect(await host.updateMemoryItem(who, "no-such-item", "x")).toBeNull();
+			expect(await host.removeMemoryItem(who, "no-such-item")).toBe(false);
+			expect((await readThreadDocument(who, threadId))?.memory).toEqual(taken);
+
+			// Nothing remembered: a forget finds nothing, and the snapshot of nothing stands.
+			expect(await host.forgetMemory(who)).toBe(true);
+			restoreExtractor();
+			factory.extractor.extract(() => []);
+			await run(turn(who, threadId, "Remember me?"));
+			const empty = (await readThreadDocument(who, threadId))?.memory;
+			expect(empty).toMatchObject({ block: null });
+			expect(await host.forgetMemory(who)).toBe(false);
+			expect((await readThreadDocument(who, threadId))?.memory).toEqual(empty);
 		} finally {
 			restoreExtractor();
 			await host.eraseResource(who);

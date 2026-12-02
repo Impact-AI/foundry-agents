@@ -10,8 +10,9 @@ import { foundryHistoryStore } from "./conversations";
 import type { FoundryAgentHost } from "./host";
 import type { FakeFoundry } from "./testing/fake-foundry";
 import { foundryParityFactory, REMEMBERED } from "./testing/parity-factory";
+import { beforeThreadPatch } from "./testing/thread-patches";
 import type { ThreadDocument } from "./threads";
-import { SCREEN_UNSURE } from "./turn/loop";
+import { SCREEN_RESEND_TURNS, SCREEN_UNSURE } from "./turn/loop";
 
 /**
  * A thread on the service's conversations (`history.store: foundry`), on
@@ -26,6 +27,8 @@ import { SCREEN_UNSURE } from "./turn/loop";
  */
 
 const SHELF = "shelf";
+/** What the steps tool does before it answers, while a test sets it. */
+let onStep: (() => Promise<unknown>) | undefined;
 const SHOW = "showShelf";
 const STEPS = "steps";
 
@@ -45,7 +48,10 @@ const product: AgentProduct = {
 		[STEPS]: productTool({
 			description: "Take one more step.",
 			parameters: z.object({}),
-			execute: async () => "stepped",
+			execute: async () => {
+				await onStep?.();
+				return "stepped";
+			},
 		}),
 	}),
 	clientTools: [
@@ -358,6 +364,120 @@ t(
 		const at = fake.turns().length;
 		await run(turn(threadId, "Third?", { liveContext: first }));
 		expect(screenSentNow(at, "quadrant")).toBe(true);
+		expect((await document(threadId)).screenSent).toMatch(/^[0-9a-f]{16}$/);
+	},
+);
+
+/** The screen value a patch of the threads container sets, if it sets one. */
+function screenOf(args: unknown[]): string | undefined {
+	const operations = (args[2] ?? []) as { path: string; value: unknown }[];
+	const set = operations.find((op) => op.path === "/screenSent");
+	return set === undefined ? undefined : String(set.value);
+}
+
+const panel = (value: string) => [{ label: "Open panel", value }];
+
+t(
+	"a finished turn whose screen was not kept leaves the thread unsure: a return to the earlier screen is sent",
+	async () => {
+		const threadId = "thread-screen-unkept";
+		await run(turn(threadId, "First?", { liveContext: panel("armillary") }));
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
+		const restore = beforeThreadPatch((args) => {
+			const screen = screenOf(args);
+			if (screen !== undefined && screen !== SCREEN_UNSURE)
+				throw new Error("the account is throttled");
+		});
+		try {
+			const events = await run(
+				turn(threadId, "Second?", { liveContext: panel("orrery") }),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "finish" });
+		} finally {
+			restore();
+			quiet.mockRestore();
+		}
+		expect((await document(threadId)).screenSent).toBe(SCREEN_UNSURE);
+		const at = fake.turns().length;
+		await run(turn(threadId, "Third?", { liveContext: panel("armillary") }));
+		expect(screenSentNow(at, "armillary")).toBe(true);
+	},
+);
+
+t(
+	"a thread deleted under its turn is not told the screen is unsure: nothing is written to it",
+	async () => {
+		const threadId = "thread-screen-gone";
+		await run(turn(threadId, "First?", { liveContext: panel("gnomon") }));
+		const { _etag, ...kept } = await document(threadId);
+		fake.script({ calls: [{ id: "call_gone", name: STEPS, args: {} }] });
+		onStep = () => cosmosDatabase().container("threads").delete(threadId, me);
+		const unsure: unknown[] = [];
+		const restore = beforeThreadPatch((args) => {
+			if (screenOf(args) === SCREEN_UNSURE) unsure.push(args);
+		});
+		const quiet = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const events = await run(
+				turn(threadId, "Second?", { liveContext: panel("astrolabe") }),
+			);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+		} finally {
+			onStep = undefined;
+			restore();
+			quiet.mockRestore();
+		}
+		expect(unsure).toEqual([]);
+		// Put back, so the erase at the end reaches its conversation.
+		await cosmosDatabase().container("threads").create(kept);
+	},
+);
+
+t(
+	"two turns opened on one screen and finishing out of order leave the thread unsure, never the hash of the one that finished last",
+	async () => {
+		const threadId = "thread-screen-raced";
+		await run(turn(threadId, "First?", { liveContext: panel("sundial") }));
+		fake.script({ text: "Slowly.", pace: { beforeMs: 300 } });
+		const before = fake.turns().length;
+		const slow = run(
+			turn(threadId, "Slow?", { liveContext: panel("clepsydra") }),
+		);
+		// The slow turn is asking the model, its screen read and not yet kept.
+		while (fake.turns().length === before) await Bun.sleep(5);
+		await run(turn(threadId, "Quick?", { liveContext: panel("hourglass") }));
+		expect((await document(threadId)).screenSent).toMatch(/^[0-9a-f]{16}$/);
+		expect((await slow).at(-1)).toMatchObject({ type: "finish" });
+		expect((await document(threadId)).screenSent).toBe(SCREEN_UNSURE);
+		const at = fake.turns().length;
+		await run(turn(threadId, "Which?", { liveContext: panel("clepsydra") }));
+		expect(screenSentNow(at, "clepsydra")).toBe(true);
+	},
+);
+
+t(
+	"an unchanged screen is sent again once enough turns have passed for the service to have truncated the message that carried it, and not before",
+	async () => {
+		const threadId = "thread-screen-resent";
+		await run(turn(threadId, "First?", { liveContext: panel("planisphere") }));
+		const carried: boolean[] = [];
+		for (let n = 1; n <= SCREEN_RESEND_TURNS; n++) {
+			const at = fake.turns().length;
+			await run(
+				turn(threadId, `Turn ${n}?`, { liveContext: panel("planisphere") }),
+			);
+			carried.push(screenSentNow(at, "planisphere"));
+			if (n === SCREEN_RESEND_TURNS - 1)
+				expect((await document(threadId)).screenSent).toMatch(
+					new RegExp(`^[0-9a-f]{16}:${n}$`),
+				);
+		}
+		expect(carried).toEqual(
+			Array.from(
+				{ length: SCREEN_RESEND_TURNS },
+				(_, i) => i === SCREEN_RESEND_TURNS - 1,
+			),
+		);
 		expect((await document(threadId)).screenSent).toMatch(/^[0-9a-f]{16}$/);
 	},
 );

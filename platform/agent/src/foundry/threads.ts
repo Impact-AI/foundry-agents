@@ -60,7 +60,9 @@ export interface ThreadDocument extends CosmosDocument, ThreadHistory {
 	updatedAt: string;
 	/** What is remembered as the thread's typed turns send it (`memory-snapshot.ts`); null once an edit of the person's cleared it. Personal data: it goes with the document. */
 	memory?: MemorySnapshot | null;
-	/** On the service's conversations, a short hash of the screen's block the thread's conversation last took, empty for none (`placePersonalization`): never the block itself. */
+	/** When an edit of the person's last cleared `memory`, ISO UTC: a turn that read memory before then keeps no snapshot (`memoryNotClearedSince`). */
+	memoryClearedAt?: string;
+	/** On the service's conversations, a short hash of the screen's block the thread's conversation last took, and the turns since, `hash:n`; empty for none (`placePersonalization`): never the block itself. */
 	screenSent?: string;
 }
 
@@ -213,16 +215,19 @@ export async function touchThread(
  * Where the thread's window starts now, in one patch: the own store's
  * history start when the turn moved it (`ThreadHistory.historyStart`), the
  * memory snapshot the turn took (`memory-snapshot.ts`), and the hash of the
- * screen the conversation took last (`ThreadDocument.screenSent`).
+ * screen the conversation took last (`ThreadDocument.screenSent`). With a
+ * `condition` the document no longer meets, nothing is written and it
+ * throws 412.
  */
 export async function keepThreadWindow(
 	resourceId: string,
 	threadId: string,
 	window: {
 		historyStart?: number;
-		memory?: MemorySnapshot;
+		memory?: MemorySnapshot | null;
 		screenSent?: string;
 	},
+	condition?: string,
 ): Promise<void> {
 	const operations = [
 		...(window.historyStart !== undefined
@@ -234,7 +239,7 @@ export async function keepThreadWindow(
 					},
 				]
 			: []),
-		...(window.memory
+		...(window.memory !== undefined
 			? [{ op: "set" as const, path: "/memory", value: window.memory }]
 			: []),
 		...(window.screenSent !== undefined
@@ -248,34 +253,69 @@ export async function keepThreadWindow(
 			: []),
 	];
 	if (operations.length)
-		await threads().patch(threadId, resourceId, operations);
+		await threads().patch(
+			threadId,
+			resourceId,
+			operations,
+			condition ? { condition } : {},
+		);
+}
+
+/** The condition that the thread still keeps the screen a turn read when it opened: none, when it read none. */
+export function screenStill(read: string | undefined): string {
+	return read === undefined
+		? "FROM c WHERE NOT IS_DEFINED(c.screenSent)"
+		: `FROM c WHERE c.screenSent = ${JSON.stringify(read)}`;
+}
+
+/** The condition that no edit of the person's cleared the thread's memory snapshot since `readAt`, when a turn read memory. */
+export function memoryNotClearedSince(readAt: string): string {
+	return `FROM c WHERE NOT IS_DEFINED(c.memoryClearedAt) OR c.memoryClearedAt < ${JSON.stringify(readAt)}`;
 }
 
 /**
  * The memory snapshot cleared on every thread of the person's that holds
- * one: what they removed, corrected or forgot is not sent again, and what
- * they wrote reaches their next turn on any thread. One page of the index
- * at a time; a thread gone meanwhile is nothing to clear. A thread whose
- * clear fails does not stop the rest, which would otherwise keep the text
- * of what was forgotten at rest; the failures are thrown once, at the end.
+ * one, or has yet to take its first: what they removed, corrected or forgot
+ * is not sent again, and what they wrote reaches their next turn on any
+ * thread. Each is stamped with the time (`memoryClearedAt`), so a turn that
+ * read memory before it keeps no snapshot of what it read. One page at a
+ * time, by id, which no write moves, so a thread a turn touches meanwhile
+ * is still reached; a thread gone meanwhile is nothing to clear. A thread
+ * whose clear fails does not stop the rest, which would otherwise keep the
+ * text of what was forgotten at rest; the failures are thrown once, at the
+ * end.
  */
-export async function clearMemorySnapshots(resourceId: string): Promise<void> {
+export async function clearMemorySnapshots(
+	resourceId: string,
+	pageSize = THREAD_PAGE_MAX,
+): Promise<void> {
 	const failures: unknown[] = [];
-	let cursor: string | undefined;
-	do {
-		const page = await listThreadDocuments(resourceId, {
-			cursor,
-			limit: THREAD_PAGE_MAX,
-		});
-		for (const document of page.documents)
-			if (document.memory)
-				await threads()
-					.patch(document.id, resourceId, [
-						{ op: "set", path: "/memory", value: null },
-					])
-					.catch((err: unknown) => failures.push(err));
-		cursor = page.next ?? undefined;
-	} while (cursor);
+	const clearedAt = new Date().toISOString();
+	let after = "";
+	for (;;) {
+		const page = await threads().query<ThreadDocument>(
+			{
+				query:
+					"SELECT * FROM c WHERE c.resourceId = @resourceId AND c.id > @after AND NOT IS_NULL(c.memory) ORDER BY c.id OFFSET 0 LIMIT @size",
+				parameters: [
+					{ name: "@size", value: pageSize },
+					{ name: "@resourceId", value: resourceId },
+					{ name: "@after", value: after },
+				],
+			},
+			resourceId,
+		);
+		for (const document of page)
+			await threads()
+				.patch(document.id, resourceId, [
+					{ op: "set", path: "/memory", value: null },
+					{ op: "set", path: "/memoryClearedAt", value: clearedAt },
+				])
+				.catch((err: unknown) => failures.push(err));
+		const last = page.at(-1);
+		if (page.length < pageSize || !last) break;
+		after = last.id;
+	}
 	if (failures.length)
 		throw new AggregateError(
 			failures,

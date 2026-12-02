@@ -113,10 +113,12 @@ import {
 	clearMemorySnapshots,
 	keepThreadWindow,
 	listThreadDocuments,
+	memoryNotClearedSince,
 	nameUntitledThread,
 	readThreadDocument,
 	recentStamps,
 	removeThreadDocuments,
+	screenStill,
 	setThreadTitle,
 	summaryOf,
 	type ThreadDocument,
@@ -557,6 +559,8 @@ export class FoundryAgentHost implements AgentHost {
 			};
 			// What is remembered as the thread's window holds it, the snapshot taken again where the window starts.
 			let snapshot: MemorySnapshot | undefined;
+			// No later than memory is read: an edit cleared after it leaves no snapshot of what was read.
+			const memoryReadAt = new Date().toISOString();
 			const { parts, turn, gating } = await composeTurnPrompt(
 				this.product,
 				this.prompt,
@@ -576,16 +580,31 @@ export class FoundryAgentHost implements AgentHost {
 				},
 			);
 			// Not kept costs the cache, never the turn: the next turn cuts, or snapshots, again.
-			await keepThreadWindow(input.resourceId, input.threadId, {
+			const window = {
 				historyStart: opened.prepared.windowStart,
 				memory: snapshot,
-			}).catch((err: unknown) =>
-				reportFailure(
-					"agent",
-					"where a thread's window starts was not kept",
-					err,
-				),
-			);
+			};
+			await keepThreadWindow(
+				input.resourceId,
+				input.threadId,
+				window,
+				snapshot ? memoryNotClearedSince(memoryReadAt) : undefined,
+			)
+				.catch((err: unknown) => {
+					// An edit of the person's cleared the snapshots since memory was read: none is kept of what was read.
+					if (!hasStatus(err, 412)) throw err;
+					return keepThreadWindow(input.resourceId, input.threadId, {
+						...window,
+						memory: null,
+					});
+				})
+				.catch((err: unknown) =>
+					reportFailure(
+						"agent",
+						"where a thread's window starts was not kept",
+						err,
+					),
+				);
 			const serverTools = await this.turnTools(turn, gating.skillsEnabled);
 			const definition = await this.definitionFor(
 				turn,
@@ -776,18 +795,28 @@ export class FoundryAgentHost implements AgentHost {
 						let result: LoopResult | null = null;
 						// Whether what the turn wrote is in the thread's history.
 						let kept = false;
-						// The screen this turn sent, and whether its hash was kept.
+						// What the turn keeps of the screen, what the thread kept when it opened, and whether nothing is left unsure: a turn whose input never carried the screen leaves the conversation's as it was.
 						let screenSent: string | undefined;
-						let screenSettled = false;
-						const keepScreen = (value: string) =>
-							keepThreadWindow(input.resourceId, input.threadId, {
-								screenSent: value,
-							}).catch((err: unknown) =>
-								reportFailure(
-									"agent",
-									"the screen a thread's conversation took was not kept",
-									err,
-								),
+						let screenRead: string | undefined;
+						let screenSettled = true;
+						/** Whether the thread keeps `value` now; another turn's screen kept since `condition` was read is not reported. */
+						const keepScreen = (value: string, condition?: string) =>
+							keepThreadWindow(
+								input.resourceId,
+								input.threadId,
+								{ screenSent: value },
+								condition,
+							).then(
+								() => true,
+								(err: unknown) => {
+									if (!hasStatus(err, 412))
+										reportFailure(
+											"agent",
+											"the screen a thread's conversation took was not kept",
+											err,
+										);
+									return false;
+								},
 							);
 						try {
 							// Ended while it was being put together: the model is asked nothing.
@@ -797,18 +826,20 @@ export class FoundryAgentHost implements AgentHost {
 								return;
 							}
 							const settings = await foundrySettings();
-							const { screenSent: sent, ...placed } = placePersonalization(
-								run.prompt,
-								opened.prepared,
-								{
-									breakpoint: settings.cacheBreakpoint,
-									// A conversation renewed by this turn holds no screen, whatever the thread read before.
-									screenSent: opened.prepared.renewed
-										? ""
-										: opened.thread.screenSent,
-								},
-							);
+							// A conversation renewed by this turn holds no screen, whatever the thread read before.
+							screenRead = opened.prepared.renewed
+								? ""
+								: opened.thread.screenSent;
+							const {
+								screenSent: sent,
+								screenCarried,
+								...placed
+							} = placePersonalization(run.prompt, opened.prepared, {
+								breakpoint: settings.cacheBreakpoint,
+								screenSent: screenRead,
+							});
 							screenSent = sent;
+							screenSettled = !screenCarried;
 							result = await runLoop({
 								scope: run.scope,
 								agent: { name: this.product.agentId, version: run.version },
@@ -855,11 +886,12 @@ export class FoundryAgentHost implements AgentHost {
 								return;
 							}
 							kept = true;
-							// The screen the conversation now holds; not kept costs a screen sent again, never the turn.
-							if (result.kind === "finished" && screenSent !== undefined) {
-								screenSettled = true;
-								await keepScreen(screenSent);
-							}
+							// The screen the conversation now holds, unless another turn kept one since this opened; not kept costs a screen sent again, never the turn.
+							if (result.kind === "finished" && screenSent !== undefined)
+								screenSettled = await keepScreen(
+									screenSent,
+									screenStill(screenRead),
+								);
 							if (result.kind === "finished") {
 								for (const event of finishEvents(result, result.sources))
 									emit(event);
@@ -898,7 +930,7 @@ export class FoundryAgentHost implements AgentHost {
 								await run.release();
 							}
 						} finally {
-							// Sent and not known to be taken: the next turn sends the screen again.
+							// Sent and not known to be taken, or not kept: the next turn sends the screen again.
 							if (
 								screenSent !== undefined &&
 								!screenSettled &&

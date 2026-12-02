@@ -347,7 +347,7 @@ run here, and their outputs are the next step's input.
   as a developer message) when it differs from the last one sent on the
   thread (a hash of it on the thread's document, cleared when the
   conversation is renewed and left unmatchable by a turn that did not
-  finish); every reader of a message's words leaves it out (`itemText`,
+  finish), or once `SCREEN_RESEND_TURNS` turns have passed since it was; every reader of a message's words leaves it out (`itemText`,
   `saidLines`).
 - What is remembered rides in what holds for the thread as its snapshot of it
   (`foundry/memory-snapshot.ts`), kept on the thread's document: taken on the
