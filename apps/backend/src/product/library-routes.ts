@@ -4,7 +4,7 @@ import type { AppEnv } from "../auth/context";
 import { accessOf, callerAccess, requireStanding } from "../auth/standing";
 import { problems } from "../problems";
 import { NO_STORE, refuse } from "../routes/reply";
-import { listLibrary, readDocument, searchLibrary } from "./library";
+import { listLibrary, readDocument, searchLibraryCards } from "./library";
 
 const QUERY_MAX = 400;
 const TAGS_MAX = 8;
@@ -64,11 +64,8 @@ export function libraryRoutes(): Hono<AppEnv> {
 			accessOf(c).tier,
 		);
 		if (!verdict.ok) return rateLimitedResponse(verdict.refusal);
-		// A card is a document, so one passage a document fills the cards.
-		const result = await searchLibrary(query, callerAccess(c), {
-			tags,
-			maxPerDocument: 1,
-		});
+		// One charge a request, whatever the searches an empty answer is followed by.
+		const result = await searchLibraryCards(query, callerAccess(c), { tags });
 		if (result.refused)
 			problems.report("backend.knowledge.refused", {
 				surface: "library",

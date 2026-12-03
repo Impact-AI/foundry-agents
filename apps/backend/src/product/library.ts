@@ -196,6 +196,56 @@ export async function searchLibrary(
 	};
 }
 
+/**
+ * The most single-word searches one empty library search is followed by: a
+ * bound on what one request spends, each an embedding and a reranked query.
+ *
+ * ponytail: the first words of the query, function words among them; the
+ * words past the bound are not searched.
+ */
+const MAX_TERM_SEARCHES = 8;
+/** A word shorter than this is not searched alone: "of", "km", an initial. */
+const MIN_TERM_LENGTH = 3;
+
+/** The query's distinct words, in its order, as the searches an empty answer is followed by. */
+function termsOf(query: string): string[] {
+	const words = query
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter((word) => word.length >= MIN_TERM_LENGTH);
+	return [...new Set(words)].slice(0, MAX_TERM_SEARCHES);
+}
+
+/**
+ * The library's cards for a query: one passage a document, so a card is a
+ * document. A query that names several unrelated subjects scores every
+ * document below the reranker's floor, each being about one of them, and
+ * the cards would say the library holds nothing it does hold. So a query of
+ * more than one word that finds nothing is asked again a word at a time,
+ * and the cards are the documents those searches found: in the order of the
+ * words, then each search's own, a document once. Every one is this same
+ * search as this same caller under these same tags, so the cards are what
+ * the person would have found asking for each word themselves, and nothing
+ * else. A search that found a document is returned as it is; a refused one
+ * is not asked again.
+ */
+export async function searchLibraryCards(
+	query: string,
+	access: CallerAccess | null,
+	options: { tags?: readonly string[] } = {},
+): Promise<Pick<LibrarySearch, "documents" | "refused">> {
+	const search = (text: string) =>
+		searchLibrary(text, access, { tags: options.tags, maxPerDocument: 1 });
+	const whole = await search(query);
+	const terms = termsOf(query);
+	if (whole.refused || whole.documents.length || terms.length < 2) return whole;
+	const documents = new Map<string, LibraryDocument>();
+	for (const found of await Promise.all(terms.map(search)))
+		for (const card of found.documents)
+			if (!documents.has(card.id)) documents.set(card.id, card);
+	return { documents: [...documents.values()], refused: null };
+}
+
 export interface DocumentMedia {
 	type: "image";
 	url: string;

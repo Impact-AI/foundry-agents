@@ -114,6 +114,12 @@ How Azure AI Search and Foundry IQ knowledge bases choose, filter and bill what 
 - *Evidence:* The base retrieves over the index as it is, chunks with no verdict included.
 - *What Agent on Azure does:* `knowledgeSearch` reads the chunks the base chose back under `injection eq false`, so the agent's model is handed none without a clean verdict; above `minimal` effort the base's own planning model still works over what the base retrieved. The hybrid engine, the default, never retrieves one ([documents](documents.md#retrieval-through-a-knowledge-base)).
 
+**A passage search that names several unrelated subjects can find nothing.** The semantic reranker scores a passage against the whole question, so a passage about one subject of several can fall below `retrieval.rerankerFloor`, and a search for the subjects together returns nothing the same subjects find one at a time.
+
+- *Whose:* Agent on Azure for the floor; the scoring is the service's, as observed.
+- *Evidence:* `searchChunks` drops every row under the floor ([`search.ts`](../platform/knowledge/src/query/search.ts)); `knowledgeSearch` on the hybrid engine returns what it leaves.
+- *What Agent on Azure does:* The stage's library cards ask again a word at a time when a query of several words finds no document ([architecture](architecture.md#retrieval-with-the-access-filter)). `knowledgeSearch` does not: it hands the model passages, and a search for each word would multiply them. A knowledge base, asked by the backend or by the service's own tool, ranks by its own rule and is asked once.
+
 **The Agent Service's knowledge-base tool carries nothing of the backend's.** With `retrieval.tool` at `foundry` the service asks the base itself on a typed turn: no served filter, no reranker floor, no reasoning effort and no deadline of the backend's reach that search.
 
 - *Whose:* The service, partly as Microsoft Learn describes it and partly as observed.

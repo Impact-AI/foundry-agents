@@ -7,12 +7,16 @@ import {
 } from "@platform/knowledge";
 import {
 	chunk,
+	fakePersonToken,
 	fakeSearchClient,
+	heldAnswer,
 	stagedAccessSettings,
 	stagedKnowledgeSettings,
+	stagedSettings,
+	trimmed,
 } from "@platform/knowledge/testing";
 import { scopedEnv } from "@platform/test-support";
-import { listLibrary, searchLibrary } from "./library";
+import { listLibrary, searchLibrary, searchLibraryCards } from "./library";
 
 /**
  * The shipped depot checklist is one 2072-character chunk at the indexer's
@@ -221,4 +225,186 @@ test("on the knowledge base a person's tags still constrain what is read, and th
 	await searchLibrary("arrival", null, { tags: ["depots"] });
 	expect(asked).toEqual(["arrival"]);
 	info.mockRestore();
+});
+
+/**
+ * The index as the reranker leaves a query of several unrelated subjects:
+ * every document under the floor, each being about one of them, and a
+ * document over it for a word of its own asked alone.
+ */
+function rerankedByWord() {
+	const held = heldAnswer(index);
+	index.answer = (search) => {
+		const alone = !/\s/.test(search.text ?? "");
+		return held(search).map((hit) => ({
+			...hit,
+			rerankerScore: alone && (hit.score ?? 0) > 0 ? 3 : 0.5,
+		}));
+	};
+}
+
+const asked = () => index.searches.map((s) => s.text);
+
+test("a query of several subjects that finds nothing is asked again a word at a time: the documents each word finds, once each, in the words' order", async () => {
+	rerankedByWord();
+	const result = await searchLibraryCards(
+		"Van of the DEPOT pictures, van words",
+		null,
+	);
+	// "of" is too short to ask alone, and "van" is asked once.
+	expect(asked()).toEqual([
+		"Van of the DEPOT pictures, van words",
+		"van",
+		"the",
+		"depot",
+		"pictures",
+		"words",
+	]);
+	// "van" finds the checklist and then the van's picture, and every later
+	// word that finds them again adds nothing; "pictures" finds the plain note.
+	expect(result.documents.map((d) => d.id)).toEqual([
+		DOCUMENT_ID,
+		"c".repeat(32),
+		"b".repeat(32),
+	]);
+	expect(result.refused).toBeNull();
+});
+
+test("no more words are asked alone than the bound", async () => {
+	rerankedByWord();
+	await searchLibraryCards(
+		"harbor ledger escrow lantern charter audit archive codes beacon quay",
+		null,
+	);
+	expect(asked().slice(1)).toEqual([
+		"harbor",
+		"ledger",
+		"escrow",
+		"lantern",
+		"charter",
+		"audit",
+		"archive",
+		"codes",
+	]);
+});
+
+test("a search that found a document is returned as it is, and one word that found none is not asked again", async () => {
+	const found = await searchLibraryCards("van at the depot door", null);
+	expect(found.documents.length).toBeGreaterThan(0);
+	expect(index.searches).toHaveLength(1);
+
+	rerankedByWord();
+	expect((await searchLibraryCards("lantern", null)).documents).toEqual([]);
+	expect((await searchLibraryCards("a of lantern", null)).documents).toEqual(
+		[],
+	);
+	expect(index.searches).toHaveLength(3);
+});
+
+test("each word is asked as the same caller under the same tags: the readers clause and the tags on every query, and no document the caller may not read", async () => {
+	restoreSettings();
+	restoreSettings = stagedAccessSettings({ enforceAccessControl: true });
+	index.documents.set(
+		"c_sealed_pages_0",
+		chunk({
+			chunkId: "c_sealed_pages_0",
+			documentId: "f".repeat(32),
+			path: "@sample/sealed.md",
+			title: "Sealed depot ledger",
+			tags: ["depots"],
+			groups: ["board"],
+		}),
+	);
+	index.documents.set(
+		"c_untagged_pages_0",
+		chunk({
+			chunkId: "c_untagged_pages_0",
+			documentId: "9".repeat(32),
+			path: "@sample/untagged.md",
+			title: "Depot ledger notes",
+		}),
+	);
+	rerankedByWord();
+	const result = await searchLibraryCards(
+		"depot ledger",
+		{ oid: "p-1", groups: ["staff"] },
+		{ tags: ["depots"] },
+	);
+	// The whole query under its tags and then without them, as any search
+	// relaxes them; then "depot", found under the tags, and "ledger", relaxed
+	// as the whole query was. So the tagged checklist for "depot" and the
+	// untagged notes for "ledger", and the board's document for neither.
+	expect(result.documents.map((d) => d.id)).toEqual([
+		DOCUMENT_ID,
+		"9".repeat(32),
+	]);
+	expect(asked()).toEqual([
+		"depot ledger",
+		"depot ledger",
+		"depot",
+		"ledger",
+		"ledger",
+	]);
+	const filters = index.searches.map((s) => String(s.options.filter));
+	for (const filter of filters) {
+		expect(filter).toContain("oids/any(t: t eq 'p-1')");
+		expect(filter).toContain("staff|all");
+		expect(filter).toContain("injection eq false");
+	}
+	const [tagged, relaxed] = filters;
+	expect(tagged).toContain("depots");
+	expect(filters.slice(2)).toEqual(
+		expect.arrayContaining([tagged, relaxed] as string[]),
+	);
+	expect(new Set(filters).size).toBe(2);
+});
+
+test("while Search's permissions enforce, each word is asked with the person's own token and nothing elevated", async () => {
+	restoreSettings();
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+	});
+	resetSearchClients();
+	index = trimmed(fakeSearchClient());
+	for (const [name, oid] of [
+		["mine", "p-1"],
+		["theirs", "p-2"],
+	] as const)
+		index.documents.set(
+			`c_${name}_pages_0`,
+			chunk({
+				chunkId: `c_${name}_pages_0`,
+				documentId: (name === "mine" ? "1" : "2").repeat(32),
+				path: `@sample/${name}.md`,
+				title: "Harbor ledger",
+				oids: [oid],
+				groups: [],
+			}),
+		);
+	rerankedByWord();
+	const searchToken = fakePersonToken("p-1");
+	const result = await searchLibraryCards("harbor ledger", {
+		oid: "p-1",
+		groups: [],
+		searchToken,
+	});
+	expect(result.documents.map((d) => d.id)).toEqual(["1".repeat(32)]);
+	const queries = index.searches.filter((s) =>
+		["harbor ledger", "harbor", "ledger"].includes(s.text ?? ""),
+	);
+	expect(queries.map((s) => s.text)).toEqual([
+		"harbor ledger",
+		"harbor",
+		"ledger",
+	]);
+	for (const query of queries) {
+		expect(query.options.requestOptions).toEqual(
+			queries[0]?.options.requestOptions,
+		);
+		expect(JSON.stringify(query.options.requestOptions)).toContain(searchToken);
+		expect(JSON.stringify(query.options.requestOptions)).not.toContain(
+			"elevated",
+		);
+		expect(query.options.filter).toBe(queries[0]?.options.filter);
+	}
 });
