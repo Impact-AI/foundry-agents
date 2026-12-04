@@ -2,7 +2,7 @@
 # The Microsoft Entra app registration Entra sign-in runs on, made for the
 # person deploying. Run by preprovision (`register`) and postprovision
 # (`redirect`), never on its own, and only when the environment signs in with
-# Entra (AUTH_MODE=entra, or HARDENED) and ENTRA_APP_SETUP is not false.
+# Entra (AUTH_MODE is not local, or HARDENED) and ENTRA_APP_SETUP is not false.
 #
 # register, while AUTH_MICROSOFT_ENTRA_ID_ID is empty or the vault's
 # placeholder: finds the registration named `<env>-sign-in` that the deployer
@@ -35,7 +35,7 @@ set -euo pipefail
 
 mode="${1:?entra: register or redirect}"
 [ "${ENTRA_APP_SETUP:-true}" != "false" ] || exit 0
-[ "${HARDENED:-}" = "true" ] || [ "${AUTH_MODE:-}" = "entra" ] || exit 0
+[ "${HARDENED:-}" = "true" ] || [ "${AUTH_MODE:-entra}" = "entra" ] || exit 0
 : "${AZURE_SUBSCRIPTION_ID:?entra: AZURE_SUBSCRIPTION_ID is not in the azd environment}"
 : "${AZURE_ENV_NAME:?entra: AZURE_ENV_NAME is not in the azd environment}"
 

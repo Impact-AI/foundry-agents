@@ -15,14 +15,14 @@ One template deploys in two modes; [Azure services per mode](#azure-services-per
 
 ### Demo
 
-`HARDENED=false`, the default: public endpoints, the frontend's own Container Apps ingress as the edge, and a name-only sign-in (`AUTH_MODE=local`) where every sign-in is a new person. The browser reaches the frontend alone; the backend has internal ingress only.
+`HARDENED=false`, the default: public endpoints, the frontend's own Container Apps ingress as the edge, and sign-in through Microsoft Entra ID with no role required, or with `AUTH_MODE=local` a name-only sign-in where every sign-in is a new person. The browser reaches the frontend alone; the backend has internal ingress only.
 
 ```mermaid
 flowchart LR
   user((Browser)) -->|HTTPS, and one WebSocket for live voice| ingress[Container Apps ingress<br/>public]
   ingress --> frontend
   subgraph cae [Container Apps environment, consumption]
-    frontend[frontend<br/>Next.js: name-only sign-in, chat, voice, stage]
+    frontend[frontend<br/>Next.js: sign-in, chat, voice, stage]
     backend[backend<br/>Bun + Hono: the agent's host, internal ingress only]
     migrate[migrate job<br/>the backend image, its own identity]
     frontend -->|caller assertion| backend

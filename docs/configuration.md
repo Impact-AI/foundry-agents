@@ -72,7 +72,7 @@ Set with `azd env set NAME value`. azd substitutes each into `infra/main.paramet
 | `RECORDS_API_SCOPE` | `recordsApiScope` | empty | The `.default` scope of that system's app registration, which the backend's managed identity requests a token for on every call. Empty: no token is sent. |
 | `KNOWLEDGE_BASE` | `knowledgeBase` | `false` | Make the knowledge base's planning deployment (`models.knowledgeBase`, [below](#the-knowledge-bases-planning-model)), which a search above `minimal` reasoning effort needs. The base itself is the migrate job's, made beside the index while the `knowledge` document's `retrieval.engine` is `knowledgeBase`, with or without it ([documents](documents.md#retrieval-through-a-knowledge-base)). |
 | `SEED_SAMPLE_LIBRARY` | `seedSampleLibrary` | `true` | Load the sample library's documents on every deploy. `false` removes them on the next deploy ([documents](documents.md#the-sample-library)). |
-| `AUTH_MODE` | `authMode` | `local` | `local`: a name and no password, every sign-in a new person. `entra`: Microsoft Entra ID. Hardened mode always runs `entra`. |
+| `AUTH_MODE` | `authMode` | `entra` | `entra`: Microsoft Entra ID. `local`: a name and no password, every sign-in a new person, for a demo with no app registration. Hardened mode always runs `entra`. |
 | `AUTH_REQUIRE_ROLE` | `authRequireRole` | `false` | Refuse a sign-in whose token carries neither app role `user` nor `premium`. Hardened mode always requires one. |
 
 **`ENTRA_APP_SETUP`** is read by the hooks, not the parameter file: `true` by default, and `false` stops `preprovision` making the sign-in app registration and `postprovision` adding its redirect URI, for a tenant where somebody else owns registrations. Set `AUTH_MICROSOFT_ENTRA_ID_ID` and `AUTH_MICROSOFT_ENTRA_ID_SECRET` by hand then ([deployment](deployment.md#by-hand)).
@@ -692,7 +692,7 @@ The tuning is kept on their account in Cosmos DB, never in the `agent` or `voice
 
 A value that fails is refused (`invalid_body`, naming the field). A saved tuning that no longer holds is reported as `backend.voice_tuning.stale`, and the session runs on the documents.
 
-An OpenAI voice turns the fillers off whatever the tuning says, and the panel shows them off and fixed. Speech-to-speech is offered on a deployment with no realtime deployment, on a managed model alone. The role is assigned like `premium` ([deployment](deployment.md#sign-in-with-microsoft-entra-id)); the `local` sign-in of demo mode never holds it.
+An OpenAI voice turns the fillers off whatever the tuning says, and the panel shows them off and fixed. Speech-to-speech is offered on a deployment with no realtime deployment, on a managed model alone. The role is assigned like `premium` ([deployment](deployment.md#sign-in-with-microsoft-entra-id)); a `local` sign-in never holds it.
 
 ### Not in App Configuration
 

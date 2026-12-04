@@ -8,7 +8,7 @@ Whether Agent on Azure fits a customer's project at all, and what it costs to ru
 
 **Already built and tested:**
 
-- Sign-in (Entra, or a name-only demo mode).
+- Sign-in (Entra, or a name-only sign-in for a demo).
 - Per-person conversations, memory, export and erasure.
 - Typed chat streamed over [AG-UI](patterns.md#terms).
 - Live voice through a Foundry voice agent.
@@ -77,7 +77,7 @@ Backend product behavior belongs in `apps/backend/src/product.ts` and `apps/back
 | Conversations, accounts, memory | Cosmos DB for NoSQL | `own` or `foundry` stores ([Foundry's or the deployment's own](architecture.md#foundrys-or-the-deployments-own)) | The container surface in `platform/cosmos` | Another store would implement that surface and pass its contract suite. Not supported today. |
 | Fleet-shared state | Azure Managed Redis (Entra) | Any Redis for local development | `platform/redis` | Optional: without it typed chat runs and live voice is off. |
 | Settings | Azure App Configuration | Every document, live | `platform/config` | Without a store, every document is its compiled-in default. |
-| Sign-in | Auth.js with Microsoft Entra ID, or the demo's local sign-in | Role required, groups emitted ([security](security.md#sign-in)) | `apps/frontend/src/auth-providers.ts`, the `groups` claim | Another identity provider is code, and document access by group needs its groups claim. |
+| Sign-in | Auth.js with Microsoft Entra ID, or a demo's local sign-in | Role required, groups emitted ([security](security.md#sign-in)) | `apps/frontend/src/auth-providers.ts`, the `groups` claim | Another identity provider is code, and document access by group needs its groups claim. |
 | Telemetry | OpenTelemetry to Application Insights | Sampling, on or off | `platform/observability` | Unset the connection string and telemetry is off. |
 
 **Combinations that are refused**, before anything is made where possible: zone redundancy without the private network, the Foundry memory store on a private deployment, and an unknown component value. The rules live in one table in code, and the hooks and the deploy's job apply them ([where a combination is refused](deployment.md#choose-components-at-deploy-time)).

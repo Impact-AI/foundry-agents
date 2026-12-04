@@ -166,8 +166,8 @@ function appSetting(overrides: Record<string, unknown>, name: string) {
 it("sign-in is as asked in the demo and the identity provider's when hardened, on both apps", () => {
 	const modes = (overrides: Record<string, unknown>) =>
 		appSetting(overrides, "AUTH_MODE");
-	expect(modes({})).toEqual(["local", "local"]);
-	expect(modes({ authMode: "entra" })).toEqual(["entra", "entra"]);
+	expect(modes({})).toEqual(["entra", "entra"]);
+	expect(modes({ authMode: "local" })).toEqual(["local", "local"]);
 	expect(modes({ hardened: true, authMode: "local" })).toEqual([
 		"entra",
 		"entra",

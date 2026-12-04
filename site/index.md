@@ -122,12 +122,12 @@ Voice works the same way. Asked aloud to chart a project's spend by quarter, it 
 </li>
 <li>
 
-**Deploy.** With an Azure subscription, the Azure Developer CLI and the Azure CLI, the template provisions and deploys everything in demo mode in about 30 minutes ([deploy](/deployment#deploy)). Open the frontend address it prints and sign in with any name. Demo mode is for sample and public data, never for real data.
+**Deploy.** With an Azure subscription, the Azure Developer CLI and the Azure CLI, the template provisions and deploys everything in demo mode in about 30 minutes ([deploy](/deployment#deploy)). Open the frontend address it prints and sign in with your Microsoft Entra ID account. Demo mode is for sample and public data, never for real data.
 
 </li>
 <li>
 
-**Load your documents.** On the demo deployment, load only sample or public documents: anyone can sign in with a name there, and who may read a document is not enforced. Put the customer's documents, with who may read each one, on a hardened deployment ([load a library](/documents#load-a-library), [demo and hardened](/deployment#demo-and-hardened)).
+**Load your documents.** On the demo deployment, load only sample or public documents: anyone in the tenant can sign in there, and who may read a document is not enforced. Put the customer's documents, with who may read each one, on a hardened deployment ([load a library](/documents#load-a-library), [demo and hardened](/deployment#demo-and-hardened)).
 
 </li>
 <li>

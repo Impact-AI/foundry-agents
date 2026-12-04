@@ -5,7 +5,7 @@
 # Opt-in and never in CI: it talks to your deployment. It reads the azd
 # environment, then checks that the frontend answers on /health and at the
 # door, and that an API call without a session is refused with 401. With the
-# demo's sign-in (AUTH_MODE=local) it goes on as a new person: signs in, lists
+# name-only sign-in (AUTH_MODE=local) it goes on as a new person: signs in, lists
 # the library (the sample's documents, unless SEED_SAMPLE_LIBRARY is false),
 # sends one chat turn and reads the answer as it streams, then deletes the
 # account it made, so the run leaves nothing behind. Under entra it stops

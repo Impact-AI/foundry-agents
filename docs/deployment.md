@@ -4,7 +4,7 @@ This page takes whoever runs `azd up`, an operator or a developer trying Agent o
 
 > **Choose demo or hardened mode first.** Some of what hardened mode sets cannot change on an existing environment ([changing an existing environment](#changing-an-existing-environment)).
 >
-> - **Demo mode** (the default) is for trying Agent on Azure on sample or public data. Public endpoints, a sign-in anyone can use, the lower running cost. Every sign-in is a new account, so the Foundry memory store (at most 100 accounts) fills after about 100 sign-ins, and spend is bounded per account, not per person. Keep the demo's address private, set an Azure budget alert, and `azd down` when you are done ([known gaps](security.md#known-gaps)).
+> - **Demo mode** (the default) is for trying Agent on Azure on sample or public data. Public endpoints, Entra sign-in open to anyone in the tenant, the lower running cost. With `AUTH_MODE=local` anyone at all signs in, with a name, and every sign-in is a new account, so the Foundry memory store (at most 100 accounts) fills after about 100 sign-ins, and spend is bounded per account, not per person. Keep the demo's address private, set an Azure budget alert, and `azd down` when you are done ([known gaps](security.md#known-gaps)).
 > - **Hardened mode** (`azd env set HARDENED true` before the first `azd up`) is for real users and data. Private networking, Front Door with a WAF, Entra sign-in with a role required, and a higher fixed cost.
 >
 > [Demo and hardened](#demo-and-hardened) lists every difference, and [cost](cost.md) the prices.
@@ -34,7 +34,7 @@ azd up
 
 **AI Search may refuse the region.** Azure AI Search capacity varies by region, and some regions refuse new services ([Choose a region for Azure AI Search](https://learn.microsoft.com/en-us/azure/search/search-region-support), a region's footnote: "This region is in high demand, which prevents the creation of new search services"). The search service then fails within a minute, with `InsufficientResourcesAvailable` at the end of azd's output under a misleading headline ([troubleshooting](#troubleshooting)). The run keeps going until every sibling resource has finished (often twenty minutes) and leaves no search service behind. Then run `azd env set AZURE_SEARCH_LOCATION <another region>` and `azd up` again. Search alone is placed in that region, private endpoint included, and everything else stays where it was ([regions and model quota](#regions-and-model-quota)). Set it before the first `azd up` if you know your region is short; it costs nothing when the region has capacity.
 
-A clean demo `azd up` takes about 30 minutes, much of it the Foundry project's [capability host](patterns.md#terms); a first attempt a region refuses costs about 20 minutes more, and the re-run keeps everything already made. At the end azd prints two `Endpoint:` lines, not `FRONTEND_URL`: the backend's (`…internal…`) and the frontend's. Open the frontend's and sign in with a name (the demo's `local` sign-in); the same address is `FRONTEND_URL` in `azd env get-values`.
+A clean demo `azd up` takes about 30 minutes, much of it the Foundry project's [capability host](patterns.md#terms); a first attempt a region refuses costs about 20 minutes more, and the re-run keeps everything already made. At the end azd prints two `Endpoint:` lines, not `FRONTEND_URL`: the backend's (`…internal…`) and the frontend's. Open the frontend's and sign in with your Microsoft Entra ID account ([sign-in](#sign-in-with-microsoft-entra-id); with `AUTH_MODE=local`, with a name); the same address is `FRONTEND_URL` in `azd env get-values`.
 
 ### Deployment checker
 
@@ -182,8 +182,8 @@ One switch, `azd env set HARDENED true`, moves the deployment from demo mode to 
 | Key Vault | Purge protection off, so `azd down --purge` frees the name. | Purge protection on. | `KEY_VAULT_PURGE_PROTECTION` |
 | Zone redundancy | None; Cosmos DB serverless. | Zone-redundant environment, ZRS storage, replicated Redis, zone-redundant Cosmos DB, and at least two replicas of each app and of AI Search ([zone redundancy](#zone-redundancy-hardened)). | `ZONE_REDUNDANT` |
 | Azure Policy (audit) | Local authentication off, on the Foundry account, Cosmos DB, AI Search and Storage. | The same, and their public network access off. | `POLICY_AUDIT` (`false` assigns none) |
-| Sign-in | `AUTH_MODE` as set (`local` by default); `AUTH_REQUIRE_ROLE` as set. | `entra` and a role required, whatever those say. The apps refuse to start hardened otherwise. | — |
-| Memory | The Foundry memory store (preview). It holds at most 100 accounts, and every `local` sign-in makes a new account, so a pilot past about 100 sign-ins needs `own` ([memory](limitations.md#memory)). | The deployment's own store in Cosmos DB, since the Foundry store cannot run behind private endpoints ([memory, hardened](#storage-memory-and-deploying-hardened)). | `MEMORY_STORE` (`foundry` or `own`; empty follows `PRIVATE_NETWORKING`) |
+| Sign-in | `AUTH_MODE` as set (`entra` by default); `AUTH_REQUIRE_ROLE` as set. | `entra` and a role required, whatever those say. The apps refuse to start hardened otherwise. | — |
+| Memory | The Foundry memory store (preview). It holds at most 100 accounts, and every `local` sign-in makes a new account, so a `local` pilot past about 100 sign-ins needs `own` ([memory](limitations.md#memory)). | The deployment's own store in Cosmos DB, since the Foundry store cannot run behind private endpoints ([memory, hardened](#storage-memory-and-deploying-hardened)). | `MEMORY_STORE` (`foundry` or `own`; empty follows `PRIVATE_NETWORKING`) |
 | Web search | On: the Agent Service's web search sends the search words it chooses to Bing, outside the Azure compliance boundary ([privacy](privacy.md#what-is-stored)). | The same. | Remove `webSearch` from the [`tools`](configuration.md#tools) document's `enabled_tools` |
 | Document readers | Recorded, not enforced: the `access` document is seeded with `enforceAccessControl: false`, so everyone signed in can find every document. | Enforced: seeded with `enforceAccessControl: true` and `globalDocumentAccess: true`. A document whose `access.json` names readers is held to them; one open to `all`, like the sample library, stays open to everyone signed in. | The stored `access` document ([below](#storage-memory-and-deploying-hardened)) |
 
@@ -277,11 +277,11 @@ agent.memory.store_unreachable_private: memory.store is foundry on a private dep
 
 ## Sign-in with Microsoft Entra ID
 
-The demo's `local` sign-in takes a name and no password; every sign-in is a new person who cannot come back once the session ends. Use `entra` to keep anyone's history. Hardened always uses `entra`.
+`AUTH_MODE` is `entra` by default, so a first `azd up` needs a deployer who may register applications in the tenant, or a registration made by hand. Until the deployment holds a registration's values, the frontend refuses to start. A demo may instead run `local` (`azd env set AUTH_MODE local`): a name and no password, where every sign-in is a new person who cannot come back once the session ends. Hardened always uses `entra`.
 
 ### What the hooks do
 
-With `AUTH_MODE=entra` (or `HARDENED=true`), signed in to `az` as a person, and no client id in the environment (empty, or the vault's placeholder `unset`), `preprovision` makes the registration through `hooks/entra` as you, before the template runs:
+Unless `AUTH_MODE` is `local` on a demo, signed in to `az` as a person, and no client id in the environment (empty, or the vault's placeholder `unset`), `preprovision` makes the registration through `hooks/entra` as you, before the template runs:
 
 1. **The registration** `<environment name>-sign-in`: single tenant, platform *Web*, redirect URI `<FRONTEND_URL>/api/auth/callback/microsoft-entra-id` once `FRONTEND_URL` exists. A registration of that name you already own is completed rather than duplicated; one somebody else owns is left alone and a new one is made.
 2. **Three app roles**, member type *Users/Groups*: `user` ("May sign in"), `premium` ("The premium tier") and `tester` ("Tunes live voice for their own sessions"). With `AUTH_REQUIRE_ROLE` (always on hardened), a token with neither `user` nor `premium` is refused; `tester` shows Settings → Voice tuning ([configuration](configuration.md#who-tunes-voice)) and admits nobody on its own. A role a found registration lacks is added beside the ones it has.
@@ -304,7 +304,6 @@ az ad app create --display-name my-agent --sign-in-audience AzureADMyOrg \
   --web-redirect-uris "$FRONTEND_URL/api/auth/callback/microsoft-entra-id" --app-roles @approles.json
 az ad app update --id <appId> --set groupMembershipClaims=ApplicationGroup
 az ad sp create --id <appId>
-azd env set AUTH_MODE entra
 azd env set AUTH_MICROSOFT_ENTRA_ID_ID <appId>
 azd env set AUTH_MICROSOFT_ENTRA_ID_SECRET "$(az ad app credential reset --id <appId> --append --query password -o tsv)"
 azd provision

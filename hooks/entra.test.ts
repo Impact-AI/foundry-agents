@@ -302,7 +302,6 @@ eachTwin(
 		for (const env of [
 			{ ...ENTRA, AUTH_MICROSOFT_ENTRA_ID_ID: "app-kept" },
 			{ AUTH_MODE: "local" },
-			{},
 			{ ...ENTRA, ENTRA_APP_SETUP: "false" },
 			{ HARDENED: "true", ENTRA_APP_SETUP: "false" },
 		]) {
@@ -310,6 +309,17 @@ eachTwin(
 			expect(exitCode).toBe(0);
 			expect(calls).toEqual([]);
 			expect(sets).toEqual([]);
+		}
+	},
+);
+
+eachTwin(
+	"an environment that names no mode signs in with Entra, as the template's default does",
+	(shell) => {
+		for (const env of [{}, { AUTH_MODE: "" }]) {
+			const { exitCode, calls } = run(shell, env, "register");
+			expect(exitCode).toBe(0);
+			expect(calls.some((c) => c.startsWith("ad app create"))).toBe(true);
 		}
 	},
 );

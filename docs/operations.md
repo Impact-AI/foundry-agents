@@ -17,7 +17,7 @@ Two checks ship, for different moments:
 ./scripts/smoke.sh        # or ./scripts/smoke.ps1, from the repository root, after azd up
 ```
 
-It reads `FRONTEND_URL`, `AUTH_MODE` and `SEED_SAMPLE_LIBRARY` from the azd environment and checks that the frontend answers `/health` and the sign-in page, and that an API call without a session is refused with 401. With the demo's `local` sign-in it then signs in as a new person, lists the library, sends one chat turn and reads the streamed answer, and deletes the account it made. Under `entra` it stops after the unauthenticated checks, because a sign-in there is a person at Microsoft's page. It needs `azd` and `curl` (or PowerShell 7). CI never runs it against a deployment; the frontend's end-to-end suite runs both the shell and the PowerShell version against local servers so they stay true to the app.
+It reads `FRONTEND_URL`, `AUTH_MODE` and `SEED_SAMPLE_LIBRARY` from the azd environment and checks that the frontend answers `/health` and the sign-in page, and that an API call without a session is refused with 401. With `local` sign-in it then signs in as a new person, lists the library, sends one chat turn and reads the streamed answer, and deletes the account it made. Under `entra` it stops after the unauthenticated checks, because a sign-in there is a person at Microsoft's page. It needs `azd` and `curl` (or PowerShell 7). CI never runs it against a deployment; the frontend's end-to-end suite runs both the shell and the PowerShell version against local servers so they stay true to the app.
 
 ### Health endpoints
 

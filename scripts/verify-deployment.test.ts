@@ -1125,7 +1125,7 @@ describe("the run", () => {
 			zonal: false,
 			frontDoor: false,
 			jumpHost: false,
-			authMode: "local",
+			authMode: "entra",
 		});
 	});
 
@@ -1453,7 +1453,12 @@ describe("a run that cannot be made as asked is refused, never passed half check
 			"AZURE_SUBSCRIPTION_ID",
 		);
 		expect(
-			refusedRun({}, parseArgs(["--only", "web"]), web, undefined),
+			refusedRun(
+				{ AUTH_MODE: "local" },
+				parseArgs(["--only", "web"]),
+				web,
+				undefined,
+			),
 		).toBeNull();
 		const privateDestructive = selected(
 			parseArgs(["--only", "destructive", "--destructive"]),

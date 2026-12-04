@@ -1,7 +1,7 @@
 # The Microsoft Entra app registration Entra sign-in runs on, made for the
 # person deploying. Run by preprovision (`register`) and postprovision
 # (`redirect`), never on its own, and only when the environment signs in with
-# Entra (AUTH_MODE=entra, or HARDENED) and ENTRA_APP_SETUP is not false.
+# Entra (AUTH_MODE is not local, or HARDENED) and ENTRA_APP_SETUP is not false.
 #
 # register, while AUTH_MICROSOFT_ENTRA_ID_ID is empty or the vault's
 # placeholder: finds the registration named `<env>-sign-in` that the deployer
@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 trap { [Console]::Error.WriteLine("$_"); exit 1 }
 
 if ($env:ENTRA_APP_SETUP -eq 'false') { exit 0 }
-if ($env:HARDENED -ne 'true' -and $env:AUTH_MODE -ne 'entra') { exit 0 }
+if ($env:HARDENED -ne 'true' -and $env:AUTH_MODE -and $env:AUTH_MODE -ne 'entra') { exit 0 }
 if (-not $env:AZURE_SUBSCRIPTION_ID) { throw 'entra: AZURE_SUBSCRIPTION_ID is not in the azd environment' }
 if (-not $env:AZURE_ENV_NAME) { throw 'entra: AZURE_ENV_NAME is not in the azd environment' }
 

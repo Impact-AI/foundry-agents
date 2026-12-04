@@ -20,7 +20,7 @@ Release: <commit, which the engineering team supplies>    Environment: <name>   
 | -- | ------------------------------------------------------------ | ---------- | ---- | ----------------------------- | ------------- |
 | P1 | People never see a document restricted to someone else      |            |      |                               |               |
 | P2 | A restricted picture's link is refused to others             |            |      |                               |               |
-| P3 | A demo sign-in sees only documents open to everyone (demo)   |            |      |                               |               |
+| P3 | A local sign-in sees only documents open to everyone (demo)   |            |      |                               |               |
 | P4 | A tool answers only for the signed-in person                 |            |      |                               |               |
 | P5 | Nothing answers without a session                            |            |      |                               |               |
 | T1 | Questions about the business system get its real data       |            |      |                               |               |
@@ -81,7 +81,7 @@ The run writes a Markdown and a JSON report, `verify-report.md` and `verify-repo
 | --- | --- | --- | --- |
 | P1 | **Given** two people in different Entra groups and a document restricted to each group, with `enforceAccessControl` on. **When** each one asks about the other's document. **Then** neither one's answer, sources, library or reader shows it. | [`readers.library.test.ts`](../platform/knowledge/src/query/readers.library.test.ts) (search, by id, by picture); [`access.e2e.ts`](../apps/frontend/e2e/access.e2e.ts) (the library, a picture) | Manual: two test users, one restricted document each ([what only a deployment proves](testing.md#what-only-a-deployment-proves); the steps, hardened: [check readers on a hardened deployment](documents.md#check-readers-on-a-hardened-deployment)) |
 | P2 | **Given** a picture inside a restricted document, with `enforceAccessControl` on. **When** someone outside its readers requests its URL directly. **Then** it is refused. | `access.e2e.ts` | Manual, with P1's users |
-| P3 | **Given** a person signed in with the demo's local sign-in, with `enforceAccessControl` on. **Then** they see only documents open to `all`. | `readers.library.test.ts` | Manual on a demo deployment |
+| P3 | **Given** a person signed in with a demo's local sign-in (`AUTH_MODE=local`), with `enforceAccessControl` on. **Then** they see only documents open to `all`. | `readers.library.test.ts` | Manual on a demo deployment with `AUTH_MODE=local` |
 | P4 | **Given** a tool that reaches your system. **When** the model passes another person's id in the tool's arguments. **Then** the tool still answers only as the caller, because it reads who is calling from `currentTurn()` and never from its input. | Your tool's unit test, with two callers (the [worked example](worked-example.md) has one) | Manual: ask, as a user who lacks access, for a record they may not see |
 | P5 | **Given** no session, or a session from another origin. **Then** every API route is refused. | [`same-origin.test.ts`](../apps/frontend/src/same-origin.test.ts); the backend's route-table test in [`erase.flow.test.ts`](../apps/backend/src/erase.flow.test.ts) | `the API refuses a caller with no session`, `a write from another origin is refused` |
 

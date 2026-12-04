@@ -202,7 +202,7 @@ export function modeOf(env: Record<string, string>): Mode {
 		zonal: resolve(env.ZONE_REDUNDANT, hardened),
 		frontDoor: resolve(env.USE_FRONT_DOOR, hardened),
 		jumpHost: isPrivate && truthy(env.DEVELOPER_ACCESS),
-		authMode: hardened || env.AUTH_MODE === "entra" ? "entra" : "local",
+		authMode: !hardened && env.AUTH_MODE === "local" ? "local" : "entra",
 	};
 }
 

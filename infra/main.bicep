@@ -184,7 +184,7 @@ param seedSampleLibrary bool = true
 
 @description('How people sign in, decided once for both apps: entra, the identity provider, or local, a demo sign-in with a name and no password in which every sign-in is a new person. Hardened deployments sign in through the provider only, whatever this says.')
 @allowed(['local', 'entra'])
-param authMode string = 'local'
+param authMode string = 'entra'
 @description('Refuse a sign-in whose token carries neither of the app roles user, premium. Hardened deployments always refuse one, whatever this says.')
 param authRequireRole bool = false
 var signInMode = hardened ? 'entra' : authMode
