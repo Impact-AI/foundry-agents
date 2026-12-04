@@ -95,10 +95,19 @@ export function failureEvent(
 	reason: string,
 	searchAsPerson = false,
 ): Extract<TurnEvent, { type: "error" }> {
-	if (searchAsPerson && serviceErrorOf(error)?.code === "tool_user_error") {
+	const service = serviceErrorOf(error);
+	if (searchAsPerson && service?.code === "tool_user_error") {
 		problems.report("agent.turn.search_token_refused", { reason });
+		// The service's own words beside the reading of them: it lays every
+		// fault of a tool call's to the request under this one code, so they
+		// are what tells a refused token from anything else. Never a token,
+		// should the service ever quote one.
+		const words = (service as { message?: unknown }).message;
 		console.warn(
 			"[agent] the service's knowledge-base tool refused a turn's search: the person's Search token was not accepted",
+			typeof words === "string"
+				? `(the service: ${words.replace(/eyJ[\w-]+\.[\w-]+(\.[\w-]*)?/g, "[token]").slice(0, 300)})`
+				: "(the service gave no message)",
 		);
 		return { type: "error", code: "turn.search_refused" };
 	}

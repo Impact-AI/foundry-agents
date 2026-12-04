@@ -40,6 +40,16 @@ const redeeming = new Map<string, Promise<string | null>>();
 /** People whose token is held at once; past it the oldest is redeemed again when next needed. */
 const MAX_HELD = 2_000;
 
+/**
+ * How long a redemption that issued no token stands for the sign-in it was
+ * asked with: every page and call of the person's asks for the token, and a
+ * provider that refuses, or cannot be reached, would be asked by each of
+ * them, each waiting out the request. Held with the refresh token it was
+ * for, so a sign-in made since is asked at once.
+ */
+const REFUSED_MS = 30_000;
+const refused = new Map<string, { refreshToken: string; until: number }>();
+
 /** A token with less than this left is redeemed again: a turn it is sent with can run for minutes. */
 const MIN_LIFE_MS = 5 * 60_000;
 
@@ -103,7 +113,8 @@ async function redeem(refreshToken: string): Promise<Held | null> {
  * one, or one redeemed with the session's refresh token. Null when the
  * provider issues none — consent withdrawn, the permission never granted,
  * the provider unreachable — which the backend answers by refusing the
- * search by name, never by searching as nobody.
+ * search by name, never by searching as nobody; and null without asking
+ * for a short while after (`REFUSED_MS`).
  */
 export async function searchTokenFor(
 	accountId: string,
@@ -112,6 +123,9 @@ export async function searchTokenFor(
 ): Promise<string | null> {
 	const have = held.get(accountId);
 	if (have && have.expiresAt - Date.now() > minLifeMs) return have.token;
+	const none = refused.get(accountId);
+	if (none?.refreshToken === refreshToken && none.until > Date.now())
+		return null;
 	let pending = redeeming.get(accountId);
 	if (!pending) {
 		pending = redeem(refreshToken)
@@ -131,6 +145,19 @@ export async function searchTokenFor(
 				);
 				return null;
 			})
+			.then((token) => {
+				refused.delete(accountId);
+				if (token) return token;
+				refused.set(accountId, {
+					refreshToken,
+					until: Date.now() + REFUSED_MS,
+				});
+				for (const oldest of refused.keys()) {
+					if (refused.size <= MAX_HELD) break;
+					refused.delete(oldest);
+				}
+				return null;
+			})
 			.finally(() => redeeming.delete(accountId));
 		redeeming.set(accountId, pending);
 	}
@@ -141,4 +168,5 @@ export async function searchTokenFor(
 export function resetSearchTokens(): void {
 	held.clear();
 	redeeming.clear();
+	refused.clear();
 }

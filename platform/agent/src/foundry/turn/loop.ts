@@ -428,6 +428,41 @@ async function* stepEvents(
 	}
 }
 
+/**
+ * What one result of the service's own knowledge-base tool named, or
+ * nothing when it could not be read. A result that holds something and
+ * names no document is said: the documents are read from a shape the
+ * service does not document, and one that changed would otherwise show only
+ * as answers with nothing under them. The result is the library's text, so
+ * its length is logged and never the result.
+ */
+export async function serviceSourcesOf(
+	output: string,
+	read: (output: string) => DocumentSource[] | Promise<DocumentSource[]>,
+): Promise<DocumentSource[]> {
+	let named: DocumentSource[] = [];
+	try {
+		named = await read(output);
+	} catch {}
+	if (!named.length && !holdsNothing(output))
+		console.warn(
+			`[agent] a result of the service's knowledge-base tool (${output.length} characters) named no document: no source is shown for it, and the shape the service writes its results in may have changed`,
+		);
+	return named;
+}
+
+/** Whether a tool's result is one that found nothing: blank, or JSON that holds only empty lists. */
+function holdsNothing(output: string): boolean {
+	try {
+		const result: unknown = JSON.parse(output);
+		return result && typeof result === "object"
+			? Object.values(result).every((v) => Array.isArray(v) && !v.length)
+			: !result;
+	} catch {
+		return !output.trim();
+	}
+}
+
 /** What a tool's answer named, or nothing when it failed or the tool names no document: a typed turn's call or a live session's. */
 export function sourcesOf(
 	tools: ProductTools,
@@ -505,14 +540,14 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		usage.inputTokens += response.usage?.inputTokens ?? 0;
 		usage.outputTokens += response.usage?.outputTokens ?? 0;
 		if (response.text) said.push(response.text);
-		for (const output of response.toolOutputs)
-			try {
+		const serviceSources = ctx.serviceSources;
+		if (serviceSources)
+			for (const output of response.toolOutputs)
 				sources.push(
-					...((await runInTurnScope(ctx.scope, () =>
-						ctx.serviceSources?.(output),
-					)) ?? []),
+					...(await serviceSourcesOf(output, (result) =>
+						runInTurnScope(ctx.scope, () => serviceSources(result)),
+					)),
 				);
-			} catch {}
 		if (response.end.kind === "failed")
 			return {
 				kind: "failed",

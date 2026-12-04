@@ -18,6 +18,7 @@ import {
 } from "../index/definition";
 import type { ChunkDocument } from "../index/documents";
 import {
+	type IndexTrimming,
 	PERMISSION_CANARY_READERS,
 	probeTrimming,
 	TRIMMING_PROBE_TTL_MS,
@@ -191,23 +192,32 @@ async function enablePermissions(
  * ends the trimming: the SDK's service version carries no permission
  * filter, and the service answers its write of an index by clearing the
  * marks and the option (observed behavior, not a documented contract).
- * Answers whether the index was trimming.
+ * Answers whether the index was seen trimming.
  */
 async function awaitReplicas(
 	definition: SearchIndex,
 	options: EnsureOptions,
 ): Promise<boolean> {
-	// One look, and a look that fails changes nothing: on a first deploy the
-	// job's own role on the index may not have applied yet, and an index left
-	// trimming only serves less until the next run.
-	const trimming = await probeTrimming(searchClient()).catch(() => null);
-	if (trimming !== "trimmed") return false;
+	// One look. A look that fails does not say the index is not trimming, and
+	// the write follows either way, so it is waited for as if it were: on a
+	// first deploy the job's own role on the index may not have applied yet,
+	// which costs that run the wait and nothing else. An index that is not
+	// there trims nothing.
+	let trimming: IndexTrimming | null = null;
+	try {
+		trimming = await probeTrimming(searchClient());
+	} catch (err) {
+		if (isNotFound(err)) return false;
+	}
+	if (trimming && trimming !== "trimmed") return false;
 	const wait = options.replicasMs ?? configTtlMs() + TRIMMING_PROBE_TTL_MS;
 	console.warn(
-		`[index] "${definition.name}" still trims by Search's permissions and access.enforcedBy no longer asks for them: ending the trimming in ${Math.round(wait / 1000)}s, once every replica has read the setting`,
+		trimming
+			? `[index] "${definition.name}" still trims by Search's permissions and access.enforcedBy no longer asks for them: ending the trimming in ${Math.round(wait / 1000)}s, once every replica has read the setting`
+			: `[index] "${definition.name}" did not say whether it still trims by Search's permissions, and the write that follows ends any trimming: writing it in ${Math.round(wait / 1000)}s, once every replica has read the setting`,
 	);
 	await new Promise((r) => setTimeout(r, wait));
-	return true;
+	return trimming === "trimmed";
 }
 
 /**

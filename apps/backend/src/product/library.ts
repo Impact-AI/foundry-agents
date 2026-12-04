@@ -6,6 +6,7 @@ import {
 	type KnowledgeBaseEffort,
 	knowledgeBaseSearch,
 	listDocuments,
+	PersonTokenRefusedError,
 	picturesOf,
 	type RetrievalRefusal,
 	readDocument as readLibraryDocument,
@@ -207,11 +208,17 @@ const MAX_TERM_SEARCHES = 8;
 /** A word shorter than this is not searched alone: "of", "km", an initial. */
 const MIN_TERM_LENGTH = 3;
 
-/** The query's distinct words, in its order, as the searches an empty answer is followed by. */
+/**
+ * The query's distinct words, in its order, as the searches an empty answer
+ * is followed by. A combining mark is part of its word, composed where it
+ * can be: a script written with marks has words, and a lowercased dotted
+ * capital I is an i and a mark.
+ */
 function termsOf(query: string): string[] {
 	const words = query
+		.normalize("NFC")
 		.toLowerCase()
-		.split(/[^\p{L}\p{N}]+/u)
+		.split(/[^\p{L}\p{N}\p{M}]+/u)
 		.filter((word) => word.length >= MIN_TERM_LENGTH);
 	return [...new Set(words)].slice(0, MAX_TERM_SEARCHES);
 }
@@ -228,6 +235,16 @@ function termsOf(query: string): string[] {
  * the person would have found asking for each word themselves, and nothing
  * else. A search that found a document is returned as it is; a refused one
  * is not asked again.
+ *
+ * The follow-up is bounded as the first search is. A word's search under
+ * tags is asked again without them when it finds nothing (`retrieve`), so
+ * under tags half as many words are asked and the queries stay within the
+ * bound; and the cards are at most the first search's own most. A word's
+ * search that fails is left out and said on stderr, since the first search
+ * answered and the cards are no worse for a word not asked. Two answers are
+ * not a miss and are never returned as one: a word's search refused for the
+ * caller is the whole answer, no cards and the reason, and a person's token
+ * Search refused is thrown as it came.
  */
 export async function searchLibraryCards(
 	query: string,
@@ -237,13 +254,31 @@ export async function searchLibraryCards(
 	const search = (text: string) =>
 		searchLibrary(text, access, { tags: options.tags, maxPerDocument: 1 });
 	const whole = await search(query);
-	const terms = termsOf(query);
+	const tagged = options.tags?.some((t) => t.trim()) ?? false;
+	const terms = termsOf(query).slice(
+		0,
+		tagged ? MAX_TERM_SEARCHES / 2 : MAX_TERM_SEARCHES,
+	);
 	if (whole.refused || whole.documents.length || terms.length < 2) return whole;
 	const documents = new Map<string, LibraryDocument>();
-	for (const found of await Promise.all(terms.map(search)))
-		for (const card of found.documents)
+	for (const found of await Promise.allSettled(terms.map(search))) {
+		if (found.status === "rejected") {
+			const err: unknown = found.reason;
+			if (err instanceof PersonTokenRefusedError) throw err;
+			console.error(
+				`[backend] a library search for one word of a query failed and was left out: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
+			);
+			continue;
+		}
+		if (found.value.refused)
+			return { documents: [], refused: found.value.refused };
+		for (const card of found.value.documents)
 			if (!documents.has(card.id)) documents.set(card.id, card);
-	return { documents: [...documents.values()], refused: null };
+	}
+	return {
+		documents: [...documents.values()].slice(0, MAX_PASSAGES),
+		refused: null,
+	};
 }
 
 export interface DocumentMedia {

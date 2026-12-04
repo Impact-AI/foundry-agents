@@ -15,6 +15,13 @@ test("a balanced phrase quote survives; an unbalanced one goes; operators and a 
 	);
 });
 
+test("a hyphen behind a backslash leads its token once the backslash is gone, and goes with it", () => {
+	expect(lexicalText("depot \\-rollout")).toBe("depot rollout");
+	expect(lexicalText("depot \\\\--rollout north\\-south")).toBe(
+		"depot rollout north south",
+	);
+});
+
 test("text that was nothing but operators is empty; a long text is cut on a word and left balanced", () => {
 	expect(lexicalText("*** (|) ***")).toBe("");
 	expect(lexicalText("")).toBe("");

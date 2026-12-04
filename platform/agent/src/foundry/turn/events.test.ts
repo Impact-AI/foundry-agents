@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import type { TurnEvent } from "../../contract/messages";
 import { problems } from "../../keys";
-import { readResponse, type StreamEvent } from "./events";
+import { failureEvent, readResponse, type StreamEvent } from "./events";
 
 /**
  * How a response ends, read from the stream alone: the ways the service
@@ -336,6 +336,7 @@ test("a response that carried the person's Search token and failed on a tool cal
 		["stream", [], Object.assign(new Error("400"), { status: 400, error })],
 	];
 	const reported = spyOn(problems, "report");
+	const [warned] = quiet;
 	try {
 		for (const [reason, events, thrown] of said) {
 			reported.mockClear();
@@ -351,6 +352,10 @@ test("a response that carried the person's Search token and failed on a tool cal
 			expect(reported.mock.calls).toEqual([
 				["agent.turn.search_token_refused", { reason }],
 			]);
+			// What the service said is in the log, since the code alone does not say which fault it was.
+			expect(warned?.mock.calls.at(-1)?.join(" ")).toContain(
+				"(the service: A user error occurred while executing a tool call.)",
+			);
 			reported.mockClear();
 			const without = await read(events, thrown);
 			expect(without.result.end, reason).toEqual({
@@ -359,6 +364,18 @@ test("a response that carried the person's Search token and failed on a tool cal
 			});
 			expect(reported.mock.calls).toEqual([["agent.turn.failed", { reason }]]);
 		}
+		// A message that quotes a token is logged without it.
+		failureEvent(
+			{
+				code: "tool_user_error",
+				message: "refused: Bearer eyJhbGci.eyJvaWQi.c2ln",
+			},
+			"response",
+			true,
+		);
+		const line = warned?.mock.calls.at(-1)?.join(" ");
+		expect(line).toContain("(the service: refused: Bearer [token])");
+		expect(line).not.toContain("eyJ");
 	} finally {
 		reported.mockRestore();
 	}

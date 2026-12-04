@@ -65,10 +65,14 @@ resource storageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 // Search Service Contributor lets the service make and change indexes on the
-// one search service the deployment has, which it shares with retrieval.
+// one search service the deployment has, which it shares with retrieval: the
+// standard setup's role, and it reaches the definition of the index retrieval
+// serves, its permission filters among them.
 // The data role is the reader's while the knowledge base's tool runs as this
 // identity: a tool that asked Search for an elevated read would be refused,
-// whoever made the agent version that names it.
+// whoever made the agent version that names it. The role is held on the
+// service, so it reads an index that carries no permission filter whole
+// (docs/security.md, "The Agent Service as the searcher").
 resource searchRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for id in [searchesForPeople ? indexReader : indexContributor, serviceContributor]: {
     scope: search

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { resetBlobService } from "@platform/storage";
 import { scopedEnv } from "@platform/test-support";
 import { resetSearchClients } from "../index/client";
+import { textHash } from "../shield/scan";
 import { stagedSettings } from "../testing/fake-config";
 import { chunk, trimmed } from "../testing/fake-search";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
@@ -47,9 +48,10 @@ function staged(n: number, overrides: Parameters<typeof chunk>[0] = {}) {
 		oids: ["a1"],
 		groups: [],
 		injection: false,
-		shieldedHash: "read",
 		...overrides,
 	});
+	// The verdict is about the text the chunk holds, unless `overrides` say otherwise.
+	if (!("shieldedHash" in overrides)) doc.shieldedHash = textHash(doc.chunk);
 	k.indexer.staging.documents.set(doc.chunkId, doc);
 	return doc;
 }
@@ -97,7 +99,7 @@ test("changed readers under the same key replace the old ones, and the verdict s
 		groups: ["crew"],
 		vector: [1, 0.5],
 		injection: false,
-		shieldedHash: "read",
+		shieldedHash: textHash(doc.chunk),
 	});
 });
 
@@ -141,14 +143,41 @@ test("a chunk Prompt Shields flagged, or has not read, is never copied; one the 
 	// Read and found clean since: copied now.
 	staged(3);
 	expect(await copyStaged()).toEqual({ copied: 1, deleted: 0 });
-	// Found to carry an attack since: it leaves the index, and stays staged under its verdict. One whose verdict was withdrawn keeps the copy that was found clean.
+	// Found to carry an attack since: it leaves the index, and stays staged under its verdict.
 	staged(1, { injection: true });
-	staged(3, { injection: null, shieldedHash: null, chunk: "changed, unread" });
 	expect(await copyStaged()).toEqual({ copied: 0, deleted: 1 });
 	expect(k.index.documents.has(clean.chunkId)).toBe(false);
 	expect(k.indexer.staging.documents.has(clean.chunkId)).toBe(true);
-	expect(k.index.documents.get(unread.chunkId)).toMatchObject({
-		injection: false,
-		chunk: unread.chunk,
+});
+
+test("a verdict given about other text is no verdict: the rewritten chunk is not copied, and its earlier copy leaves the one index", async () => {
+	const doc = staged(1);
+	staged(2);
+	await copyStaged();
+	// The indexer rewrote the text and the verdict of the earlier text stayed on it.
+	staged(1, {
+		chunk: "rewritten, unread",
+		shieldedHash: textHash(doc.chunk),
 	});
+	expect(await copyStaged()).toEqual({ copied: 0, deleted: 1 });
+	expect(k.index.documents.has(doc.chunkId)).toBe(false);
+	// Read and found clean since: copied.
+	staged(1, { chunk: "rewritten, unread" });
+	expect(await copyStaged()).toEqual({ copied: 1, deleted: 0 });
+	expect(k.index.documents.get(doc.chunkId)?.chunk).toBe("rewritten, unread");
+});
+
+test("a chunk whose verdict was withdrawn leaves the one index with the readers its earlier text had, until it is read", async () => {
+	const doc = staged(1, { groups: ["crew"] });
+	await copyStaged();
+	// The file changed and lost a reader; Prompt Shields could not be asked about the new text.
+	staged(1, {
+		chunk: "changed, unread",
+		groups: [],
+		injection: null,
+		shieldedHash: null,
+	});
+	expect(await copyStaged()).toEqual({ copied: 0, deleted: 1 });
+	expect(k.index.documents.has(doc.chunkId)).toBe(false);
+	expect(k.indexer.staging.documents.has(doc.chunkId)).toBe(true);
 });

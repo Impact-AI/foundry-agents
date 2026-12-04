@@ -161,14 +161,37 @@ test("under the readers clause the index is written as before: no write on the p
 	expect([...k.index.documents.keys()]).toEqual([]);
 });
 
-test("under the readers clause a look at the index that fails changes nothing and fails nothing", async () => {
+test("under the readers clause a look at the index that fails is not an index that does not trim: the write waits for the replicas, and nothing fails; an index that is not there is written at once", async () => {
 	const k = standInKnowledge();
 	// A first deploy: the job's role on the index's documents has not applied yet.
 	k.index.answer = () => {
 		throw Object.assign(new Error("Forbidden"), { statusCode: 403 });
 	};
-	expect(await ensurePipeline()).toMatchObject({ permissions: null });
-	expect(k.indexer.permissionWrites).toEqual([]);
+	const writesBefore = k.indexer.plainIndexWrites;
+	let writesAtWarning: number | null = null;
+	const warn = spyOn(console, "warn").mockImplementation(() => {
+		writesAtWarning ??= k.indexer.plainIndexWrites - writesBefore;
+	});
+	try {
+		expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
+			permissions: null,
+		});
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(String(warn.mock.calls[0]?.[0])).toContain(
+			"did not say whether it still trims",
+		);
+		expect<unknown>(writesAtWarning).toBe(0);
+		expect(k.indexer.plainIndexWrites - writesBefore).toBe(1);
+		expect(k.indexer.permissionWrites).toEqual([]);
+		k.index.answer = () => {
+			throw Object.assign(new Error("Not Found"), { statusCode: 404 });
+		};
+		// No replicasMs: a wait here would run past the test's own time.
+		expect(await ensurePipeline()).toMatchObject({ permissions: null });
+		expect(warn).toHaveBeenCalledTimes(1);
+	} finally {
+		warn.mockRestore();
+	}
 });
 
 test("while Search's permissions enforce, the index is written with its permission filters enabled, in place, marked with the probe's two chunks and shown to trim", async () => {

@@ -9,6 +9,7 @@ import { listDocuments } from "../query/documents";
 import { searchChunks } from "../query/search";
 import { resetShield } from "../shield/client";
 import { stagedAccessSettings, stagedSettings } from "../testing/fake-config";
+import { chunk } from "../testing/fake-search";
 import { PLANTED_ATTACK } from "../testing/fake-shield";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
 import {
@@ -673,6 +674,57 @@ test("a library removed while Search's permissions enforce leaves neither index,
 	await load("policies");
 	expect(chunksOf("handbook/onboarding.md")).toEqual([]);
 	expect(chunksOf("policies/expenses.md")).toHaveLength(1);
+});
+
+test("chunks only the staging index holds go with their file and their library: a flagged file pruned, a run never copied removed, and no later load copies either back", async () => {
+	await enforceBySearch();
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"planted.md": `Ordinary words. ${PLANTED_ATTACK}`,
+	});
+	upload("policies", { "expenses.md": "Expenses." });
+	await load("handbook");
+	await load("policies");
+	// Flagged: staged under its verdict, never copied.
+	expect(stagedOf("handbook/planted.md")).toHaveLength(1);
+	expect(chunksOf("handbook/planted.md")).toEqual([]);
+	k.store.objects.delete("handbook/planted.md");
+	k.indexer.detectDeletions = false;
+	expect(await load("handbook")).toMatchObject({ pruned: 1 });
+	expect(stagedOf("handbook/planted.md")).toEqual([]);
+	// A run that did not succeed staged a file and was not copied.
+	upload("handbook", { "late.md": "Late.", "other.md": "Other." });
+	k.indexer.endsAs = "transientFailure";
+	k.indexer.failing.set("handbook/other.md", "stopped");
+	await expect(load("handbook")).rejects.toThrow("did not succeed");
+	k.indexer.endsAs = null;
+	k.indexer.failing.clear();
+	expect(stagedOf("handbook/late.md")).toHaveLength(1);
+	expect(chunksOf("handbook/late.md")).toEqual([]);
+	await removeLibrary("handbook");
+	expect(stagedOf("handbook/late.md")).toEqual([]);
+	await load("policies");
+	expect(chunksOf("handbook/late.md")).toEqual([]);
+	expect(chunksOf("policies/expenses.md")).toHaveLength(1);
+});
+
+test("while Search's permissions enforce, a chunk the one index's own scan flags is deleted from it: no copy has replaced it, and the knowledge base filters on no verdict", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	await load("handbook");
+	// Held from before Search enforced and never read; the run that would replace it does not succeed.
+	const carried = chunk({
+		path: "handbook/carried.md",
+		chunk: `Carried. ${PLANTED_ATTACK}`,
+		injection: null,
+	});
+	k.index.documents.set(carried.chunkId, carried);
+	upload("handbook", { "other.md": "Other." });
+	k.indexer.endsAs = "transientFailure";
+	k.indexer.failing.set("handbook/other.md", "stopped");
+	await expect(load("handbook")).rejects.toThrow("did not succeed");
+	expect(chunksOf("handbook/carried.md")).toEqual([]);
+	expect(chunksOf("handbook/onboarding.md")).toHaveLength(1);
 });
 
 test("the enforcer switched either way needs no load: the index step fills the staging index and the one index keeps every library, and back, the indexer writes the one index again", async () => {

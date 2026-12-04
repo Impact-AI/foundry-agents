@@ -1,8 +1,10 @@
+import { withDeadline } from "@platform/config";
 import { type BlobEntry, blobProperties } from "@platform/storage";
 import { knowledgeSettings } from "../config/knowledge";
 import { FIELD } from "../index/definition";
 import { type ChunkDocument, chunkOrdinal } from "../index/documents";
 import { equals } from "../index/odata";
+import { throwExplained } from "../index/permissions";
 import { walkChunks } from "../index/reads";
 import { formatOf } from "../library/formats";
 import {
@@ -252,16 +254,25 @@ export async function readDocument(
 		equals(FIELD.documentId, id),
 		clause.kind === "open" ? null : clause.filter,
 	);
-	const found = await read.client.search("*", {
-		...read.options,
-		filter: byId,
-		// Where Search trims, the readers it has just held this person to.
-		select:
-			clause.kind === "permissions"
-				? [...CARD_FIELDS, FIELD.oids, FIELD.groups]
-				: [...CARD_FIELDS],
-		top: 1,
-	});
+	// The first request to carry the person's token, bounded and explained as
+	// a search's is: a token Search refuses fails the read by name.
+	const deadline = (await knowledgeSettings()).retrieval.deadlineMs;
+	const found = await withDeadline(
+		(abortSignal) =>
+			read.client.search("*", {
+				...read.options,
+				abortSignal,
+				filter: byId,
+				// Where Search trims, the readers it has just held this person to.
+				select:
+					clause.kind === "permissions"
+						? [...CARD_FIELDS, FIELD.oids, FIELD.groups]
+						: [...CARD_FIELDS],
+				top: 1,
+			}),
+		deadline,
+		() => new Error(`search did not answer within ${deadline}ms`),
+	).catch(throwExplained);
 	let card: DocumentCard | null = null;
 	let admittedBySearch: DocumentAccess | null = null;
 	for await (const hit of found.results) {

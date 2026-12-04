@@ -109,8 +109,9 @@ test("requests arriving together redeem once", async () => {
 	expect(asked).toHaveLength(1);
 });
 
-test("a provider that issues none is no token, said once with its code and nothing of the person's; the next request asks again", async () => {
+test("a provider that issues none is no token, said once with its code and nothing of the person's; it is not asked again for that sign-in for a short while, and is asked at once for a sign-in made since", async () => {
 	const said = spyOn(console, "error").mockImplementation(() => {});
+	const now = spyOn(Date, "now");
 	try {
 		answer = () =>
 			Response.json(
@@ -126,9 +127,31 @@ test("a provider that issues none is no token, said once with its code and nothi
 		expect(line).toContain("400 invalid_grant");
 		expect(line).not.toContain("ada@example.com");
 		expect(line).not.toContain("refresh-1");
+		// The person's next requests: no token, and the provider is not asked.
 		answer = issued("after-consent", 3600);
-		expect(await searchTokenFor("oid-1", "refresh-1")).toBe("after-consent");
+		expect(await searchTokenFor("oid-1", "refresh-1")).toBeNull();
+		expect(await searchTokenFor("oid-1", "refresh-1", 60 * 60_000)).toBeNull();
+		expect(asked).toHaveLength(1);
+		// Another person's is asked for all the same, and is theirs alone.
+		expect(await searchTokenFor("oid-2", "refresh-2")).toBe("after-consent");
+		expect(await searchTokenFor("oid-1", "refresh-1")).toBeNull();
+		expect(asked).toHaveLength(2);
+		// A sign-in made since carries another refresh token.
+		answer = issued("signed-in-again", 3600);
+		expect(await searchTokenFor("oid-1", "refresh-1b")).toBe("signed-in-again");
+		expect(asked).toHaveLength(3);
+		// Once the while has passed the same sign-in is asked again.
+		answer = () => new Response(null, { status: 503 });
+		expect(await searchTokenFor("oid-3", "refresh-3")).toBeNull();
+		expect(await searchTokenFor("oid-3", "refresh-3")).toBeNull();
+		expect(asked).toHaveLength(4);
+		const later = Date.now() + 31_000;
+		now.mockImplementation(() => later);
+		answer = issued("later", 3600);
+		expect(await searchTokenFor("oid-3", "refresh-3")).toBe("later");
+		expect(asked).toHaveLength(5);
 	} finally {
+		now.mockRestore();
 		said.mockRestore();
 	}
 });
@@ -143,6 +166,9 @@ test("an endpoint that cannot be reached is no token, never a throw into the pag
 		expect(String(said.mock.calls.at(-1)?.[0])).toStartWith(
 			"[auth] search_token.unreachable: ",
 		);
+		// Nor is it tried again by the requests that follow at once.
+		expect(await searchTokenFor("oid-1", "refresh-1")).toBeNull();
+		expect(said).toHaveBeenCalledTimes(1);
 	} finally {
 		elsewhere();
 		said.mockRestore();

@@ -10,7 +10,7 @@ import {
 	searchTrims,
 	settledAccessSettings,
 } from "../config/access";
-import { stagingSearchClient } from "../index/client";
+import { permissionSearchClient, stagingSearchClient } from "../index/client";
 import { FIELD } from "../index/definition";
 import { equals } from "../index/odata";
 import { jobRead } from "../index/permissions";
@@ -81,8 +81,13 @@ import { readText } from "./text";
  *
  * A file that cannot be described, and a file the indexer failed, are
  * reported by name and fail the load; the files that could be are loaded
- * all the same. A load in which anything failed deletes nothing: a listing
- * or a run that went wrong must never be what empties a library.
+ * all the same. A load in which anything failed prunes nothing: a listing
+ * or a run that went wrong must never be what empties a library. The copy
+ * is not the prune: while Azure AI Search enforces the readers it follows
+ * every run that succeeded, a run with a failed file included, and deletes
+ * from the one index what the staging index does not hold clean. A staging
+ * index filled for the first time holds no chunk of a file the indexer
+ * failed, so that file's chunks leave the one index until a load reads it.
  */
 
 export type FileStatus = "described" | "unchanged" | "skipped" | "failed";
@@ -212,15 +217,35 @@ async function describe(blob: BlobEntry, ctx: Context): Promise<FileResult> {
 	}
 }
 
+/**
+ * The chunks of `library`, by key, with their file. While the indexer fills
+ * a staging index, that one's as well: it holds chunks the one index does
+ * not — flagged, not read yet, or of a run that was never copied — and one
+ * left there is copied into the one index by a later load of any library.
+ */
+async function libraryChunks(library: string): Promise<Map<string, string>> {
+	const reads = [
+		await jobRead(),
+		...(searchTrims(await settledAccessSettings())
+			? [{ client: stagingSearchClient(), options: {} }]
+			: []),
+	];
+	const paths = new Map<string, string>();
+	for (const read of reads)
+		for await (const chunk of walkChunks(
+			equals(FIELD.library, library),
+			[FIELD.path],
+			read,
+		))
+			paths.set(chunk.chunkId, chunk.path);
+	return paths;
+}
+
 /** The chunks of `library` whose file is not among `kept`, deleted. */
 async function prune(library: string, kept: ReadonlySet<string>) {
 	const gone: string[] = [];
-	for await (const chunk of walkChunks(
-		equals(FIELD.library, library),
-		[FIELD.path],
-		await jobRead(),
-	))
-		if (!kept.has(chunk.path)) gone.push(chunk.chunkId);
+	for (const [chunkId, path] of await libraryChunks(library))
+		if (!kept.has(path)) gone.push(chunkId);
 	return deleteChunks(gone);
 }
 
@@ -322,8 +347,35 @@ export async function loadLibrary(
 		indexed: run.itemCount,
 		pruned,
 		unenforced,
-		shield: withStaged(run.staged, await shieldChunks(null, { library })),
+		shield: withStaged(run.staged, await scanServed(library)),
 	};
+}
+
+/** Keys to a delete request, which the service caps at 1000 documents. */
+const DELETE_BATCH = 1000;
+
+/**
+ * The one index's scan. While Azure AI Search enforces the readers, a chunk
+ * it flags is deleted from that index, as the copy deletes one the staging
+ * index holds flagged: a knowledge base asked by the Agent Service sends no
+ * filter on the verdict, so a flagged chunk the index holds is one it hands
+ * over. The copy writes a chunk with the verdict of its text, so this scan
+ * reads only what no copy has written: what the index held before Search
+ * enforced, while no run has succeeded and been copied over it. The staging
+ * index is left as it is: what it holds under that key is its own scan's.
+ */
+async function scanServed(library?: string): Promise<ShieldReport> {
+	const report = await shieldChunks(null, library ? { library } : {});
+	if (report.flagged.length && searchTrims(await settledAccessSettings())) {
+		const keys = report.flagged.map((chunk) => chunk.chunkId);
+		for (let at = 0; at < keys.length; at += DELETE_BATCH)
+			await permissionSearchClient().deleteDocuments(
+				FIELD.key,
+				keys.slice(at, at + DELETE_BATCH),
+				{ throwOnAnyFailure: true },
+			);
+	}
+	return report;
 }
 
 /** One report of a load's two scans: the staging index's, where Search enforces the readers, and the one index's. */
@@ -356,7 +408,8 @@ const VERDICT_READS = 20;
  * write a moment after it is made. The copy reads by search and takes only
  * chunks whose verdict it sees, so it waits until the index shows a verdict
  * on every chunk but the ones the scan left unread. Past the wait it goes on:
- * a chunk whose verdict is not shown yet is copied by the next load.
+ * a chunk whose verdict is not shown yet is out of the one index until the
+ * next load copies it.
  */
 async function verdictsShown(
 	read: Parameters<typeof walkChunks>[2],
@@ -373,7 +426,7 @@ async function verdictsShown(
 		await new Promise((resolve) => setTimeout(resolve, waitMs));
 	}
 	console.warn(
-		"[library] the staging index does not show every verdict of the scan yet: the chunks without one are copied by the next load",
+		"[library] the staging index does not show every verdict of the scan yet: the chunks without one are out of the index until the next load copies them",
 	);
 }
 
@@ -442,7 +495,7 @@ async function runAndScan(
 	await settle();
 	if (!failure && run) return { ...run, staged };
 	try {
-		await shieldChunks(null, library ? { library } : {});
+		await scanServed(library);
 	} catch (err) {
 		throw new Error(
 			`${failure?.message}; and the chunks that run wrote could not be scanned: ${err instanceof Error ? err.message : String(err)}`,
@@ -483,14 +536,15 @@ export async function refillIndex(
 	return {
 		indexed: run.itemCount,
 		failures: run.failures,
-		shield: withStaged(run.staged, await shieldChunks(null)),
+		shield: withStaged(run.staged, await scanServed()),
 	};
 }
 
 /**
  * A library taken out: its blobs deleted, then every chunk the index holds
- * for it. Each half is quiet on a second run, so a removal interrupted
- * between them is finished by running it again.
+ * for it, and the staging index while there is one. Each half is quiet on a
+ * second run, so a removal interrupted between them is finished by running
+ * it again.
  */
 export async function removeLibrary(
 	library: string,
@@ -498,12 +552,6 @@ export async function removeLibrary(
 	const names: string[] = [];
 	for await (const blob of listBlobs(`${library}/`)) names.push(blob.name);
 	for (const name of names) await deleteBlob(name);
-	const keys: string[] = [];
-	for await (const chunk of walkChunks(
-		equals(FIELD.library, library),
-		[],
-		await jobRead(),
-	))
-		keys.push(chunk.chunkId);
+	const keys = [...(await libraryChunks(library)).keys()];
 	return { blobs: names.length, chunks: await deleteChunks(keys) };
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { textHash } from "../shield/scan";
 import {
 	elevatedRead,
 	permissionSearchClient,
@@ -26,11 +27,17 @@ import { walkChunks } from "./reads";
  * Only a chunk Prompt Shields has read and found clean is copied. The job
  * scans the staging index before this (`library/load.ts`), so every chunk
  * carries its verdict there, and one that is flagged, or has none yet, is
- * not copied. A flagged chunk the one index holds is deleted from it, and
- * stays in the staging index under its verdict. One with no verdict — a
- * scan that could not ask Prompt Shields withdraws it — leaves the one
- * index as it is: what that holds was read and found clean, and the next
- * load reads the staged text again. The verdict travels with the chunk. So nothing that asks
+ * not copied. A verdict counts only beside the hash of the text the chunk
+ * holds now: the indexer can rewrite a chunk's text and leave the verdict
+ * of its earlier text on it, and a read made before the scan's write shows
+ * can still see that, so such a chunk is one with no verdict. A chunk that
+ * is not copied is deleted from the one index where it is there, and stays
+ * in the staging index: a flagged one under its verdict, and one with no
+ * verdict — a scan that could not ask Prompt Shields withdraws it — until
+ * the next load reads the staged text and copies it. Its earlier copy is
+ * not left to be served meanwhile: that carries the readers of the earlier
+ * text, and a reader the file has since lost would go on finding it. The
+ * verdict travels with the chunk. So nothing that asks
  * the one index can be handed such a chunk, whatever filter it does or does
  * not send: the backend's own search, which filters on the verdict as well,
  * and a knowledge base asked by the Agent Service, which cannot.
@@ -81,6 +88,16 @@ function print(chunk: Pick<ChunkDocument, (typeof COPIED)[number]>): string {
 		.digest("base64");
 }
 
+/** Whether Prompt Shields read the text the chunk holds now, and found it clean. */
+function clean(
+	chunk: Pick<ChunkDocument, "chunk" | "injection" | "shieldedHash">,
+): boolean {
+	return (
+		chunk.injection === false &&
+		chunk.shieldedHash === textHash(chunk.chunk ?? "")
+	);
+}
+
 export async function copyStaged(): Promise<{
 	copied: number;
 	deleted: number;
@@ -93,33 +110,29 @@ export async function copyStaged(): Promise<{
 	for (const canary of Object.values(PERMISSION_CANARIES)) held.delete(canary);
 	const changed: string[] = [];
 	for await (const chunk of walkChunks(null, COPIED, staging)) {
-		if (chunk.injection !== false) {
-			// Not read yet (Prompt Shields could not be asked): not copied, and
-			// what the one index holds of it, read and found clean, stays.
-			if (chunk.injection !== true) held.delete(chunk.chunkId);
-			// Flagged: left in `held`, so deleted from the one index where it is there.
-			continue;
-		}
+		// Flagged, or its text as it is now not read yet: not copied, and left
+		// in `held`, so deleted from the one index where it is there.
+		if (!clean(chunk)) continue;
 		if (held.get(chunk.chunkId) !== print(chunk)) changed.push(chunk.chunkId);
 		held.delete(chunk.chunkId);
 	}
 	for (let at = 0; at < changed.length; at += COPY_BATCH) {
 		const batch: ChunkDocument[] = [];
-		// Flagged since the walk above: not copied; the next copy deletes it.
+		// Flagged or rewritten since the walk above: not copied; the next copy deletes it.
 		for await (const chunk of walkChunks(
 			oneOf(FIELD.key, changed.slice(at, at + COPY_BATCH)),
 			[...COPIED, FIELD.vector],
 			staging,
 		))
-			if (chunk.injection === false) batch.push(chunk);
+			if (clean(chunk)) batch.push(chunk);
 		// A chunk the indexer deleted since the walk is not there to copy.
 		if (batch.length)
 			await permissionSearchClient().mergeOrUploadDocuments(batch, {
 				throwOnAnyFailure: true,
 			});
 	}
-	// From the one index alone: a flagged chunk stays in the staging index,
-	// where its verdict keeps it from the next copy.
+	// From the one index alone: a chunk that was not copied stays in the
+	// staging index, a flagged one kept from the next copy by its verdict.
 	const gone = [...held.keys()];
 	for (let at = 0; at < gone.length; at += DELETE_BATCH)
 		await permissionSearchClient().deleteDocuments(

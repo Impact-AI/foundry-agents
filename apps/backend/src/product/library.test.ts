@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
 	type KnowledgeBaseChunk,
+	PersonTokenRefusedError,
 	resetKnowledgeBaseRetriever,
 	resetSearchClients,
 	setKnowledgeBaseRetriever,
@@ -407,4 +408,102 @@ test("while Search's permissions enforce, each word is asked with the person's o
 		);
 		expect(query.options.filter).toBe(queries[0]?.options.filter);
 	}
+});
+
+test("a word's search that fails is left out and said, and the cards are what the other words found", async () => {
+	rerankedByWord();
+	const reranked = index.answer;
+	index.answer = (search) => {
+		if (search.text === "depot")
+			throw new Error("search did not answer within 100ms");
+		return reranked(search);
+	};
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		const result = await searchLibraryCards("depot pictures", null);
+		expect(asked()).toEqual(["depot pictures", "depot", "pictures"]);
+		// The van's picture is "depot"'s alone to find.
+		expect(result.documents.map((d) => d.id)).toEqual([
+			DOCUMENT_ID,
+			"b".repeat(32),
+		]);
+		expect(result.refused).toBeNull();
+		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
+			"search did not answer within 100ms",
+		);
+	} finally {
+		said.mockRestore();
+	}
+});
+
+test("a person's token refused on one word fails the search by name, and a word refused for the caller is the answer: neither is an empty library", async () => {
+	rerankedByWord();
+	const reranked = index.answer;
+	index.answer = (search) => {
+		if (search.text === "pictures")
+			throw new Error("BearerReadAccessTokenFailed");
+		return reranked(search);
+	};
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		await expect(
+			searchLibraryCards("depot pictures", null),
+		).rejects.toBeInstanceOf(PersonTokenRefusedError);
+
+		// Access control turned on after the whole query was answered: the
+		// words are asked for nobody, and refused.
+		index.answer = (search) => {
+			if (search.text === "depot pictures") {
+				restoreSettings();
+				restoreSettings = stagedAccessSettings({ enforceAccessControl: true });
+			}
+			return reranked(search);
+		};
+		const result = await searchLibraryCards("depot pictures", null);
+		expect(result.documents).toEqual([]);
+		expect(result.refused).not.toBeNull();
+	} finally {
+		said.mockRestore();
+	}
+});
+
+test("the words asked alone spend no more than the bound and show no more cards than one search: half the words under tags, each asked again without them, and six cards", async () => {
+	for (let n = 0; n < 8; n++)
+		index.documents.set(
+			`c_lantern${n}_pages_0`,
+			chunk({
+				chunkId: `c_lantern${n}_pages_0`,
+				documentId: String(n).repeat(32),
+				path: `@sample/lantern${n}.md`,
+				title: `Lantern ${n}`,
+				chunk: "A lantern.",
+			}),
+		);
+	rerankedByWord();
+	const cards = await searchLibraryCards("harbor lantern van", null);
+	expect(cards.documents).toHaveLength(6);
+
+	index.searches.length = 0;
+	await searchLibraryCards(
+		"harbor ledger escrow quay charter audit archive codes",
+		null,
+		{ tags: ["depots"] },
+	);
+	expect([...new Set(asked().slice(2))]).toEqual([
+		"harbor",
+		"ledger",
+		"escrow",
+		"quay",
+	]);
+	expect(index.searches).toHaveLength(10);
+});
+
+test("a word keeps its combining marks: a dotted capital I lowercased, a decomposed accent, a script written with marks", async () => {
+	rerankedByWord();
+	await searchLibraryCards("İstanbul café", null);
+	expect(asked().slice(1)).toEqual(["i̇stanbul", "café"]);
+
+	index.searches.length = 0;
+	await searchLibraryCards("हिंदी किताब", null);
+	expect(asked().slice(1)).toEqual(["हिंदी", "किताब"]);
 });
