@@ -4,6 +4,7 @@ import {
 	atRest,
 	createOutbox,
 	joinQueued,
+	lastSaid,
 	mayPost,
 	type QueueMessage,
 	queueMore,
@@ -40,6 +41,28 @@ describe("atRest", () => {
 	test("a call the page has not answered yet holds the thread", () => {
 		expect(atRest([user, calls("a", "b"), result("a")], false)).toBe(false);
 		expect(atRest([user, calls("a")], false)).toBe(false);
+	});
+
+	test("a reply that ended with a control the backend answers itself is over: no run follows the page's answer, before it or after", () => {
+		const offer: QueueMessage = {
+			role: "assistant",
+			toolCalls: [{ id: "s", function: { name: "suggestNext" } }],
+		};
+		expect(atRest([user, offer], false)).toBe(true);
+		expect(atRest([user, offer, result("s")], false)).toBe(true);
+		expect(mayPost([user, offer, result("s")], false, false)).toBe(true);
+		expect(sendAfter([user, offer, result("s")], false, false)).toBe(REST_MS);
+		// Beside a control the page answers, the run that follows is that one's.
+		const both: QueueMessage = {
+			role: "assistant",
+			toolCalls: [
+				{ id: "o", function: { name: "openDocument" } },
+				{ id: "s", function: { name: "suggestNext" } },
+			],
+		};
+		expect(atRest([user, both, result("s")], false)).toBe(false);
+		expect(atRest([user, both, result("o"), result("s")], false)).toBe(false);
+		expect(lastSaid([user, both, result("o")])).toBe(both);
 	});
 
 	test("the follow-up's own answer brings it back to rest", () => {

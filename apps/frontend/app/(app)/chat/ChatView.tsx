@@ -13,6 +13,7 @@ import {
 	alreadyWaiting,
 	atRest,
 	joinQueued,
+	lastSaid,
 	type Queued,
 	queueMore,
 	REST_MS,
@@ -181,7 +182,7 @@ function ChatViewImpl({
 	const answered = useAnswered(
 		isRunning,
 		atRest(messages, isRunning),
-		last?.role === "assistant",
+		lastSaid(messages)?.role === "assistant",
 	);
 	const shape = `${messages.length}:${
 		typeof last?.content === "string" ? last.content.length : 0

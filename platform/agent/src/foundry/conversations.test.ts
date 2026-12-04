@@ -30,6 +30,7 @@ const SHELF = "shelf";
 /** What the steps tool does before it answers, while a test sets it. */
 let onStep: (() => Promise<unknown>) | undefined;
 const SHOW = "showShelf";
+const OFFER = "offerNext";
 const STEPS = "steps";
 
 const product: AgentProduct = {
@@ -59,6 +60,12 @@ const product: AgentProduct = {
 			name: SHOW,
 			description: "Light up a shelf.",
 			parameters: { type: "object", properties: {} },
+		},
+		{
+			name: OFFER,
+			description: "Offer what to ask next.",
+			parameters: { type: "object", properties: {} },
+			answer: "",
 		},
 	],
 };
@@ -623,6 +630,72 @@ t(
 				output: "Lit.",
 			}),
 		]);
+	},
+);
+
+t(
+	"a reply that ended with a control the host answers leaves no call open in the conversation: beside one of the browser's it is held before the finish, the browser's answers to both continue the turn once, and the person's next words go in behind nothing",
+	async () => {
+		const before = fake.turns().length;
+		const offered = { clientTools: [SHOW, OFFER] };
+		fake.script({
+			text: "Here is the shelf.",
+			calls: [
+				{ id: "call_shown", name: SHOW, args: {} },
+				{ id: "call_offer_1", name: OFFER, args: {} },
+			],
+		});
+		const first = await run(turn("thread-offered", "Show me.", offered));
+		expect(first.at(-1)).toMatchObject({
+			type: "finish",
+			reason: "tool-calls",
+		});
+		expect(
+			(await itemsOf("thread-offered"))
+				.filter((i) => i.type === "function_call_output")
+				.map((i) => i.call_id),
+		).toEqual(["call_offer_1"]);
+		fake.script({
+			text: "It is lit.",
+			calls: [{ id: "call_offer_2", name: OFFER, args: {} }],
+		});
+		const answered = await run(
+			turn("thread-offered", "", {
+				...offered,
+				messages: [
+					{ id: "t1", role: "tool", toolCallId: "call_shown", content: "Lit." },
+					{ id: "t2", role: "tool", toolCallId: "call_offer_1", content: "" },
+				],
+			}),
+		);
+		expect(answered.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+		// The service is given the one answer it lacks.
+		expect(fake.turns().at(-1)?.input).toEqual([
+			expect.objectContaining({ call_id: "call_shown", output: "Lit." }),
+		]);
+		expect(fake.turns().length - before).toBe(2);
+		expect(
+			(await itemsOf("thread-offered"))
+				.filter((i) => i.type === "function_call_output")
+				.map((i) => i.call_id),
+		).toEqual(["call_offer_1", "call_shown", "call_offer_2"]);
+		// A client that answers the last offer too is asked nothing, and nothing is written.
+		expect(
+			await run(
+				turn("thread-offered", "", {
+					...offered,
+					messages: [
+						{ id: "t3", role: "tool", toolCallId: "call_offer_2", content: "" },
+					],
+				}),
+			),
+		).toEqual([expect.objectContaining({ type: "finish", reason: "stop" })]);
+		expect(fake.turns().length - before).toBe(2);
+		const next = await run(turn("thread-offered", "And the globe?", offered));
+		expect(next.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+		expect(JSON.stringify(fake.turns().at(-1)?.input)).not.toContain(
+			"not_answered",
+		);
 	},
 );
 

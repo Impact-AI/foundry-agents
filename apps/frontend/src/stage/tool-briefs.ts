@@ -24,6 +24,23 @@ export const STAGE_TOOL_NAMES = [
 
 export type StageToolName = (typeof STAGE_TOOL_NAMES)[number];
 
+/**
+ * The tools whose call the backend answers itself, the ones it defines with
+ * an `answer` (`apps/backend/src/product/stage-tools.ts`): the browser runs
+ * them for what the person sees, nobody reads their result, and no run
+ * follows it. A name missing here costs a run the backend ends unasked; a
+ * name here the backend does not answer leaves its call open until the
+ * person's next message closes it.
+ */
+const SETTLED_TOOL_NAMES: readonly StageToolName[] = [
+	"clearStage",
+	"suggestNext",
+];
+
+export function isSettledTool(name: unknown): boolean {
+	return (SETTLED_TOOL_NAMES as readonly unknown[]).includes(name);
+}
+
 export function isStageToolName(value: unknown): value is StageToolName {
 	return (STAGE_TOOL_NAMES as readonly unknown[]).includes(value);
 }
@@ -52,6 +69,21 @@ export function readStageToolBriefs(value: unknown): StageToolBrief[] {
 		});
 	}
 	return out;
+}
+
+/**
+ * What a brief registers with CopilotKit beside its handler. The runtime
+ * starts a run after every tool the browser ran unless `followUp` is
+ * false: a settled tool's call already has the backend's answer, so a run
+ * on its result would ask the model to go on from a reply it had finished.
+ */
+export function briefRegistration(brief: StageToolBrief) {
+	return {
+		name: brief.name,
+		description: brief.description,
+		parameters: briefSchema(brief),
+		followUp: !isSettledTool(brief.name),
+	};
 }
 
 /**

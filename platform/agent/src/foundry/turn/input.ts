@@ -119,8 +119,76 @@ export function openCalls(
 	return open;
 }
 
+/**
+ * The ids of the calls the latest exchange made to the named controls,
+ * from the conversation's newest items, newest first.
+ */
+export function callsTo(
+	newestFirst: readonly StoredItem[],
+	controls: { has(name: string): boolean },
+): Set<string> {
+	const said = newestFirst.findIndex(
+		(item) => item.type === "message" && item.role === "user",
+	);
+	const since = said < 0 ? newestFirst : newestFirst.slice(0, said);
+	return new Set(
+		since.flatMap((item) =>
+			item.type === "function_call" &&
+			item.call_id &&
+			item.name &&
+			controls.has(item.name)
+				? [item.call_id]
+				: [],
+		),
+	);
+}
+
 /** The newest items read to find the calls the latest exchange left open. */
 export const OPEN_CALL_WINDOW = 40;
+
+/**
+ * The newest items read on a turn of the browser's answers, to count how
+ * often it has continued the person's latest message as well.
+ */
+export const CONTINUATION_WINDOW = 100;
+
+/**
+ * How many times the browser has already continued the person's latest
+ * message, from the conversation's newest items, newest first: each run of
+ * outputs that answers a control is one, the backend's outputs a mixed
+ * response held beside it counted with it. A model that ends every reply
+ * with a control is asked again each time the browser answers, so the host
+ * bounds the count (`foundry.maxSteps`). A window that does not reach back
+ * to the person's message has no count: more was written since than a turn
+ * within any bound writes.
+ */
+export function continuations(
+	newestFirst: readonly StoredItem[],
+	controls: ReadonlySet<string>,
+): number {
+	const said = newestFirst.findIndex(
+		(item) => item.type === "message" && item.role === "user",
+	);
+	if (said < 0 && newestFirst.length >= CONTINUATION_WINDOW)
+		return Number.POSITIVE_INFINITY;
+	const since = said < 0 ? newestFirst : newestFirst.slice(0, said);
+	const ofControls = callsTo(since, controls);
+	let count = 0;
+	// Whether the run of outputs being read has been counted, or null between runs.
+	let counted: boolean | null = null;
+	for (const item of since) {
+		if (item.type !== "function_call_output") {
+			counted = null;
+			continue;
+		}
+		counted ??= false;
+		if (!counted && item.call_id && ofControls.has(item.call_id)) {
+			counted = true;
+			count += 1;
+		}
+	}
+	return count;
+}
 
 const NOT_ANSWERED = JSON.stringify({ error: "not_answered" });
 

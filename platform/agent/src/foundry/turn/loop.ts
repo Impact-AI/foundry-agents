@@ -41,7 +41,12 @@ import type { FunctionCallOutputItem, InputItem } from "./input";
  *     are the next step's input;
  *   - a call to a control this client runs ends the run with
  *     `finish("tool-calls")`, and the browser's results continue the turn
- *     as a turn of their own;
+ *     as a turn of their own, which the host asks the model about only as
+ *     often as `maxSteps` allows since the person's message;
+ *   - a control the product gave an `answer` is answered here with it and
+ *     run by the client all the same: its call is never open, so a reply
+ *     that wrote its words and called only such controls is complete, and
+ *     the client has nothing to answer and no run to start;
  *   - a control the product defines that this client did not register is
  *     answered here, `{"error":"not_available"}`, so no call is left open
  *     that nobody can answer; when the response also carried words and
@@ -88,6 +93,8 @@ export interface LoopContext {
 	registered: ReadonlySet<string>;
 	/** Every control the product defines. */
 	controls: ReadonlySet<string>;
+	/** The controls the host answers itself, each with its answer (`ClientTool.answer`). */
+	settled: ReadonlyMap<string, string>;
 	maxSteps: number;
 	signal?: AbortSignal;
 	/** Whether the thread ended under the turn: asked before each further step, and a yes is the turn's end. */
@@ -509,7 +516,11 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		let refusedControl = false;
 		for (const call of response.calls) {
 			if (ctx.registered.has(call.name)) {
-				awaitingClient = true;
+				// Answered here, and announced to nobody: the client runs a call
+				// it was given no result for, and the host leaves out any it sends.
+				const settled = ctx.settled.get(call.name);
+				if (settled === undefined) awaitingClient = true;
+				else outputs.push(output(call.callId, settled));
 				continue;
 			}
 			if (ctx.controls.has(call.name)) refusedControl = true;
@@ -555,7 +566,9 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		// A response that wrote its words and then only drove the stage is
 		// complete: a control's answer is a status line, not something the
 		// model reads to finish. Asked again, it can restate the whole reply,
-		// which would then stream twice and be kept twice.
+		// which would then stream twice and be kept twice. With a control
+		// still the browser's to answer, what is in hand is held and the run
+		// ends for it.
 		const onlyControls = response.calls.every((call) =>
 			ctx.controls.has(call.name),
 		);

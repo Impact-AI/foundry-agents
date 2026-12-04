@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+	briefRegistration,
 	briefSchema,
 	readStageToolBriefs,
 	STAGE_TOOL_NAMES,
@@ -38,4 +39,18 @@ test("the brief's schema reaches CopilotKit as is, and arguments pass through", 
 		value: { query: "x" },
 	});
 	expect(schema["~standard"].validate("nonsense")).toEqual({ value: {} });
+});
+
+test("a tool the backend answers itself starts no run when the browser has run it, and every other tool does", () => {
+	const briefs = readStageToolBriefs(
+		STAGE_TOOL_NAMES.map((name) => ({ name, description: "" })),
+	);
+	const registered = briefs.map(briefRegistration);
+	expect(registered.map((tool) => tool.name)).toEqual([...STAGE_TOOL_NAMES]);
+	expect(
+		registered.filter((tool) => tool.followUp === false).map((t) => t.name),
+	).toEqual(["clearStage", "suggestNext"]);
+	expect(registered.filter((tool) => tool.followUp === true)).toHaveLength(
+		STAGE_TOOL_NAMES.length - 2,
+	);
 });

@@ -48,6 +48,7 @@ import { resetCacheBreakpoints } from "./turn/loop";
 const SHELF = "shelf";
 const SHOW = "showShelf";
 const HIDE = "hideShelf";
+const OFFER = "offerNext";
 const STEPS = "steps";
 
 const product: AgentProduct = {
@@ -85,6 +86,13 @@ const product: AgentProduct = {
 			name: HIDE,
 			description: "Dim a shelf.",
 			parameters: { type: "object", properties: {} },
+		},
+		{
+			name: OFFER,
+			description: "Offer what to ask next.",
+			parameters: { type: "object", properties: {} },
+			// The host's to answer: the browser runs it, and nobody reads its result.
+			answer: "",
 		},
 	],
 	skills: async () => skills,
@@ -220,7 +228,7 @@ t(
 			(definition.tools as { type: string; name?: string }[]).map(
 				(t) => t.name ?? t.type,
 			),
-		).toEqual([SHOW, HIDE, "web_search", SHELF, STEPS, "readSkill"]);
+		).toEqual([SHOW, HIDE, OFFER, "web_search", SHELF, STEPS, "readSkill"]);
 		expect(definition).not.toHaveProperty("skills");
 		const reader = (
 			definition.tools as { name?: string; description?: string }[]
@@ -450,6 +458,270 @@ t(
 		expect(
 			(await history("thread-reasoned")).find((i) => i.type === "reasoning"),
 		).toMatchObject({ service_id: reasoning?.id });
+	},
+);
+
+t(
+	"a model that ends every reply with a control is asked again only as often as the step limit allows: past it the browser's answers are kept, the run ends with no call open, and the person's next words are answered",
+	async () => {
+		const quiet = spyOn(console, "warn").mockImplementation(() => {});
+		const codes: unknown[] = [];
+		problemChannel.setSink((line) => codes.push(line.attributes));
+		const before = fake.turns().length;
+		let replies = 0;
+		fake.respond(() => {
+			replies += 1;
+			return {
+				text: `Line ${replies}.`,
+				calls: [{ id: `call_again_${replies}`, name: SHOW, args: {} }],
+			};
+		});
+		const thread = { threadId: "thread-continued", clientTools: [SHOW] };
+		try {
+			const first = await run(turn(thread));
+			expect(first.at(-1)).toMatchObject({
+				type: "finish",
+				reason: "tool-calls",
+			});
+			// The browser answers every call the moment its run ends, as the chat client does.
+			const ends: TurnEvent[][] = [];
+			for (let answer = 1; answer <= 6; answer += 1)
+				ends.push(
+					await run(
+						turn({
+							...thread,
+							messages: [
+								{
+									id: `t${answer}`,
+									role: "tool",
+									toolCallId: `call_again_${answer}`,
+									content: "Lit.",
+								},
+							],
+						}),
+					),
+				);
+			// `foundry.maxSteps` is 6: the first run's response and five continuations.
+			expect(fake.turns().length - before).toBe(6);
+			expect(ends.slice(0, 5).map((events) => events.at(-1))).toEqual(
+				Array.from({ length: 5 }, () =>
+					expect.objectContaining({ type: "finish", reason: "tool-calls" }),
+				),
+			);
+			// The sixth says nothing and leaves nothing for the browser to answer.
+			expect(ends[5]).toEqual([
+				expect.objectContaining({ type: "finish", reason: "stop" }),
+			]);
+			expect(
+				(await history("thread-continued"))
+					.filter((i) => i.call_id === "call_again_6")
+					.map((i) => i.type),
+			).toEqual(["function_call", "function_call_output"]);
+			expect(codes).toEqual([
+				expect.objectContaining({
+					"problem.code": "agent.turn.continuations_spent",
+				}),
+			]);
+			// A turn with nothing more to answer is refused as any other is.
+			const refused = await host.startTurn(
+				turn({
+					...thread,
+					messages: [
+						{
+							id: "t7",
+							role: "tool",
+							toolCallId: "call_again_6",
+							content: "Lit.",
+						},
+					],
+				}),
+			);
+			expect(refused).toMatchObject({
+				kind: "refused",
+				refusal: { code: "turn.invalid" },
+			});
+			// The person's next words begin a count of their own.
+			fake.state.responder = null;
+			const next = await run(turn(thread, "And the globe?"));
+			expect(next.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+			expect(JSON.stringify(fake.turns().at(-1)?.input)).not.toContain(
+				"not_answered",
+			);
+		} finally {
+			fake.state.responder = null;
+			quiet.mockRestore();
+			problemChannel.setSink(null);
+		}
+	},
+);
+
+t(
+	"a reply that wrote its words and ended with a control the host answers is one response: the browser is given the call and no result, nothing is left open, a client that answers it all the same is asked nothing, and the person's next words are admitted",
+	async () => {
+		const codes: unknown[] = [];
+		problemChannel.setSink((line) => codes.push(line.attributes));
+		const before = fake.turns().length;
+		const thread = { threadId: "thread-offered", clientTools: [SHOW, OFFER] };
+		try {
+			fake.script({
+				text: "The atlas is on the second shelf.",
+				calls: [{ id: "call_offer", name: OFFER, args: {} }],
+			});
+			const events = await run(turn(thread));
+			expect(fake.turns().length - before).toBe(1);
+			expect(events.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+			// The call reaches the browser, which runs it; a result would stop it from running.
+			expect(events.filter((e) => e.type === "tool-call")).toEqual([
+				expect.objectContaining({ name: OFFER, runsOn: "client" }),
+			]);
+			expect(events.filter((e) => e.type === "tool-result")).toEqual([]);
+			expect(
+				(await history("thread-offered"))
+					.filter((i) => i.call_id === "call_offer")
+					.map((i) => [i.type, i.output]),
+			).toEqual([
+				["function_call", undefined],
+				["function_call_output", ""],
+			]);
+			// A client that starts a run on the result it has: no response is asked for.
+			const again = await run(
+				turn({
+					...thread,
+					messages: [
+						{ id: "t1", role: "tool", toolCallId: "call_offer", content: "" },
+					],
+				}),
+			);
+			expect(again).toEqual([
+				expect.objectContaining({ type: "finish", reason: "stop" }),
+			]);
+			expect(fake.turns().length - before).toBe(1);
+			expect(codes).toEqual([]);
+			const next = await run(turn(thread, "And the globe?"));
+			expect(next.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+			expect(fake.turns().length - before).toBe(2);
+			const given = JSON.stringify(fake.turns().at(-1)?.input);
+			expect(given).toContain("call_offer");
+			expect(given).not.toContain("not_answered");
+			expect(
+				(await history("thread-offered")).filter(
+					(i) => i.call_id === "call_offer",
+				),
+			).toHaveLength(2);
+		} finally {
+			problemChannel.setSink(null);
+		}
+	},
+);
+
+t(
+	"a reply that put something on the stage and ended with a control the host answers is continued once: the browser's answers to both are taken, the model is asked again, and that reply ends the turn",
+	async () => {
+		const before = fake.turns().length;
+		const thread = { threadId: "thread-shown", clientTools: [SHOW, OFFER] };
+		fake.script({
+			text: "Here is the shelf.",
+			calls: [
+				{ id: "call_shown", name: SHOW, args: {} },
+				{ id: "call_offer_1", name: OFFER, args: {} },
+			],
+		});
+		const first = await run(turn(thread));
+		expect(first.at(-1)).toMatchObject({
+			type: "finish",
+			reason: "tool-calls",
+		});
+		// Only the control whose answer is the browser's is left open.
+		expect(
+			(await history("thread-shown"))
+				.filter((i) => i.type === "function_call_output")
+				.map((i) => i.call_id),
+		).toEqual(["call_offer_1"]);
+		// The browser answers every call of the message it ran, in one run.
+		fake.script({
+			text: "It is lit.",
+			calls: [{ id: "call_offer_2", name: OFFER, args: {} }],
+		});
+		const answered = await run(
+			turn({
+				...thread,
+				messages: [
+					{ id: "t1", role: "tool", toolCallId: "call_shown", content: "Lit." },
+					{ id: "t2", role: "tool", toolCallId: "call_offer_1", content: "" },
+				],
+			}),
+		);
+		expect(answered.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+		expect(fake.turns().length - before).toBe(2);
+		const kept = await history("thread-shown");
+		// Each call has one output: the host's for the offers, the browser's for the shelf.
+		expect(
+			kept
+				.filter((i) => i.type === "function_call_output")
+				.map((i) => [i.call_id, i.output]),
+		).toEqual([
+			["call_offer_1", ""],
+			["call_shown", "Lit."],
+			["call_offer_2", ""],
+		]);
+		// Nothing is open: an answer to the second offer alone asks nothing.
+		expect(
+			await run(
+				turn({
+					...thread,
+					messages: [
+						{ id: "t3", role: "tool", toolCallId: "call_offer_2", content: "" },
+					],
+				}),
+			),
+		).toEqual([expect.objectContaining({ type: "finish", reason: "stop" })]);
+		expect(fake.turns().length - before).toBe(2);
+		// The shelf's answer is not taken twice.
+		expect(
+			await host.startTurn(
+				turn({
+					...thread,
+					messages: [
+						{
+							id: "t4",
+							role: "tool",
+							toolCallId: "call_shown",
+							content: "Lit.",
+						},
+					],
+				}),
+			),
+		).toMatchObject({ kind: "refused", refusal: { code: "turn.invalid" } });
+	},
+);
+
+t(
+	"a control the host answers, called before any words, is answered inside the run and the model goes on to its words; one the browser answers still ends the run for the browser",
+	async () => {
+		const before = fake.turns().length;
+		fake.respond((seen) =>
+			JSON.stringify(seen.input).includes("call_offer_first")
+				? { text: "The atlas is on the second shelf." }
+				: { calls: [{ id: "call_offer_first", name: OFFER, args: {} }] },
+		);
+		try {
+			const events = await run(
+				turn({ threadId: "thread-offer-first", clientTools: [SHOW, OFFER] }),
+			);
+			expect(fake.turns().length - before).toBe(2);
+			expect(events.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+			expect(events.filter((e) => e.type === "tool-result")).toEqual([]);
+		} finally {
+			fake.state.responder = null;
+		}
+		fake.script({ calls: [{ id: "call_show_first", name: SHOW, args: {} }] });
+		const shown = await run(
+			turn({ threadId: "thread-show-first", clientTools: [SHOW, OFFER] }),
+		);
+		expect(shown.at(-1)).toMatchObject({
+			type: "finish",
+			reason: "tool-calls",
+		});
 	},
 );
 

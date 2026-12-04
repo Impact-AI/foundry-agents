@@ -69,6 +69,14 @@ export interface ClientTool {
 	description: string;
 	/** A JSON schema for the arguments. */
 	parameters: Record<string, unknown>;
+	/**
+	 * The status line the host answers a call with itself, for a control
+	 * whose result tells the model nothing it goes on from: the chips under
+	 * the composer, a cleared stage. The client that registered it still
+	 * runs it, for what the person sees, and its call is never left for the
+	 * client to answer, so it starts no run of the client's.
+	 */
+	answer?: string;
 }
 
 export interface AgentProduct {
