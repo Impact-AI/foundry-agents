@@ -101,14 +101,28 @@ test("the Agent Service's own search is refused by name unless people sign in wi
 	);
 });
 
+test("the Agent Service's own search is refused beside its own tracing, naming both settings: the traces may hold the person's Search token", () => {
+	const refusal = serviceToolRefusal("foundry", SEARCH, "entra", "kb", true);
+	expect(refusal).toContain(
+		"retrieval.tool is foundry and AGENT_TRACING is on",
+	);
+	expect(refusal).toContain("traces of the response may hold it");
+	expect(
+		serviceToolRefusal("foundry", SEARCH, "entra", "kb", false),
+	).toBeNull();
+	// The backend's own search sends the token to Azure AI Search alone.
+	expect(serviceToolRefusal("own", SEARCH, "entra", "kb", true)).toBeNull();
+});
+
 test("the backend's start and the job's steps fail on a stored retrieval.tool the deployment cannot serve, and pass once it can", async () => {
-	const staged = (access: object, connection?: string) => {
+	const staged = (access: object, connection?: string, tracing?: string) => {
 		restoreEnv();
 		restoreSettings();
 		restoreEnv = scopedEnv({
 			APP_CONFIG_ENDPOINT: undefined,
 			AUTH_MODE: "entra",
 			FOUNDRY_KNOWLEDGE_CONNECTION: connection,
+			AGENT_TRACING: tracing,
 		});
 		restoreSettings = stagedSettings({
 			access,
@@ -127,6 +141,17 @@ test("the backend's start and the job's steps fail on a stored retrieval.tool th
 		"FOUNDRY_KNOWLEDGE_CONNECTION is empty",
 	);
 	staged(SEARCH, "knowledge-base");
+	await assertEnforceable();
+	await assertEnforceableSettled();
+	// The template's `string(bool)` and a person's `true` both read as on.
+	for (const tracing of ["True", "true"]) {
+		staged(SEARCH, "knowledge-base", tracing);
+		await expect(assertEnforceable()).rejects.toThrow("AGENT_TRACING is on");
+		await expect(assertEnforceableSettled()).rejects.toThrow(
+			"AGENT_TRACING is on",
+		);
+	}
+	staged(SEARCH, "knowledge-base", "False");
 	await assertEnforceable();
 	await assertEnforceableSettled();
 });

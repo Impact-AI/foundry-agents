@@ -5,6 +5,7 @@ import {
 	type DocumentCard,
 	type KnowledgeBaseEffort,
 	knowledgeBaseSearch,
+	knowledgeSettings,
 	listDocuments,
 	PersonTokenRefusedError,
 	picturesOf,
@@ -155,6 +156,8 @@ export async function searchLibrary(
 		effort?: KnowledgeBaseEffort;
 		/** The bound on one search request; absent: the process's search deadline. */
 		deadlineMs?: number;
+		/** When the caller's whole request ends, where it makes several searches under one budget (`retrieve`). */
+		endsAt?: number;
 	} = {},
 ): Promise<LibrarySearch> {
 	const tags = options.tags?.filter((t) => t.trim()) ?? [];
@@ -163,6 +166,7 @@ export async function searchLibrary(
 		topK: options.topK ?? MAX_PASSAGES,
 		maxPerDocument: options.maxPerDocument,
 		deadlineMs: options.deadlineMs,
+		endsAt: options.endsAt,
 		access,
 		...(tags.length ? { spec: { tags } } : {}),
 		...(onBase
@@ -236,6 +240,14 @@ function termsOf(query: string): string[] {
  * else. A search that found a document is returned as it is; a refused one
  * is not asked again.
  *
+ * The whole request has one budget of time, twice `retrieval.deadlineMs`
+ * from its start: the first search has all of it, a request under tags
+ * being at most two queries of one deadline each (`retrieve`), and the
+ * words, asked together, have what it left. A word's query is bound by what
+ * is left when it is sent, and one with nothing left is not sent; either is
+ * a word's search that failed, below. So a slow service costs a request two
+ * deadlines at most, not one for every query in a row.
+ *
  * The follow-up is bounded as the first search is. A word's search under
  * tags is asked again without them when it finds nothing (`retrieve`), so
  * under tags half as many words are asked and the queries stay within the
@@ -251,8 +263,14 @@ export async function searchLibraryCards(
 	access: CallerAccess | null,
 	options: { tags?: readonly string[] } = {},
 ): Promise<Pick<LibrarySearch, "documents" | "refused">> {
+	const endsAt =
+		Date.now() + 2 * (await knowledgeSettings()).retrieval.deadlineMs;
 	const search = (text: string) =>
-		searchLibrary(text, access, { tags: options.tags, maxPerDocument: 1 });
+		searchLibrary(text, access, {
+			tags: options.tags,
+			maxPerDocument: 1,
+			endsAt,
+		});
 	const whole = await search(query);
 	const tagged = options.tags?.some((t) => t.trim()) ?? false;
 	const terms = termsOf(query).slice(

@@ -7,7 +7,7 @@ import { stagedSettings } from "../testing/fake-config";
 import { chunk, trimmed } from "../testing/fake-search";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
 import { PERMISSION_CANARIES } from "./permissions";
-import { COPY_BATCH, copyStaged } from "./staging";
+import { COPY_BATCH, copyStaged, withdrawUnclean } from "./staging";
 
 /**
  * The copy of the staging index into the one index, over the stand-ins: the
@@ -180,4 +180,81 @@ test("a chunk whose verdict was withdrawn leaves the one index with the readers 
 	expect(await copyStaged()).toEqual({ copied: 0, deleted: 1 });
 	expect(k.index.documents.has(doc.chunkId)).toBe(false);
 	expect(k.indexer.staging.documents.has(doc.chunkId)).toBe(true);
+});
+
+test("a file the run failed keeps the clean chunks the one index holds of it; one the staging index holds flagged, or the index holds unclean, is deleted all the same", async () => {
+	staged(1);
+	const failed = chunk({
+		chunkId: "key-failed",
+		path: "lib/failed.md",
+		shieldedHash: textHash("body"),
+	});
+	const removed = chunk({
+		chunkId: "key-removed",
+		path: "lib/removed.md",
+		shieldedHash: textHash("body"),
+	});
+	// Of the failed file too: one flagged where it is staged, one the index holds on a verdict about other text.
+	const flagged = staged(2, { path: "lib/failed.md", injection: true });
+	const stale = chunk({
+		chunkId: "key-stale",
+		path: "lib/failed.md",
+		shieldedHash: textHash("other text"),
+	});
+	for (const doc of [failed, removed, stale, { ...flagged, injection: false }])
+		k.index.documents.set(doc.chunkId, doc);
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await copyStaged({ spare: new Set(["lib/failed.md"]) })).toEqual({
+			copied: 1,
+			deleted: 3,
+		});
+		expect(String(warn.mock.calls[0]?.[0])).toContain(
+			"1 chunk(s) of 1 file(s) the indexer failed (lib/failed.md) stay in the index",
+		);
+	} finally {
+		warn.mockRestore();
+	}
+	expect(k.index.documents.has(failed.chunkId)).toBe(true);
+	expect(k.index.documents.has(removed.chunkId)).toBe(false);
+	expect(k.index.documents.has(flagged.chunkId)).toBe(false);
+	expect(k.index.documents.has(stale.chunkId)).toBe(false);
+});
+
+test("a failure that names no file spares every clean chunk the staging index lacks, and says so; a chunk staged flagged still leaves", async () => {
+	staged(1);
+	const absent = chunk({
+		chunkId: "key-absent",
+		path: "lib/absent.md",
+		shieldedHash: textHash("body"),
+	});
+	const flagged = staged(2, { injection: true });
+	k.index.documents.set(absent.chunkId, absent);
+	k.index.documents.set(flagged.chunkId, { ...flagged, injection: false });
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await copyStaged({ spare: "all" })).toEqual({
+			copied: 1,
+			deleted: 1,
+		});
+		expect(String(warn.mock.calls[0]?.[0])).toContain(
+			"failed an item that names no file, so no chunk was deleted for being absent from the staging index",
+		);
+	} finally {
+		warn.mockRestore();
+	}
+	expect(k.index.documents.has(absent.chunkId)).toBe(true);
+	expect(k.index.documents.has(flagged.chunkId)).toBe(false);
+});
+
+test("every chunk the one index holds flagged or unread is deleted from it, the probe's two aside", async () => {
+	const clean = chunk({ chunkId: "key-clean", shieldedHash: textHash("body") });
+	const flagged = chunk({ chunkId: "key-flagged", injection: true });
+	const unread = chunk({ chunkId: "key-unread", injection: null });
+	for (const doc of [clean, flagged, unread])
+		k.index.documents.set(doc.chunkId, doc);
+	expect(await withdrawUnclean()).toBe(2);
+	expect([...k.index.documents.keys()].sort()).toEqual(
+		[clean.chunkId, ...Object.values(PERMISSION_CANARIES)].sort(),
+	);
 });

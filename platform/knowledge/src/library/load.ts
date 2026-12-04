@@ -14,8 +14,8 @@ import { permissionSearchClient, stagingSearchClient } from "../index/client";
 import { FIELD } from "../index/definition";
 import { equals } from "../index/odata";
 import { jobRead } from "../index/permissions";
-import { walkChunks } from "../index/reads";
-import { copyStaged } from "../index/staging";
+import { JOB_PAGE_DEADLINE_MS, walkChunks } from "../index/reads";
+import { copyStaged, withdrawUnclean } from "../index/staging";
 import { deleteChunks } from "../index/writes";
 import {
 	type IndexerRun,
@@ -85,9 +85,17 @@ import { readText } from "./text";
  * or a run that went wrong must never be what empties a library. The copy
  * is not the prune: while Azure AI Search enforces the readers it follows
  * every run that succeeded, a run with a failed file included, and deletes
- * from the one index what the staging index does not hold clean. A staging
- * index filled for the first time holds no chunk of a file the indexer
- * failed, so that file's chunks leave the one index until a load reads it.
+ * from the one index what the staging index does not hold clean. It is
+ * held to the same rule for the files the run failed: a staging index
+ * filled for the first time holds no chunk of such a file, so the copy is
+ * told the run's failures and leaves the chunks the one index holds of
+ * those files, and when a failure names no file it deletes nothing for
+ * being absent from the staging index (`index/staging.ts`). The copy
+ * follows a scan of the staging index that failed, too: it takes only a
+ * chunk whose verdict is about the text it holds, so every chunk the scan
+ * did not reach that changed is out of the one index until a load reads
+ * it, and every other change — a file's readers, most of all — is not
+ * kept waiting on Prompt Shields.
  */
 
 export type FileStatus = "described" | "unchanged" | "skipped" | "failed";
@@ -236,6 +244,7 @@ async function libraryChunks(library: string): Promise<Map<string, string>> {
 			equals(FIELD.library, library),
 			[FIELD.path],
 			read,
+			JOB_PAGE_DEADLINE_MS,
 		))
 			paths.set(chunk.chunkId, chunk.path);
 	return paths;
@@ -363,18 +372,23 @@ const DELETE_BATCH = 1000;
  * reads only what no copy has written: what the index held before Search
  * enforced, while no run has succeeded and been copied over it. The staging
  * index is left as it is: what it holds under that key is its own scan's.
+ *
+ * What the scan flagged is deleted by key, since a search shows the verdict
+ * it just wrote only a moment later; then every chunk the index shows as
+ * flagged or unread is (`withdrawUnclean`): one whose verdict this scan
+ * withdrew, and one an earlier scan flagged and did not get to delete.
  */
 async function scanServed(library?: string): Promise<ShieldReport> {
 	const report = await shieldChunks(null, library ? { library } : {});
-	if (report.flagged.length && searchTrims(await settledAccessSettings())) {
-		const keys = report.flagged.map((chunk) => chunk.chunkId);
-		for (let at = 0; at < keys.length; at += DELETE_BATCH)
-			await permissionSearchClient().deleteDocuments(
-				FIELD.key,
-				keys.slice(at, at + DELETE_BATCH),
-				{ throwOnAnyFailure: true },
-			);
-	}
+	if (!searchTrims(await settledAccessSettings())) return report;
+	const keys = report.flagged.map((chunk) => chunk.chunkId);
+	for (let at = 0; at < keys.length; at += DELETE_BATCH)
+		await permissionSearchClient().deleteDocuments(
+			FIELD.key,
+			keys.slice(at, at + DELETE_BATCH),
+			{ throwOnAnyFailure: true },
+		);
+	await withdrawUnclean();
 	return report;
 }
 
@@ -409,18 +423,29 @@ const VERDICT_READS = 20;
  * chunks whose verdict it sees, so it waits until the index shows a verdict
  * on every chunk but the ones the scan left unread. Past the wait it goes on:
  * a chunk whose verdict is not shown yet is out of the one index until the
- * next load copies it.
+ * next load copies it. A scan that failed (`null`) says nothing of how many
+ * it left unread, so the verdicts it wrote before it failed are given one
+ * wait to show.
  */
 async function verdictsShown(
 	read: Parameters<typeof walkChunks>[2],
-	scan: ShieldReport,
+	scan: ShieldReport | null,
 	options: RunOptions,
 ): Promise<void> {
-	if (scan.scanned === 0) return;
 	const waitMs = options.settleMs ?? Math.min(options.pollMs ?? 5_000, 2_000);
+	if (!scan) {
+		await new Promise((resolve) => setTimeout(resolve, waitMs));
+		return;
+	}
+	if (scan.scanned === 0) return;
 	for (let reads = 0; reads < VERDICT_READS; reads++) {
 		let unread = 0;
-		for await (const chunk of walkChunks(null, [FIELD.injection], read))
+		for await (const chunk of walkChunks(
+			null,
+			[FIELD.injection],
+			read,
+			JOB_PAGE_DEADLINE_MS,
+		))
 			if (typeof chunk.injection !== "boolean") unread++;
 		if (unread <= scan.withheld) return;
 		await new Promise((resolve) => setTimeout(resolve, waitMs));
@@ -434,7 +459,9 @@ async function verdictsShown(
  * The indexer's run, waited for until a search sees what it wrote, and the
  * scan a run that did not succeed still owes. While Azure AI Search
  * enforces the readers the run wrote the staging index, and what it wrote
- * is copied into the one index here (`index/staging.ts`).
+ * is copied into the one index here (`index/staging.ts`): after the scan
+ * of the staging index, and after one that failed as well, which fails the
+ * load once the copy is made.
  * An index whose count does not settle within the indexer's wait is a
  * warning: the load goes on, and the scan reads what a search sees then.
  * A run that ends in failure, or whose wait throws, may have rewritten
@@ -478,19 +505,33 @@ async function runAndScan(
 		// what another never reached is missing there, and the copy deletes
 		// from the one index what the staging index does not hold.
 		await settle(stagingSearchClient());
-		if (!failure)
+		if (!failure && run) {
+			const staging = { client: stagingSearchClient(), options: {} };
 			try {
 				// Read by Prompt Shields where the run wrote it: only what is found clean is copied to where anything can ask for it.
-				const staging = { client: stagingSearchClient(), options: {} };
 				staged = await shieldChunks(null, {
 					...(library ? { library } : {}),
 					read: staging,
 				});
-				await verdictsShown(staging, staged, options);
-				await copyStaged();
 			} catch (err) {
 				failure = err instanceof Error ? err : new Error(String(err));
 			}
+			// Copied whether or not the scan got through: the copy takes a chunk
+			// only on a verdict about the text it holds, so what the scan did
+			// not reach is left out, and deleted where the one index holds it.
+			try {
+				await verdictsShown(staging, staged, options);
+				await copyStaged({ spare: failedFiles(run) });
+			} catch (err) {
+				const copy = err instanceof Error ? err : new Error(String(err));
+				failure = failure
+					? new Error(
+							`${failure.message}; and the staging index could not be copied: ${copy.message}`,
+							{ cause: failure },
+						)
+					: copy;
+			}
+		}
 	}
 	await settle();
 	if (!failure && run) return { ...run, staged };
@@ -503,6 +544,17 @@ async function runAndScan(
 		);
 	}
 	throw failure;
+}
+
+/**
+ * The files a run failed, as the copy spares their chunks by: their blob
+ * names, or `"all"` when a failure's key named no blob, since the chunks of
+ * a file nobody can name cannot be told from the others.
+ */
+function failedFiles(run: IndexerRun): ReadonlySet<string> | "all" {
+	return run.failures.every((failure) => failure.named)
+		? new Set(run.failures.map((failure) => failure.path))
+		: "all";
 }
 
 /** What refilling a rebuilt index read and scanned. */

@@ -4,7 +4,7 @@ import type { SearchRead } from "../index/client";
 import { FIELD } from "../index/definition";
 import { oneOf } from "../index/odata";
 import { jobRead } from "../index/permissions";
-import { walkChunks } from "../index/reads";
+import { JOB_PAGE_DEADLINE_MS, walkChunks } from "../index/reads";
 import { type ChunkPatch, mergeChunks } from "../index/writes";
 import { shield } from "./client";
 
@@ -115,6 +115,7 @@ export async function shieldChunks(
 			FIELD.shieldedHash,
 		],
 		read,
+		JOB_PAGE_DEADLINE_MS,
 	)) {
 		const text = chunk.chunk ?? "";
 		const hash = textHash(text);
@@ -188,6 +189,7 @@ async function currentHashes(
 		oneOf(FIELD.key, keys),
 		[FIELD.chunk],
 		read,
+		JOB_PAGE_DEADLINE_MS,
 	))
 		now.set(chunk.chunkId, textHash(chunk.chunk ?? ""));
 	return now;

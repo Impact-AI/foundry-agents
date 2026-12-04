@@ -278,3 +278,46 @@ test("the knowledge base is handed to the Agent Service only on retrieval.tool f
 		restore();
 	}
 });
+
+test("asked whether Search refuses the turn's person's token, the hand-over answers from one query of the index as that person: refused for a token Search refuses or one that has run out, not refused for one it answers, and a search that fails otherwise is thrown", async () => {
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+		knowledge: { retrieval: { tool: "foundry" } },
+	});
+	const restore = scopedEnv({ FOUNDRY_KNOWLEDGE_CONNECTION: "knowledge-base" });
+	resetSearchClients();
+	const index = trimmed(fakeSearchClient());
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	const refusedFor = async (searchToken: string) => {
+		const handed = await serviceKnowledgeBase();
+		return runInTurnScope(
+			{ ...UNSCOPED_TURN, caller: { ...CALLER, searchToken } },
+			() => handed?.personTokenRefused?.(),
+		);
+	};
+	try {
+		expect(await refusedFor(fakePersonToken("p-1"))).toBe(false);
+		expect(await refusedFor(fakePersonToken("p-1", { idtyp: "app" }))).toBe(
+			true,
+		);
+		expect(
+			await refusedFor(
+				fakePersonToken("p-1", { exp: Math.floor(Date.now() / 1000) - 5 }),
+			),
+		).toBe(true);
+		// The index not answering is not the token refused.
+		const down = spyOn(index.client, "search").mockRejectedValue(
+			Object.assign(new Error("service unavailable"), { statusCode: 503 }),
+		);
+		try {
+			await expect(refusedFor(fakePersonToken("p-1"))).rejects.toThrow(
+				"service unavailable",
+			);
+		} finally {
+			down.mockRestore();
+		}
+	} finally {
+		said.mockRestore();
+		restore();
+	}
+});

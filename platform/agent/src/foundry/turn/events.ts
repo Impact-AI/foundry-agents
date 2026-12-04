@@ -77,6 +77,13 @@ export interface ReadOptions {
 	signal?: AbortSignal;
 	/** The response carries the person's Search token for the service's knowledge-base tool: a tool call the service refuses for the request's sake is that token refused. */
 	searchAsPerson?: boolean;
+	/**
+	 * Azure AI Search asked directly, once, whether it refuses that token
+	 * (`ServiceKnowledgeBase.personTokenRefused`): what tells a refused token
+	 * from any other fault of the service's tool. None: every such fault is
+	 * read as the token refused.
+	 */
+	personTokenRefused?: () => Promise<boolean>;
 	emit(event: TurnEvent): void;
 }
 
@@ -98,16 +105,9 @@ export function failureEvent(
 	const service = serviceErrorOf(error);
 	if (searchAsPerson && service?.code === "tool_user_error") {
 		problems.report("agent.turn.search_token_refused", { reason });
-		// The service's own words beside the reading of them: it lays every
-		// fault of a tool call's to the request under this one code, so they
-		// are what tells a refused token from anything else. Never a token,
-		// should the service ever quote one.
-		const words = (service as { message?: unknown }).message;
 		console.warn(
 			"[agent] the service's knowledge-base tool refused a turn's search: the person's Search token was not accepted",
-			typeof words === "string"
-				? `(the service: ${words.replace(/eyJ[\w-]+\.[\w-]+(\.[\w-]*)?/g, "[token]").slice(0, 300)})`
-				: "(the service gave no message)",
+			serviceWords(error),
 		);
 		return { type: "error", code: "turn.search_refused" };
 	}
@@ -125,6 +125,61 @@ export function failureEvent(
 		`[agent] a response failed (${reason}):`,
 		(error as Error)?.message ?? JSON.stringify(error),
 	);
+	return { type: "error", code: "turn.failed" };
+}
+
+/**
+ * The service's own words beside the reading of them: it lays every fault
+ * of a tool call's to the request under one code (`tool_user_error`), so
+ * they are what tells one fault from another. Never a token, should the
+ * service ever quote one.
+ */
+function serviceWords(error: unknown): string {
+	const words = (serviceErrorOf(error) as { message?: unknown } | null)
+		?.message;
+	return typeof words === "string"
+		? `(the service: ${words.replace(/eyJ[\w-]+\.[\w-]+(\.[\w-]*)?/g, "[token]").slice(0, 300)})`
+		: "(the service gave no message)";
+}
+
+/**
+ * {@link failureEvent} for a response that may have carried the person's
+ * Search token. The service answers every fault of its knowledge-base
+ * tool's with the one `tool_user_error`, a knowledge base that does not
+ * answer or arguments it refuses among them, so before the person is sent
+ * to sign in again Azure AI Search is asked directly, once, with that same
+ * token (`personTokenRefused`). Refused there: `turn.search_refused`.
+ * Accepted there: the token is good and the fault is the tool's, so the
+ * turn failed as any other does. A check that itself fails says nothing of
+ * the token, and the turn failed likewise: signing in again is advised
+ * only where Search is known to refuse.
+ */
+export async function failureEventFor(
+	error: unknown,
+	reason: string,
+	options: Pick<ReadOptions, "searchAsPerson" | "personTokenRefused"> = {},
+): Promise<Extract<TurnEvent, { type: "error" }>> {
+	const ask = options.personTokenRefused;
+	if (
+		!options.searchAsPerson ||
+		!ask ||
+		serviceErrorOf(error)?.code !== "tool_user_error"
+	)
+		return failureEvent(error, reason, options.searchAsPerson);
+	try {
+		if (await ask()) return failureEvent(error, reason, true);
+		console.warn(
+			"[agent] the service refused a tool call of a turn's while Azure AI Search accepted the person's Search token: the fault is the knowledge-base tool's or its arguments', not the sign-in",
+			serviceWords(error),
+		);
+	} catch (err) {
+		console.warn(
+			"[agent] the service refused a tool call of a turn's, and Azure AI Search could not be asked whether it accepts the person's Search token:",
+			(err as Error)?.message ?? String(err),
+			serviceWords(error),
+		);
+	}
+	problems.report("agent.turn.failed", { reason });
 	return { type: "error", code: "turn.failed" };
 }
 
@@ -399,17 +454,13 @@ export async function readResponse(
 					read.responseId = response?.id ?? read.responseId;
 					end = {
 						kind: "failed",
-						event: failureEvent(
-							response?.error,
-							"response",
-							options.searchAsPerson,
-						),
+						event: await failureEventFor(response?.error, "response", options),
 					};
 					break;
 				case "error":
 					end = {
 						kind: "failed",
-						event: failureEvent(event, "stream", options.searchAsPerson),
+						event: await failureEventFor(event, "stream", options),
 					};
 					break;
 			}
@@ -419,7 +470,7 @@ export async function readResponse(
 			kind: "failed",
 			event: options.signal?.aborted
 				? stoppedEvent()
-				: failureEvent(err, "stream", options.searchAsPerson),
+				: await failureEventFor(err, "stream", options),
 		};
 	}
 	const held = markers.flush();

@@ -92,6 +92,8 @@ export interface LoopContext {
 	signal?: AbortSignal;
 	/** The person's own Search token, when the turn's knowledge search is the service's tool: every response then carries it as a structured input, which the service puts on the tool's calls. */
 	searchToken?: string;
+	/** Azure AI Search asked directly whether it refuses that token (`ServiceKnowledgeBase.personTokenRefused`): asked once, when the service fails a response on its tool's call. */
+	personTokenRefused?: () => Promise<boolean>;
 	/** The documents a result of the service's own knowledge-base tool handed the model, when the turn has that tool. */
 	serviceSources?: (
 		output: string,
@@ -503,6 +505,7 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		signal: ctx.signal,
 	};
 	let input = ctx.input;
+	const tokenRefused = ctx.personTokenRefused;
 	// Set after a step that wrote nothing and called a control this client
 	// cannot run, or that hit the step limit wordless: the next step may not
 	// call anything, so the turn ends in words rather than in silence.
@@ -516,6 +519,8 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		const response = await readResponse(stepEvents(ctx, input, wordsOnly), {
 			...read,
 			searchAsPerson: !!ctx.searchToken,
+			personTokenRefused:
+				tokenRefused && (() => runInTurnScope(ctx.scope, tokenRefused)),
 		});
 		if (response.responseId) responseIds.push(response.responseId);
 		written.push(...response.items);

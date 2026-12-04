@@ -1,5 +1,6 @@
 import type { AgentHost } from "@platform/agent";
 import { edgeLimits, keepStreamAlive } from "@platform/http";
+import { PersonTokenRefusedError } from "@platform/knowledge";
 import { getLimits } from "@platform/metering";
 import type { VoiceBroker } from "@platform/voice";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -8,6 +9,7 @@ import { requireCaller } from "./auth/caller";
 import type { AppEnv } from "./auth/context";
 import { judgedOnArrival, refuseErasedSession } from "./auth/standing";
 import type { BackendProduct } from "./backend-product";
+import { problems } from "./problems";
 import { accountRoutes } from "./routes/account";
 import { agentRoutes } from "./routes/agent";
 import { appearanceRoutes } from "./routes/appearance";
@@ -15,7 +17,7 @@ import { conversationRoutes } from "./routes/conversations";
 import { healthRoutes } from "./routes/health";
 import { identityRoutes } from "./routes/identity";
 import { mediaRoutes } from "./routes/media";
-import { refuse } from "./routes/reply";
+import { refuse, searchRefused } from "./routes/reply";
 import { voiceRoutes } from "./routes/voice";
 
 export interface AppDeps {
@@ -52,6 +54,20 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 	const app = new Hono<AppEnv>();
 
 	app.onError((err, c) => {
+		// Azure AI Search refused the person's own token on a read made as
+		// them (the library's cards, the catalogue, the reader): their sign-in
+		// for the library is no longer accepted, which is not this service
+		// failing. Answered by the code the chat ends such a turn with, so
+		// the person is told to sign in again; never an empty list, which
+		// would read as a library that holds nothing for them. The service's
+		// reason is already on stderr, where the search failed.
+		if (err instanceof PersonTokenRefusedError) {
+			problems.report("backend.knowledge.refused", {
+				surface: "library",
+				reason: err.code,
+			});
+			return searchRefused(c);
+		}
 		// The route, never the path: a path carries a thread's or a document's id.
 		// One line, never the error object: a model call's error carries the prompt it sent.
 		const head = `${err.name}: ${err.message}`;

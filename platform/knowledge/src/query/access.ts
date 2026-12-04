@@ -185,6 +185,43 @@ function tokenClaims(token: string): { oid?: unknown; exp?: unknown } | null {
 	}
 }
 
+/** The two refusals that are the person's token itself, which a new sign-in puts right. */
+export type CallerTokenRefusal = Extract<
+	RetrievalRefusal,
+	"caller_token_missing" | "caller_token_expired"
+>;
+
+/** Why the caller's Search token cannot go on a query, or null for one that can. */
+function tokenRefusal(access: CallerAccess): CallerTokenRefusal | null {
+	const token = access.searchToken;
+	const claims = token ? tokenClaims(token) : null;
+	if (!token || !claims || claims.oid !== access.oid)
+		return "caller_token_missing";
+	if (
+		typeof claims.exp !== "number" ||
+		claims.exp * 1000 - TOKEN_MARGIN_MS <= Date.now()
+	)
+		return "caller_token_expired";
+	return null;
+}
+
+/**
+ * Whether a read as this caller is refused for their Search token alone,
+ * and which way: what {@link accessClauseFor} refuses with the same two
+ * codes, for a read whose answer does not carry the refusal (a document
+ * read by id is null for absent and refused alike). Null wherever no token
+ * is asked for (enforcement off, the readers clause enforcing, nobody
+ * asking, the settings unread) and for a token that can go on a query.
+ * Says nothing on stderr: the read it explains has said it.
+ */
+export async function callerTokenRefusal(
+	access: CallerAccess | null | undefined,
+): Promise<CallerTokenRefusal | null> {
+	const settings = await readableSettings();
+	if (!settings || !searchTrims(settings) || !access?.oid) return null;
+	return tokenRefusal(access);
+}
+
 /**
  * The clause while Search's permissions enforce: the person's token, or a
  * refusal. A token that is absent, unreadable or somebody else's is no
@@ -200,16 +237,13 @@ async function permissionsClause(
 	settings: AccessSettings,
 ): Promise<AccessClause> {
 	const token = access.searchToken;
-	const claims = token ? tokenClaims(token) : null;
-	if (!token || !claims || claims.oid !== access.oid)
+	const unusable = tokenRefusal(access);
+	if (!token || unusable === "caller_token_missing")
 		return refuse(
 			"caller_token_missing",
 			"Search's permissions enforce access and the request carries no Search token of the caller's (the web app forwards one only with AUTH_SEARCH_PERMISSIONS on and a sign-in made since)",
 		);
-	if (
-		typeof claims.exp !== "number" ||
-		claims.exp * 1000 - TOKEN_MARGIN_MS <= Date.now()
-	)
+	if (unusable === "caller_token_expired")
 		return refuse(
 			"caller_token_expired",
 			"Search's permissions enforce access and the caller's Search token has run out",

@@ -380,3 +380,99 @@ test("a response that carried the person's Search token and failed on a tool cal
 		reported.mockRestore();
 	}
 });
+
+test("the service's one error for every fault of its tool's is told apart by asking Search: refused there is search-refused, accepted there or not answered is a failed turn, said with the service's words", async () => {
+	const failed: StreamEvent[] = [
+		{
+			type: "response.failed",
+			response: {
+				id: "resp_1",
+				error: {
+					code: "tool_user_error",
+					message: "A user error occurred while executing a tool call.",
+				},
+			},
+		},
+	];
+	const reported = spyOn(problems, "report");
+	const [warned] = quiet;
+	const end = async (personTokenRefused: () => Promise<boolean>) => {
+		reported.mockClear();
+		warned?.mockClear();
+		let asked = 0;
+		const { end } = await readResponse(stream(failed), {
+			emit: () => {},
+			runsOn: () => "server",
+			searchAsPerson: true,
+			personTokenRefused: () => {
+				asked++;
+				return personTokenRefused();
+			},
+		});
+		expect(asked).toBe(1);
+		return end;
+	};
+	try {
+		expect(await end(async () => true)).toEqual({
+			kind: "failed",
+			event: { type: "error", code: "turn.search_refused" },
+		});
+		expect(reported.mock.calls).toEqual([
+			["agent.turn.search_token_refused", { reason: "response" }],
+		]);
+
+		expect(await end(async () => false)).toEqual({
+			kind: "failed",
+			event: { type: "error", code: "turn.failed" },
+		});
+		expect(reported.mock.calls).toEqual([
+			["agent.turn.failed", { reason: "response" }],
+		]);
+		const line = warned?.mock.calls.at(-1)?.join(" ");
+		expect(line).toContain(
+			"Azure AI Search accepted the person's Search token",
+		);
+		expect(line).toContain(
+			"(the service: A user error occurred while executing a tool call.)",
+		);
+
+		// A check that fails says nothing of the token: never the sign-in notice.
+		expect(
+			await end(async () => {
+				throw new Error("search did not answer within 8000ms");
+			}),
+		).toEqual({
+			kind: "failed",
+			event: { type: "error", code: "turn.failed" },
+		});
+		expect(reported.mock.calls).toEqual([
+			["agent.turn.failed", { reason: "response" }],
+		]);
+		expect(warned?.mock.calls.at(-1)?.join(" ")).toContain(
+			"could not be asked",
+		);
+
+		// Any other failure never asks.
+		let asked = 0;
+		await readResponse(
+			stream([
+				{
+					type: "response.failed",
+					response: { id: "resp_2", error: { code: "server_error" } },
+				},
+			]),
+			{
+				emit: () => {},
+				runsOn: () => "server",
+				searchAsPerson: true,
+				personTokenRefused: async () => {
+					asked++;
+					return true;
+				},
+			},
+		);
+		expect(asked).toBe(0);
+	} finally {
+		reported.mockRestore();
+	}
+});

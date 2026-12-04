@@ -644,6 +644,9 @@ export class FoundryAgentHost implements AgentHost {
 				...(knowledgeBase?.sources
 					? { serviceSources: knowledgeBase.sources }
 					: {}),
+				...(knowledgeBase?.personTokenRefused
+					? { personTokenRefused: knowledgeBase.personTokenRefused }
+					: {}),
 				runId,
 				release,
 				keep,
@@ -770,6 +773,8 @@ export class FoundryAgentHost implements AgentHost {
 			searchToken?: string;
 			/** How a result of the service's knowledge-base tool names its documents, when the turn has that tool. */
 			serviceSources?: ServiceKnowledgeBase["sources"];
+			/** Search asked directly whether it refuses the person's token, when the product can ask. */
+			personTokenRefused?: ServiceKnowledgeBase["personTokenRefused"];
 			runId: string;
 			release: () => Promise<void>;
 			keep: () => () => void;
@@ -880,6 +885,7 @@ export class FoundryAgentHost implements AgentHost {
 								serverTools: run.serverTools,
 								searchToken: run.searchToken,
 								serviceSources: run.serviceSources,
+								personTokenRefused: run.personTokenRefused,
 								registered: run.registered,
 								controls: this.controls,
 								maxSteps: settings.maxSteps,

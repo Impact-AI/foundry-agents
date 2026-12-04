@@ -251,6 +251,47 @@ test("while Search's permissions enforce, the index is written with its permissi
 	expect(k.indexer.resets).toBe(1);
 });
 
+test("switched to Search's permissions, the index loses every chunk Prompt Shields flagged or has not read at the step itself, before any run or copy: a knowledge base filters on no verdict", async () => {
+	const k = standInKnowledge();
+	await ensurePipeline();
+	// As the readers clause leaves them: kept in the index, and held back by every query's own filter.
+	k.index.documents.set(
+		"clean",
+		chunk({ chunkId: "clean", shieldedHash: textHash("body") }),
+	);
+	k.index.documents.set(
+		"flagged",
+		chunk({
+			chunkId: "flagged",
+			injection: true,
+			shieldedHash: textHash("body"),
+		}),
+	);
+	k.index.documents.set(
+		"unread",
+		chunk({ chunkId: "unread", injection: null }),
+	);
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({
+			staged: true,
+			permissions: "enabled",
+		});
+		expect(String(warn.mock.calls[0]?.[0])).toContain(
+			"2 chunk(s) Prompt Shields flagged or has not read deleted",
+		);
+	} finally {
+		warn.mockRestore();
+	}
+	expect(k.indexer.runs).toBe(0);
+	// The probe's two are flagged by design, and stay.
+	expect([...k.index.documents.keys()].sort()).toEqual(
+		["clean", ...Object.values(PERMISSION_CANARIES)].sort(),
+	);
+});
+
 test("a refusal of the permission filters fails the step by name and says the way on; the index is not deleted for it", async () => {
 	const k = standInKnowledge();
 	await ensurePipeline();

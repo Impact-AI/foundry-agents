@@ -23,6 +23,7 @@ import {
 	probeTrimming,
 	TRIMMING_PROBE_TTL_MS,
 } from "../index/permissions";
+import { copyStaged, withdrawUnclean } from "../index/staging";
 import {
 	knowledgeBaseDefinition,
 	knowledgeSourceDefinition,
@@ -68,7 +69,19 @@ import {
  * into the one index (`index/staging.ts`). A staging index that holds
  * nothing is one just made, or one whose first fill never ran: the indexer
  * is reset to read every blob into it, and that run is the caller's too
- * (`staged`). Until it has succeeded the one index keeps what it held.
+ * (`staged`). Until it has succeeded the one index keeps what it held,
+ * less every chunk Prompt Shields flagged or has not read: under the
+ * readers clause the index keeps those, since every query there filters on
+ * the verdict, and a knowledge base asked by the Agent Service filters on
+ * none, so the step deletes them as it switches the index to trimming
+ * (`withdrawUnclean`), and again at every run. The probe's two chunks are
+ * flagged by design and stay: one is open to nobody, and the other holds
+ * no text, no vector and no document, so no query matches it.
+ *
+ * A one index that holds nothing but the probe's chunks beside a staging
+ * index that holds some was deleted and has just been made again: the step
+ * copies the staging index into it there and then, so it is not left empty
+ * until the next load.
  * Back under the readers clause the indexer is pointed at the one index
  * again, which holds every chunk under the key the indexer gave it, and the
  * staging index is deleted.
@@ -103,8 +116,24 @@ export async function ensurePipeline(options: EnsureOptions = {}): Promise<{
 	if (trims) {
 		await enablePermissions(definition, options);
 		permissions = "enabled";
+		// What the index kept under the readers clause and may not hold now.
+		const withdrawn = await withdrawUnclean();
+		if (withdrawn > 0)
+			console.warn(
+				`[index] ${withdrawn} chunk(s) Prompt Shields flagged or has not read deleted from "${definition.name}": while Azure AI Search enforces the readers the index holds only chunks found clean`,
+			);
 		await applied(indexes.createOrUpdateIndex(await stagingIndexDefinition()));
 		staged = (await stagingSearchClient().getDocumentsCount()) === 0;
+		// The one index made again beside a staging index that was kept.
+		if (
+			!staged &&
+			(await permissionSearchClient().getDocumentsCount()) <= PROBE_CHUNKS
+		) {
+			const { copied } = await copyStaged();
+			console.warn(
+				`[index] "${definition.name}" held no chunk and the staging index holds some: ${copied} chunk(s) copied into it`,
+			);
+		}
 	} else {
 		// Before the write: the write itself ends the trimming (below).
 		const left = !rebuilt && (await awaitReplicas(definition, options));
@@ -130,6 +159,9 @@ export async function ensurePipeline(options: EnsureOptions = {}): Promise<{
 	return { names, rebuilt, staged, permissions };
 }
 
+/** How many chunks the index holds when it holds the probe's alone. */
+const PROBE_CHUNKS = Object.keys(PERMISSION_CANARY_READERS).length;
+
 /** Looks the probe takes for the index to answer as trimmed after its option changed. */
 const SETTLE_LOOKS = 15;
 
@@ -138,8 +170,9 @@ const SETTLE_LOOKS = 15;
  * the marks on an index that exists is the service saying its fields cannot
  * take them in place; the index is a projection of the library, so the way
  * on is to delete it and run the step again, which makes it with them and
- * refills it. That is said, not done here: a refusal for any other reason
- * must not cost an index.
+ * fills it: from the blobs through a staging index just made, or from a
+ * staging index that already holds the chunks. That is said, not done
+ * here: a refusal for any other reason must not cost an index.
  */
 async function enablePermissions(
 	definition: SearchIndex,
@@ -149,7 +182,7 @@ async function enablePermissions(
 		await applied(permissionIndexWriter()(definition, "enabled"));
 	} catch (err) {
 		throw new Error(
-			`the index "${definition.name}" was not given Search's permission filters (access.enforcedBy is searchPermissions): ${err instanceof Error ? err.message : String(err)}. If the service refuses to mark the fields of an existing index, delete the index and run this step again: it is made with them and refilled from the blobs.`,
+			`the index "${definition.name}" was not given Search's permission filters (access.enforcedBy is searchPermissions): ${err instanceof Error ? err.message : String(err)}. If the service refuses to mark the fields of an existing index, delete the index and run this step again: it is made with them and filled again.`,
 			{ cause: err },
 		);
 	}

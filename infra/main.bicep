@@ -643,6 +643,7 @@ module backendApp 'modules/backend.bicep' = {
     insightsConnectionString: monitoring.outputs.insightsConnectionString
     hardened: hardened
     privateNetworking: private
+    agentTracing: agentTracing
     knowledgeBasePlanner: planned
     components: {
       memoryStore: memoryStore

@@ -3,6 +3,8 @@ export {
 	accessClauseFor,
 	accessFilter,
 	type CallerAccess,
+	type CallerTokenRefusal,
+	callerTokenRefusal,
 	permissionResidue,
 	type RetrievalRefusal,
 	readableSettings,

@@ -6,11 +6,13 @@ import {
 } from "@platform/agent";
 import { envString } from "@platform/config";
 import {
+	accessClauseFor,
 	knowledgeBaseMcpUrl,
 	knowledgeBaseRetrieval,
 	knowledgeSettings,
 	PersonTokenRefusedError,
 	type RetrievalRefusal,
+	readDocument,
 	searchHoldsReaders,
 	toolResultDocuments,
 } from "@platform/knowledge";
@@ -58,7 +60,38 @@ export async function serviceKnowledgeBase(): Promise<ServiceKnowledgeBase | nul
 		connection,
 		// The sources under the answer, from what the service's tool returned: the same chips the function's documents get.
 		sources: serviceSources,
+		personTokenRefused,
 	};
+}
+
+/** A document id of the reader's form that no document has: a read of it is one query of the index, and finds nothing. */
+const NO_DOCUMENT = "0".repeat(32);
+
+/**
+ * Whether Azure AI Search refuses the turn's person's Search token, asked
+ * when the service failed a response on its tool's call, which it does for
+ * every fault of the tool's alike. The reader's lookup of a document that
+ * does not exist is the cheapest request the backend makes as the person:
+ * one filtered query for one row, no embedding and no ranker, bounded by
+ * `retrieval.deadlineMs`. A token Search refuses fails it by name; one
+ * that has run out or names nobody is refused before it is sent. Anything
+ * else it throws says nothing of the token, and is the caller's to read so.
+ */
+async function personTokenRefused(): Promise<boolean> {
+	const { caller } = currentTurn();
+	const clause = await accessClauseFor(caller);
+	if (clause.kind === "refused")
+		return (
+			clause.code === "caller_token_expired" ||
+			clause.code === "caller_token_missing"
+		);
+	try {
+		await readDocument(NO_DOCUMENT, caller);
+		return false;
+	} catch (err) {
+		if (err instanceof PersonTokenRefusedError) return true;
+		throw err;
+	}
 }
 
 /** The documents a result of the service's tool handed the model, as the chips under the answer: each named by its id. */

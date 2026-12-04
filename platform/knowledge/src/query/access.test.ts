@@ -11,6 +11,7 @@ import {
 import {
 	accessClauseFor,
 	accessFilter,
+	callerTokenRefusal,
 	permissionResidue,
 	readableSettings,
 	readerAdmits,
@@ -215,6 +216,39 @@ test("no token, an unreadable one, somebody else's, or one that has run out is r
 		expect(lines).toContain("carries no Search token");
 		expect(lines).toContain("has run out");
 		expect(lines).not.toContain(fakePersonToken("p-2").split(".")[1] ?? "x");
+	} finally {
+		said.mockRestore();
+	}
+});
+
+test("a read refused for the token alone is told from any other, only where Search's permissions ask for one, without a query or a line on stderr", async () => {
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	const spent = fakePersonToken("p-1", {
+		exp: Math.floor(Date.now() / 1000) - 10,
+	});
+	const of = (searchToken?: string | null) =>
+		callerTokenRefusal({ oid: "p-1", groups: [], searchToken });
+	try {
+		restore = stagedAccessSettings(SEARCH_PERMISSIONS);
+		// An index that does not trim: the token is still not what refuses.
+		const index = fakeSearchClient();
+		expect(await of()).toBe("caller_token_missing");
+		expect(await of(fakePersonToken("p-2"))).toBe("caller_token_missing");
+		expect(await of(spent)).toBe("caller_token_expired");
+		expect(await of(fakePersonToken("p-1"))).toBeNull();
+		expect(await callerTokenRefusal(null)).toBeNull();
+		// Enforcement off, or the readers clause enforcing: no token is asked for, so none is missed.
+		for (const settings of [
+			{ ...SEARCH_PERMISSIONS, enforceAccessControl: false },
+			{ enforceAccessControl: true, enforcedBy: "readersClause" },
+		] as const) {
+			restore();
+			restore = stagedAccessSettings(settings);
+			expect(await of()).toBeNull();
+			expect(await of(spent)).toBeNull();
+		}
+		expect(index.searches).toEqual([]);
+		expect(said).not.toHaveBeenCalled();
 	} finally {
 		said.mockRestore();
 	}

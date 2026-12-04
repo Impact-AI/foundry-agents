@@ -1,6 +1,6 @@
 import type { SearchHit } from "../types";
 import { accessClauseFor, type RetrievalRefusal } from "./access";
-import { type SearchOptions, searchChunks } from "./search";
+import { type SearchOptions, searchChunks, searchDeadlineMs } from "./search";
 import type { QuerySpec } from "./spec";
 import { unmatchedQueryTerms } from "./unmatched-terms";
 
@@ -45,6 +45,14 @@ export interface RetrieveOptions
 	> {
 	/** The constraints the caller set; absent, the question is searched unfiltered. */
 	spec?: QuerySpec;
+	/**
+	 * When the caller's whole request ends, as a time (`Date.now()`), where
+	 * it makes several retrievals under one budget: each rung is then bound
+	 * by `deadlineMs` or by what is left until then, whichever is less, and
+	 * a rung with nothing left is not asked, the retrieval failing as a
+	 * search that did not answer does. Absent: each rung has `deadlineMs`.
+	 */
+	endsAt?: number;
 	/** The search, injectable so the ladder is testable without an endpoint. */
 	search?: (opts: SearchOptions) => Promise<SearchHit[]>;
 }
@@ -70,6 +78,17 @@ function rungs(spec: QuerySpec): Rung[] {
 	return out;
 }
 
+/** The bound on the next rung: its own, or what is left of the caller's budget, whichever is less. */
+async function rungDeadlineMs(
+	opts: Pick<RetrieveOptions, "deadlineMs" | "endsAt">,
+): Promise<number | undefined> {
+	if (opts.endsAt === undefined) return opts.deadlineMs;
+	const left = opts.endsAt - Date.now();
+	if (left <= 0)
+		throw new Error("search was not asked: the request's time had run out");
+	return Math.min(opts.deadlineMs ?? (await searchDeadlineMs()), left);
+}
+
 export async function retrieve(
 	question: string,
 	opts: RetrieveOptions = {},
@@ -91,13 +110,16 @@ export async function retrieve(
 		maxPerDocument: opts.maxPerDocument,
 		minScore: opts.minScore,
 		access: opts.access,
-		deadlineMs: opts.deadlineMs,
 	};
 
 	const ladder = rungs(opts.spec ?? {});
 	let last: SearchHit[] = [];
 	for (const rung of ladder) {
-		last = await search({ ...base, ...rung.spec });
+		last = await search({
+			...base,
+			...rung.spec,
+			deadlineMs: await rungDeadlineMs(opts),
+		});
 		if (last.length) return result(last, rung.dropped);
 	}
 	// Every rung empty, the unfiltered one included: the library has nothing.

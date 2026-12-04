@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	expect,
+	setSystemTime,
+	spyOn,
+	test,
+} from "bun:test";
 import {
 	type KnowledgeBaseChunk,
 	PersonTokenRefusedError,
@@ -506,4 +513,28 @@ test("a word keeps its combining marks: a dotted capital I lowercased, a decompo
 	index.searches.length = 0;
 	await searchLibraryCards("हिंदी किताब", null);
 	expect(asked().slice(1)).toEqual(["हिंदी", "किताब"]);
+});
+
+test("the whole request has one budget of two search deadlines: words whose turn comes after it are not asked, and the answer is what the finished searches found", async () => {
+	rerankedByWord();
+	const reranked = index.answer;
+	const start = Date.now();
+	// The first search answers, with nothing, as the budget ends.
+	index.answer = (search) => {
+		if (search.text === "depot pictures") setSystemTime(start + 2 * 8000);
+		return reranked(search);
+	};
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		const result = await searchLibraryCards("depot pictures", null);
+		expect(asked()).toEqual(["depot pictures"]);
+		expect(result).toEqual({ documents: [], refused: null });
+		expect(said.mock.calls.map((c) => String(c[0]))).toEqual([
+			expect.stringContaining("the request's time had run out"),
+			expect.stringContaining("the request's time had run out"),
+		]);
+	} finally {
+		setSystemTime();
+		said.mockRestore();
+	}
 });

@@ -174,3 +174,39 @@ describe("a search that missed still answers, and says which words it never foun
 		expect(empty.unmatchedTerms).toEqual([]);
 	});
 });
+
+describe("a ladder under the caller's budget of time", () => {
+	test("each rung is bound by its own deadline or what is left of the budget, whichever is less, and a rung with nothing left is not asked", async () => {
+		const { calls, search } = searchAnsweringOn(3);
+		const endsAt = Date.now() + 400;
+		await retrieve("show me NFC images", {
+			spec: FULL_SPEC,
+			search,
+			deadlineMs: 5000,
+			endsAt,
+		});
+		expect(calls).toHaveLength(3);
+		for (const call of calls) {
+			expect(call.deadlineMs).toBeGreaterThan(0);
+			expect(call.deadlineMs).toBeLessThanOrEqual(400);
+		}
+		// A budget longer than the rung's own deadline leaves the rung its own.
+		const roomy = searchAnsweringOn(1);
+		await retrieve("radar", {
+			search: roomy.search,
+			deadlineMs: 5000,
+			endsAt: Date.now() + 60_000,
+		});
+		expect(roomy.calls[0]?.deadlineMs).toBe(5000);
+		// Without a budget, a rung's deadline is the caller's, as given.
+		const plain = searchAnsweringOn(1);
+		await retrieve("radar", { search: plain.search });
+		expect(plain.calls[0]?.deadlineMs).toBeUndefined();
+
+		const late = searchAnsweringOn(1);
+		await expect(
+			retrieve("radar", { search: late.search, endsAt: Date.now() - 1 }),
+		).rejects.toThrow("the request's time had run out");
+		expect(late.calls).toHaveLength(0);
+	});
+});

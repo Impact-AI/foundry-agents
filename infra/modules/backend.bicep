@@ -37,6 +37,8 @@ param insightsConnectionString string
 param hardened bool
 @description('Whether the data services sit behind private endpoints with their public listeners off: the backend keeps memory in its own store then, since the Foundry memory store\'s extraction calls the account from outside the network.')
 param privateNetworking bool
+@description('Whether the Foundry project is connected to Application Insights, so the Agent Service traces every turn: the backend and the job then refuse `retrieval.tool` at `foundry`, whose responses carry the person\'s Search token where a trace may hold it.')
+param agentTracing bool
 @description('Whether the knowledge base\'s own planning deployment is made (`models.knowledgeBase`): the job then writes it into the base, and the `chat` deployment otherwise, so a search may run above minimal effort either way.')
 param knowledgeBasePlanner bool
 @description('The components the deploy chose, each the starting value of its settings field; empty is the shipped default.')
@@ -85,6 +87,7 @@ var env = [
   { name: 'AUTH_REQUIRE_ROLE', value: authRequireRole ? '1' : '' }
   { name: 'HARDENED', value: string(hardened) }
   { name: 'PRIVATE_NETWORKING', value: string(privateNetworking) }
+  { name: 'AGENT_TRACING', value: string(agentTracing) }
   { name: 'MEMORY_STORE', value: components.memoryStore }
   { name: 'HISTORY_STORE', value: components.historyStore }
   { name: 'RETRIEVAL_ENGINE', value: components.retrievalEngine }

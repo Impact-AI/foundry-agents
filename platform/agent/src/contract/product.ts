@@ -95,6 +95,17 @@ export interface ServiceKnowledgeBase {
 	connection: string;
 	/** The library documents one result of the tool handed the model, read from the result as the service wrote it, for the sources under the answer; asked inside the turn's scope, so `currentTurn()` answers. None: the answer names none. */
 	sources?(output: string): DocumentSource[] | Promise<DocumentSource[]>;
+	/**
+	 * Whether Azure AI Search itself refuses the person's Search token,
+	 * asked of it directly with one query that carries the token. The
+	 * service answers every fault of the tool's with one code, so this is
+	 * asked once when a response fails on it, inside the turn's scope, and
+	 * tells a sign-in that is no longer accepted (true) from a tool that
+	 * failed for another reason (false). It throws when Search could not be
+	 * asked, which says nothing of the token. None: every such fault is read
+	 * as the token refused.
+	 */
+	personTokenRefused?(): Promise<boolean>;
 }
 
 export interface AgentProduct {

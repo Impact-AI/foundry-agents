@@ -549,6 +549,8 @@ async function settingsStep(
 	const restore = scopedEnv({
 		APP_CONFIG_KEY_PREFIX: undefined,
 		PRIVATE_NETWORKING: undefined,
+		AGENT_TRACING: undefined,
+		RETRIEVAL_TOOL: undefined,
 		MEMORY_STORE: undefined,
 		HISTORY_STORE: undefined,
 		VOICE_ENGINE: undefined,
@@ -670,6 +672,44 @@ test("a stored document edited to an incompatible component since the last deplo
 	expect(memory.error?.message).toBe(
 		rule("agent.memory.store_unreachable_private"),
 	);
+});
+
+test("the Agent Service's own search beside its tracing fails the settings step, chosen at the deploy or stored since, and the index step: the traces may hold the person's Search token", async () => {
+	const chosen = await settingsStep({
+		AGENT_TRACING: "true",
+		RETRIEVAL_TOOL: "foundry",
+	});
+	expect(chosen.error?.message).toBe(rule("knowledge.retrieval.tool_traced"));
+	expect(chosen.error?.message).toContain("AGENT_TRACING=false");
+	expect(chosen.store.size()).toBe(0);
+	const stored = await settingsStep(
+		{ AGENT_TRACING: "true" },
+		{ knowledge: { retrieval: { tool: "foundry" } } },
+	);
+	expect(stored.error?.message).toBe(rule("knowledge.retrieval.tool_traced"));
+	// Tracing with the backend's own search is no refusal.
+	const own = await settingsStep({ AGENT_TRACING: "true" });
+	expect(own.error).toBeUndefined();
+
+	// The index step reads the stored documents alone, and everything else the route needs is in place.
+	const restoreEnv = scopedEnv({
+		APP_CONFIG_ENDPOINT: undefined,
+		AUTH_MODE: "entra",
+		FOUNDRY_KNOWLEDGE_CONNECTION: "knowledge-base",
+		AGENT_TRACING: "true",
+	});
+	const restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+		knowledge: { retrieval: { tool: "foundry" } },
+	});
+	try {
+		await expect(STEPS.index?.()).rejects.toThrow(
+			"retrieval.tool is foundry and AGENT_TRACING is on",
+		);
+	} finally {
+		restoreSettings();
+		restoreEnv();
+	}
 });
 
 test("an index the index step must make again is refilled and scanned in that step, so a deploy that loads no library leaves no empty index", async () => {

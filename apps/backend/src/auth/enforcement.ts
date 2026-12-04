@@ -1,4 +1,4 @@
-import { envString } from "@platform/config";
+import { envFlag, envString } from "@platform/config";
 import { type AuthMode, authMode } from "@platform/identity";
 import {
 	type AccessSettings,
@@ -33,13 +33,18 @@ export function enforcementRefusal(
  * backend's, so under the readers clause it would return every document),
  * and the
  * project connection the tool runs under, which the template makes when
- * the deploy chose the tool (`RETRIEVAL_TOOL`).
+ * the deploy chose the tool (`RETRIEVAL_TOOL`). And it is refused beside the
+ * Agent Service's own tracing (`AGENT_TRACING`): each response carries the
+ * person's Search token as a structured input, which a trace of the
+ * response may hold. The variable is what the template was asked for; a
+ * tracing connection made on the project by hand is not seen here.
  */
 export function serviceToolRefusal(
 	tool: KnowledgeSettings["retrieval"]["tool"],
 	access: Pick<AccessSettings, "enforceAccessControl" | "enforcedBy">,
 	mode: AuthMode,
 	connection = envString("FOUNDRY_KNOWLEDGE_CONNECTION"),
+	tracing = envFlag("AGENT_TRACING"),
 ): string | null {
 	if (tool !== "foundry") return null;
 	if (mode === "local")
@@ -48,6 +53,8 @@ export function serviceToolRefusal(
 		return "retrieval.tool is foundry and Azure AI Search does not enforce the readers — the Agent Service's knowledge-base tool carries no filter of the backend's, so only Search's own permissions hold a search to the person asking. Set access.enforceAccessControl to true and access.enforcedBy to searchPermissions (and run the job's index step), or retrieval.tool to own.";
 	if (!connection)
 		return "retrieval.tool is foundry and FOUNDRY_KNOWLEDGE_CONNECTION is empty — the project has no connection for the knowledge base's tool to run under. Deploy with RETRIEVAL_TOOL=foundry (azd env set RETRIEVAL_TOOL foundry, then azd up), which makes it, or set retrieval.tool to own.";
+	if (tracing)
+		return "retrieval.tool is foundry and AGENT_TRACING is on — each response of a typed turn carries the person's Azure AI Search token as a structured input, and the Agent Service's traces of the response may hold it. Set AGENT_TRACING to false (azd env set AGENT_TRACING false, then azd up), or retrieval.tool to own.";
 	return null;
 }
 
