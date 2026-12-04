@@ -7,7 +7,10 @@
  * bar's Library and Records marks, a card's chips — through the same
  * handler, so the two roads cannot drift.
  * None of them runs here — the agent's call streams to the browser, which
- * answers with a status line.
+ * answers with a status line. The two whose line tells the model nothing it
+ * goes on from, `clearStage` and `suggestNext`, carry that line as `answer`:
+ * the host answers the call with it on a typed turn, the browser runs the
+ * control all the same, and a reply that ends with one ends there.
  */
 
 import { RECORD_KINDS } from "./sample/records";
@@ -18,6 +21,8 @@ export interface StageTool {
 	description: string;
 	/** A JSON schema for the arguments. */
 	parameters: Record<string, unknown>;
+	/** The status line a typed turn's host answers with itself (`ClientTool.answer`). */
+	answer?: string;
 }
 
 type StageSection =
@@ -187,6 +192,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
 		parameters: parameters({
 			section: { type: "string", enum: [...STAGE_SECTIONS] },
 		}),
+		answer: "Stage cleared.",
 	},
 	{
 		type: "function",
@@ -199,6 +205,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
 			},
 			["options"],
 		),
+		answer: "",
 	},
 ];
 

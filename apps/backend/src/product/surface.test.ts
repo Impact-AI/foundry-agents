@@ -37,6 +37,16 @@ test("the eight controls are functions with a JSON schema each, and the block na
 	}
 	const block = surfaceBlock({ enabledTools: [] }, "written");
 	for (const name of STAGE_TOOL_NAMES) expect(named(block)).toContain(name);
+	// The two whose status line the model goes on from nowhere: the host answers them, and no run follows.
+	expect(
+		STAGE_TOOLS.filter((tool) => tool.answer !== undefined).map((tool) => [
+			tool.name,
+			tool.answer,
+		]),
+	).toEqual([
+		["clearStage", "Stage cleared."],
+		["suggestNext", ""],
+	]);
 });
 
 test("the stage presents a picture and nothing else: the media route serves images only", () => {

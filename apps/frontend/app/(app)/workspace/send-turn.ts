@@ -7,6 +7,7 @@ import {
 } from "@copilotkit/react-core/v2";
 import { useCallback, useRef } from "react";
 import { mayPost } from "@/src/chat/send-queue";
+import type { StageToolBrief } from "@/src/stage/tool-briefs";
 
 /**
  * Post words as the person's own turn: a message of its own and a run. It
@@ -40,13 +41,15 @@ export function usePostTurn(): (text: string) => Promise<void> {
  * Post words as the person's own turn, exactly as typing them would: a chip,
  * an opener on the desk. Nothing downstream knows the conversation was
  * steered. Only onto a thread that can take one (`mayPost`): `voiceHolds`
- * is whether a live session has it. A turn sent a moment ago is not in what
+ * is whether a live session has it, `briefs` the tools as the backend
+ * briefed them. A turn sent a moment ago is not in what
  * the page has drawn yet, so it is remembered here until its run is over:
  * two presses in one instant are one turn. Answers with the send's end, or
  * with nothing when nothing was sent. Must live inside the runtime.
  */
 export function useSendTurn(
 	voiceHolds: boolean,
+	briefs: readonly StageToolBrief[],
 ): (text: string) => Promise<void> | undefined {
 	const { agent } = useAgent({ updates: [UseAgentUpdate.OnRunStatusChanged] });
 	const post = usePostTurn();
@@ -54,13 +57,13 @@ export function useSendTurn(
 	return useCallback(
 		(text: string) => {
 			if (sending.current || !text.trim()) return undefined;
-			if (!mayPost(agent.messages, agent.isRunning, voiceHolds))
+			if (!mayPost(agent.messages, agent.isRunning, voiceHolds, briefs))
 				return undefined;
 			sending.current = true;
 			return post(text).finally(() => {
 				sending.current = false;
 			});
 		},
-		[agent, post, voiceHolds],
+		[agent, post, voiceHolds, briefs],
 	);
 }

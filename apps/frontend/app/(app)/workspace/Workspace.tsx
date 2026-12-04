@@ -94,7 +94,7 @@ export function Workspace({
 	const pager = useRef<HTMLElement>(null);
 	// Words that are not typed — a chip, an opener — go where typed ones do
 	// while the column is on the page, and wait there when they must.
-	const direct = useSendTurn(voiceOpen || voiceHolds > 0);
+	const direct = useSendTurn(voiceOpen || voiceHolds > 0, briefs);
 	const directNow = useRef(direct);
 	directNow.current = direct;
 	const outbox = useMemo(

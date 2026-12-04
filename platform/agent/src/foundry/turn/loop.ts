@@ -41,7 +41,14 @@ import type { FunctionCallOutputItem, InputItem } from "./input";
  *     are the next step's input;
  *   - a call to a control this client runs ends the run with
  *     `finish("tool-calls")`, and the browser's results continue the turn
- *     as a turn of their own;
+ *     as a run of their own; the host bounds those runs, not the
+ *     responses in them, by `maxSteps` since the person's message, and
+ *     each run may itself take `maxSteps` responses;
+ *   - a control the product gave an `answer` is answered here with it and
+ *     run by the client all the same: its call is never open, so a
+ *     response that called only such controls is complete once the run
+ *     has its words, or when one of them has words for its answer, and the
+ *     client has nothing to answer and no run to start;
  *   - a control the product defines that this client did not register is
  *     answered here, `{"error":"not_available"}`, so no call is left open
  *     that nobody can answer; when the response also carried words and
@@ -88,6 +95,8 @@ export interface LoopContext {
 	registered: ReadonlySet<string>;
 	/** Every control the product defines. */
 	controls: ReadonlySet<string>;
+	/** The controls the host answers itself, each with its answer (`ClientTool.answer`). */
+	settled: ReadonlyMap<string, string>;
 	maxSteps: number;
 	signal?: AbortSignal;
 	/** Whether the thread ended under the turn: asked before each further step, and a yes is the turn's end. */
@@ -509,7 +518,11 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		let refusedControl = false;
 		for (const call of response.calls) {
 			if (ctx.registered.has(call.name)) {
-				awaitingClient = true;
+				// Answered here, and announced to nobody: the client runs a call
+				// it was given no result for, and the host leaves out any it sends.
+				const settled = ctx.settled.get(call.name);
+				if (settled === undefined) awaitingClient = true;
+				else outputs.push(output(call.callId, settled));
 				continue;
 			}
 			if (ctx.controls.has(call.name)) refusedControl = true;
@@ -544,23 +557,37 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		});
 		if (outputs.length === 0)
 			return finished(awaitingClient ? "tool-calls" : response.end.reason);
+		// A response that only drove the stage with controls answered here is
+		// complete once the run has its words, in this response or an earlier
+		// one: a control's answer is a status line, not something the model
+		// reads to finish. Asked again, it can restate the whole reply, which
+		// would then stream twice and be kept twice. A control whose answer
+		// has words did what was asked for, so it is a reply with none said;
+		// one answered with nothing only closes a reply, so called before any
+		// words the model is asked for them.
+		const onlyControls = response.calls.every((call) =>
+			ctx.controls.has(call.name),
+		);
+		const complete =
+			onlyControls &&
+			!awaitingClient &&
+			!refusedControl &&
+			(said.length > 0 ||
+				response.calls.some((call) => ctx.settled.get(call.name)));
 		// Nothing said yet and nobody else to answer: one more step, without
 		// tools, rather than a turn that ends with no words.
-		const wordless = !awaitingClient && said.length === 0 && !wordsOnly;
+		const wordless =
+			!complete && !awaitingClient && said.length === 0 && !wordsOnly;
 		if (wordless && (refusedControl || step + 1 >= ctx.maxSteps)) {
 			wordsOnly = true;
 			input = ctx.shape.next(ctx.input, written, outputs);
 			continue;
 		}
-		// A response that wrote its words and then only drove the stage is
-		// complete: a control's answer is a status line, not something the
-		// model reads to finish. Asked again, it can restate the whole reply,
-		// which would then stream twice and be kept twice.
-		const onlyControls = response.calls.every((call) =>
-			ctx.controls.has(call.name),
-		);
+		// So is one that wrote its words and called a control this client
+		// lacks. With a control still the browser's to answer, what is in
+		// hand is held and the run ends for it.
 		const ending =
-			onlyControls && response.text
+			complete || (onlyControls && response.text)
 				? "stop"
 				: awaitingClient || step + 1 >= ctx.maxSteps
 					? "max-steps"

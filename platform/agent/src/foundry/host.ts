@@ -128,12 +128,18 @@ import {
 	threadOwner,
 	touchThread,
 } from "./threads";
+import { failureEvent } from "./turn/events";
 import {
 	answeredItems,
+	CONTINUATION_WINDOW,
+	callsTo,
+	continuations,
+	type FunctionCallOutputItem,
 	liveHistoryLines,
 	notAnswered,
 	OPEN_CALL_WINDOW,
 	openCalls,
+	reachesSaid,
 	type StoredItem,
 	saidItems,
 	saidLines,
@@ -260,6 +266,13 @@ interface OpenedThread {
 	thread: ThreadDocument;
 	/** The turn's input on the thread's store, and how its responses are asked for. */
 	prepared: PreparedTurn;
+	/**
+	 * The browser's answers, on a turn the model is asked nothing about:
+	 * they are kept. `spent` on one that continues a message of the person's
+	 * already continued as often as `foundry.maxSteps` allows; otherwise the
+	 * turn answered nothing but controls the host had answered itself.
+	 */
+	unasked?: { answers: FunctionCallOutputItem[]; spent: boolean };
 }
 
 export class FoundryAgentHost implements AgentHost {
@@ -279,6 +292,10 @@ export class FoundryAgentHost implements AgentHost {
 	private readonly warmer: Warmer;
 	/** Every control the product defines: a call to one is the browser's, or answered here. */
 	private readonly controls: ReadonlySet<string>;
+	/** The controls the host answers itself, each with its answer (`ClientTool.answer`). */
+	private readonly settled: ReadonlyMap<string, string>;
+	/** The others: the ones whose answer is the browser's, and continues the turn. */
+	private readonly awaited: ReadonlySet<string>;
 	/** The turns streaming now, each with its thread and its end, so a stop or a delete can end them and wait. */
 	private readonly running = new Set<RunningEntry>();
 	/** The same end, for a turn another replica is streaming. */
@@ -286,6 +303,14 @@ export class FoundryAgentHost implements AgentHost {
 
 	constructor(readonly product: AgentProduct) {
 		this.controls = new Set(product.clientTools.map((t) => t.name));
+		this.settled = new Map(
+			product.clientTools.flatMap((t) =>
+				t.answer === undefined ? [] : [[t.name, t.answer] as const],
+			),
+		);
+		this.awaited = new Set(
+			[...this.controls].filter((name) => !this.settled.has(name)),
+		);
 		for (const key of product.toolKeys)
 			if (this.controls.has(key))
 				throw new Error(
@@ -452,15 +477,40 @@ export class FoundryAgentHost implements AgentHost {
 			const thread = await readThreadDocument(resourceId, threadId);
 			if (!thread) return "invalid";
 			const store = this.history.for(thread);
-			const open = openCalls(
-				await store.newestFirst(thread, OPEN_CALL_WINDOW),
-				this.controls,
+			// Back to the person's latest message, however much one run wrote
+			// after it: a read that stops short of it would count nothing.
+			let newest: StoredItem[];
+			for (let limit = CONTINUATION_WINDOW; ; limit *= 2) {
+				newest = await store.newestFirst(thread, limit);
+				if (newest.length < limit || reachesSaid(newest)) break;
+			}
+			const open = openCalls(newest, this.controls);
+			const unanswered = new Set(open.map((call) => call.id));
+			// A control the host answered itself was run by the browser all the
+			// same, and a client that answers every call it ran sends that
+			// result beside the others: the call has its answer, so it is left
+			// out. One the thread still holds open, left by a host that
+			// answered none itself, is the browser's to answer as it was.
+			const answered = callsTo(newest, this.settled);
+			const results = request.results.filter(
+				(result) =>
+					unanswered.has(result.toolCallId) || !answered.has(result.toolCallId),
 			);
-			if (!answersOpenCalls(open, request.results)) return "invalid";
-			const answers = answeredItems(request.results);
+			if (!answersOpenCalls(open, results)) return "invalid";
+			const answers = answeredItems(results);
+			// The bound is on runs, not responses: the run the person's message
+			// began and each one the browser started since count one apiece,
+			// whatever responses each asked for, and this one is one more.
+			const { maxSteps } = (await agentSettings()).foundry;
+			const spent = continuations(newest, this.awaited) + 2 > maxSteps;
+			// Nothing left to answer is nothing to ask the model about, and no continuation to count.
+			const none = answers.length === 0;
 			return {
 				thread,
 				prepared: await store.prepare(thread, { answers }, bound),
+				...(spent || none
+					? { unasked: { answers, spent: spent && !none } }
+					: {}),
 			};
 		}
 		const thread = await this.threadFor(resourceId, threadId, () => {
@@ -645,6 +695,49 @@ export class FoundryAgentHost implements AgentHost {
 				await live.over();
 			}
 		}
+	}
+
+	/**
+	 * A turn of the browser's answers the model is not asked about: one past
+	 * the bound on how often one message of the person's is continued
+	 * (`spent`), or one that answers only controls the host had answered
+	 * itself. The answers are kept where the next turn reads them, so no
+	 * call is left open, and no response is asked for. The run ends with
+	 * nothing said and no call for the browser to answer, which is what ends
+	 * its continuing: a model that closes every reply with a control would
+	 * otherwise be asked again for as long as the browser answered.
+	 */
+	private async notAsked(
+		opened: OpenedThread,
+		{ answers, spent }: NonNullable<OpenedThread["unasked"]>,
+	): Promise<LoopResult> {
+		try {
+			await opened.prepared.shape.hold(answers);
+		} catch (err) {
+			return {
+				kind: "failed",
+				event: failureEvent(err, "append"),
+				written: [],
+				responseIds: [],
+			};
+		}
+		// Said once the answers are held: "kept" is then true.
+		if (spent) {
+			problems.report("agent.turn.continuations_spent", {});
+			console.warn(
+				"[agent] the browser's answers started more runs on one message of the person's than foundry.maxSteps allows: they are kept, and the model is not asked again",
+			);
+		}
+		return {
+			kind: "finished",
+			reason: "stop",
+			usage: { inputTokens: 0, outputTokens: 0 },
+			text: "",
+			written: [],
+			responseIds: [],
+			awaitingClient: false,
+			sources: [],
+		};
 	}
 
 	/** A thread's history, then its index entry — what an erase finds a thread by, so it goes last — then the lookup's memory of it. */
@@ -842,29 +935,35 @@ export class FoundryAgentHost implements AgentHost {
 								breakpoint: settings.cacheBreakpoint,
 								screenSent: screenRead,
 							});
-							screenSent = sent;
-							screenSettled = !screenCarried;
-							result = await runLoop({
-								scope: run.scope,
-								agent: { name: this.product.agentId, version: run.version },
-								...placed,
-								shape: opened.prepared.shape,
-								telemetry: {
-									prefixHash: run.prefixHash,
-									window: opened.prepared.window,
-								},
-								serverTools: run.serverTools,
-								registered: run.registered,
-								controls: this.controls,
-								maxSteps: settings.maxSteps,
-								signal: abort.signal,
-								ended,
-								reensure: async () => {
-									await this.versions.forget(run.definition);
-									return this.versions.ensure(run.definition);
-								},
-								emit,
-							});
+							// A turn that asks nothing sends nothing: the screen its conversation holds is as it was.
+							screenSent = opened.unasked ? undefined : sent;
+							screenSettled = Boolean(opened.unasked) || !screenCarried;
+							const ask = () =>
+								runLoop({
+									scope: run.scope,
+									agent: { name: this.product.agentId, version: run.version },
+									...placed,
+									shape: opened.prepared.shape,
+									telemetry: {
+										prefixHash: run.prefixHash,
+										window: opened.prepared.window,
+									},
+									serverTools: run.serverTools,
+									registered: run.registered,
+									controls: this.controls,
+									settled: this.settled,
+									maxSteps: settings.maxSteps,
+									signal: abort.signal,
+									ended,
+									reensure: async () => {
+										await this.versions.forget(run.definition);
+										return this.versions.ensure(run.definition);
+									},
+									emit,
+								});
+							result = opened.unasked
+								? await this.notAsked(opened, opened.unasked)
+								: await ask();
 							if (!(await mayWrite())) {
 								emit(
 									result.kind === "failed"

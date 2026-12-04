@@ -8,7 +8,7 @@ import {
 import { useTranslations } from "next-intl";
 import { useEffect } from "react";
 import { mayPost } from "@/src/chat/send-queue";
-import { useVoiceChannel } from "../workspace/voice-context";
+import { useStageBriefs, useVoiceChannel } from "../workspace/voice-context";
 import type { CapturedPhoto } from "./CameraCapture";
 
 /**
@@ -33,11 +33,13 @@ export function PhotoCourier({
 		],
 	});
 	const voice = useVoiceChannel();
+	const briefs = useStageBriefs();
 	// The picture waits, as typed words do, for a thread that can take a turn.
 	const ready = mayPost(
 		agent.messages,
 		agent.isRunning,
 		Boolean(voice?.open || voice?.held),
+		briefs,
 	);
 	useEffect(() => {
 		if (!photo || !ready) return;
