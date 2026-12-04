@@ -9,6 +9,12 @@ export interface StageToolBrief {
 	name: string;
 	description: string;
 	parameters: Record<string, unknown>;
+	/**
+	 * The status line the backend answers the call with itself, on a tool it
+	 * defines with one: the browser runs the tool for what the person sees,
+	 * nobody reads its result, and no run follows it ({@link isSettledTool}).
+	 */
+	answer?: string;
 }
 
 export const STAGE_TOOL_NAMES = [
@@ -24,21 +30,14 @@ export const STAGE_TOOL_NAMES = [
 
 export type StageToolName = (typeof STAGE_TOOL_NAMES)[number];
 
-/**
- * The tools whose call the backend answers itself, the ones it defines with
- * an `answer` (`apps/backend/src/product/stage-tools.ts`): the browser runs
- * them for what the person sees, nobody reads their result, and no run
- * follows it. A name missing here costs a run the backend ends unasked; a
- * name here the backend does not answer leaves its call open until the
- * person's next message closes it.
- */
-const SETTLED_TOOL_NAMES: readonly StageToolName[] = [
-	"clearStage",
-	"suggestNext",
-];
-
-export function isSettledTool(name: unknown): boolean {
-	return (SETTLED_TOOL_NAMES as readonly unknown[]).includes(name);
+/** Whether the backend answers this tool's call itself, as its brief says: no run follows the browser's result. */
+export function isSettledTool(
+	briefs: readonly StageToolBrief[],
+	name: unknown,
+): boolean {
+	return briefs.some(
+		(brief) => brief.name === name && typeof brief.answer === "string",
+	);
 }
 
 export function isStageToolName(value: unknown): value is StageToolName {
@@ -66,6 +65,7 @@ export function readStageToolBriefs(value: unknown): StageToolBrief[] {
 			description:
 				typeof brief.description === "string" ? brief.description : "",
 			parameters: record(brief.parameters) ?? EMPTY_SCHEMA,
+			...(typeof brief.answer === "string" ? { answer: brief.answer } : {}),
 		});
 	}
 	return out;
@@ -74,7 +74,7 @@ export function readStageToolBriefs(value: unknown): StageToolBrief[] {
 /**
  * What a brief registers with CopilotKit beside its handler. The runtime
  * starts a run after every tool the browser ran unless `followUp` is
- * false: a settled tool's call already has the backend's answer, so a run
+ * false: a tool briefed with an `answer` already has the backend's, so a run
  * on its result would ask the model to go on from a reply it had finished.
  */
 export function briefRegistration(brief: StageToolBrief) {
@@ -82,7 +82,7 @@ export function briefRegistration(brief: StageToolBrief) {
 		name: brief.name,
 		description: brief.description,
 		parameters: briefSchema(brief),
-		followUp: !isSettledTool(brief.name),
+		followUp: typeof brief.answer !== "string",
 	};
 }
 

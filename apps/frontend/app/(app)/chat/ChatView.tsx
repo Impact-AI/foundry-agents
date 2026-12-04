@@ -24,7 +24,7 @@ import { Button, StatusLine } from "../../components/controls";
 import { usePinnedFoot } from "../stage/pinned-foot";
 import { type Say, VoicePane } from "../voice/VoicePane";
 import { usePostTurn } from "../workspace/send-turn";
-import { useVoiceChannel } from "../workspace/voice-context";
+import { useStageBriefs, useVoiceChannel } from "../workspace/voice-context";
 import { AttachmentQueue } from "./AttachmentQueue";
 import { Composer } from "./Composer";
 import { useChatNotices } from "./chat-notices-context";
@@ -99,6 +99,7 @@ function ChatViewImpl({
 	const common = useTranslations("common");
 	const errors = useTranslations("errors");
 	const voice = useVoiceChannel();
+	const briefs = useStageBriefs();
 	const notices = useChatNotices();
 	const scroller = useRef<HTMLElement>(null);
 	const pinned = useRef(true);
@@ -123,7 +124,10 @@ function ChatViewImpl({
 	const { isReady } = useAgent({ updates: NO_UPDATES });
 	const opening = isConnecting || !isReady;
 	const mustWait =
-		voiceHolds || opening || queued !== null || !atRest(messages, isRunning);
+		voiceHolds ||
+		opening ||
+		queued !== null ||
+		!atRest(messages, isRunning, briefs);
 	const submit = (text: string, say: Say | null) => {
 		if (say && !attachments.length && say(text)) return;
 		if (say || mustWait) {
@@ -157,7 +161,7 @@ function ChatViewImpl({
 	const wait =
 		queued === null || voiceHolds || opening
 			? null
-			: sendAfter(messages, isRunning, queued.typed && uploading);
+			: sendAfter(messages, isRunning, queued.typed && uploading, briefs);
 	useEffect(() => {
 		if (queued === null || wait === null) return;
 		const timer = window.setTimeout(() => {
@@ -181,7 +185,7 @@ function ChatViewImpl({
 	const last = messages[messages.length - 1];
 	const answered = useAnswered(
 		isRunning,
-		atRest(messages, isRunning),
+		atRest(messages, isRunning, briefs),
 		lastSaid(messages)?.role === "assistant",
 	);
 	const shape = `${messages.length}:${

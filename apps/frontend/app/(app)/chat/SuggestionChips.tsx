@@ -7,7 +7,7 @@ import { uniqueKeys } from "@/src/unique-keys";
 import { Chip } from "../../components/controls";
 import { useSendTurn } from "../workspace/send-turn";
 import { useSuggestions } from "../workspace/suggestions-context";
-import { useVoiceChannel } from "../workspace/voice-context";
+import { useStageBriefs, useVoiceChannel } from "../workspace/voice-context";
 
 /**
  * The next steps, always three: the assistant's own, then the catalogue's.
@@ -19,7 +19,10 @@ export function SuggestionChips({ disabled }: { disabled: boolean }) {
 	const { authored, sections } = useSuggestions();
 	const { agent } = useAgent({ updates: [UseAgentUpdate.OnMessagesChanged] });
 	const voice = useVoiceChannel();
-	const direct = useSendTurn(Boolean(voice?.open || voice?.held));
+	const direct = useSendTurn(
+		Boolean(voice?.open || voice?.held),
+		useStageBriefs(),
+	);
 	// Through the column's own rule where there is one: a chip pressed while the thread is busy waits like typed words.
 	const send = voice?.outbox.post ?? direct;
 	const plan = planChips({

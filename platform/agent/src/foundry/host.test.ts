@@ -49,6 +49,7 @@ const SHELF = "shelf";
 const SHOW = "showShelf";
 const HIDE = "hideShelf";
 const OFFER = "offerNext";
+const CLEAR = "clearShelf";
 const STEPS = "steps";
 
 const product: AgentProduct = {
@@ -93,6 +94,13 @@ const product: AgentProduct = {
 			parameters: { type: "object", properties: {} },
 			// The host's to answer: the browser runs it, and nobody reads its result.
 			answer: "",
+		},
+		{
+			name: CLEAR,
+			description: "Clear the shelf.",
+			parameters: { type: "object", properties: {} },
+			// The host's to answer too, and the whole of what was asked for.
+			answer: "Shelf cleared.",
 		},
 	],
 	skills: async () => skills,
@@ -228,7 +236,16 @@ t(
 			(definition.tools as { type: string; name?: string }[]).map(
 				(t) => t.name ?? t.type,
 			),
-		).toEqual([SHOW, HIDE, OFFER, "web_search", SHELF, STEPS, "readSkill"]);
+		).toEqual([
+			SHOW,
+			HIDE,
+			OFFER,
+			CLEAR,
+			"web_search",
+			SHELF,
+			STEPS,
+			"readSkill",
+		]);
 		expect(definition).not.toHaveProperty("skills");
 		const reader = (
 			definition.tools as { name?: string; description?: string }[]
@@ -501,7 +518,7 @@ t(
 						}),
 					),
 				);
-			// `foundry.maxSteps` is 6: the first run's response and five continuations.
+			// `foundry.maxSteps` is 6 and bounds the runs: the person's and five the browser started, one response each here.
 			expect(fake.turns().length - before).toBe(6);
 			expect(ends.slice(0, 5).map((events) => events.at(-1))).toEqual(
 				Array.from({ length: 5 }, () =>
@@ -722,6 +739,141 @@ t(
 			type: "finish",
 			reason: "tool-calls",
 		});
+	},
+);
+
+t(
+	"a response that called only controls the host answers ends the run when the run already has its words, or when a control's answer has words of its own: neither is asked again",
+	async () => {
+		const clientTools = [SHOW, OFFER, CLEAR];
+		// The words came with a call to the backend's tool; the offer follows alone.
+		let before = fake.turns().length;
+		fake.script(
+			{
+				text: "The atlas is on the second shelf.",
+				calls: [{ id: "call_walk_said", name: STEPS, args: {} }],
+			},
+			{ calls: [{ id: "call_offer_after", name: OFFER, args: {} }] },
+		);
+		const offered = await run(
+			turn({ threadId: "thread-offer-after", clientTools }),
+		);
+		expect(fake.turns().length - before).toBe(2);
+		expect(offered.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+		// A cleared shelf is the reply: no words were asked for.
+		before = fake.turns().length;
+		fake.script({ calls: [{ id: "call_clear", name: CLEAR, args: {} }] });
+		const cleared = await run(
+			turn({ threadId: "thread-cleared", clientTools }, "Clear the shelf."),
+		);
+		expect(fake.turns().length - before).toBe(1);
+		expect(cleared.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+		expect(
+			(await history("thread-cleared"))
+				.filter((i) => i.call_id === "call_clear")
+				.map((i) => [i.type, i.output]),
+		).toEqual([
+			["function_call", undefined],
+			["function_call_output", "Shelf cleared."],
+		]);
+	},
+);
+
+t(
+	"a call to a control the host answers that the thread still holds open, left by a host that answered none itself, is the browser's to answer: its result is taken and the model is asked",
+	async () => {
+		const { appendHistory } = await import("./history");
+		const thread = { threadId: "thread-left-open", clientTools: [SHOW, OFFER] };
+		await run(turn(thread));
+		await appendHistory(me, thread.threadId, [
+			{
+				item: {
+					type: "function_call",
+					call_id: "call_offer_open",
+					name: OFFER,
+					arguments: "{}",
+				},
+			},
+		]);
+		const before = fake.turns().length;
+		const answered = await run(
+			turn({
+				...thread,
+				messages: [
+					{
+						id: "t1",
+						role: "tool",
+						toolCallId: "call_offer_open",
+						content: "",
+					},
+				],
+			}),
+		);
+		expect(answered.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+		expect(fake.turns().length - before).toBe(1);
+		expect(JSON.stringify(fake.turns().at(-1)?.input)).toContain(
+			"call_offer_open",
+		);
+	},
+);
+
+t(
+	"a run that wrote more items than one read takes is still the first on the person's message: the browser's answer to its control is read back to that message, and the model is asked",
+	async () => {
+		const { appendHistory } = await import("./history");
+		const codes: unknown[] = [];
+		problemChannel.setSink((line) => codes.push(line.attributes));
+		const thread = { threadId: "thread-long-run", clientTools: [SHOW] };
+		try {
+			await run(turn(thread));
+			// What one run leaves when every response called the backend's tools: sixty calls and their outputs, then the control.
+			await appendHistory(me, thread.threadId, [
+				...Array.from({ length: 60 }, (_, i) => [
+					{
+						item: {
+							type: "function_call" as const,
+							call_id: `call_walk_${i}`,
+							name: STEPS,
+							arguments: "{}",
+						},
+					},
+					{
+						item: {
+							type: "function_call_output" as const,
+							call_id: `call_walk_${i}`,
+							output: "stepped",
+						},
+					},
+				]).flat(),
+				{
+					item: {
+						type: "function_call",
+						call_id: "call_show_far",
+						name: SHOW,
+						arguments: "{}",
+					},
+				},
+			]);
+			const before = fake.turns().length;
+			const answered = await run(
+				turn({
+					...thread,
+					messages: [
+						{
+							id: "t1",
+							role: "tool",
+							toolCallId: "call_show_far",
+							content: "Lit.",
+						},
+					],
+				}),
+			);
+			expect(fake.turns().length - before).toBe(1);
+			expect(answered.at(-1)).toMatchObject({ type: "finish", reason: "stop" });
+			expect(codes).toEqual([]);
+		} finally {
+			problemChannel.setSink(null);
+		}
 	},
 );
 

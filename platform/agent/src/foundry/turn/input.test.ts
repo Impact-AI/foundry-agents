@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-	CONTINUATION_WINDOW,
-	continuations,
-	type StoredItem,
-	threadMessages,
-} from "./input";
+import { NOT_AVAILABLE_OUTPUT } from "../../contract/host";
+import { continuations, type StoredItem, threadMessages } from "./input";
 
 const said = (id: string, text: string): StoredItem => ({
 	id,
@@ -88,9 +84,26 @@ test("the browser's continuations of the person's latest message are counted by 
 	expect(continuations(newestFirst(thread), controls)).toBe(2);
 	expect(continuations(newestFirst(thread.slice(0, 4)), controls)).toBe(0);
 	expect(continuations([], controls)).toBe(0);
-	// A full window that never reaches the person's words has no count.
-	const endless = Array.from({ length: CONTINUATION_WINDOW }, (_, i) =>
-		i % 2 ? call(`n${i}`, "showShelf") : output(`n${i + 1}`),
-	);
-	expect(continuations(endless, controls)).toBe(Number.POSITIVE_INFINITY);
+});
+
+test("an output the host wrote itself for a control the client lacks starts no run, so it is no continuation", () => {
+	const item = (id: string, rest: Partial<StoredItem>): StoredItem => ({
+		id,
+		type: "function_call",
+		...rest,
+	});
+	const oldestFirst = [
+		said("u1", "First."),
+		item("c1", { call_id: "hide", name: "hideShelf", arguments: "{}" }),
+		item("o1", {
+			type: "function_call_output",
+			call_id: "hide",
+			output: NOT_AVAILABLE_OUTPUT,
+		}),
+		answered("a1", "In words, then."),
+		item("c2", { call_id: "show", name: "showShelf", arguments: "{}" }),
+	];
+	expect(
+		continuations(oldestFirst.reverse(), new Set(["hideShelf", "showShelf"])),
+	).toBe(0);
 });

@@ -139,6 +139,7 @@ import {
 	notAnswered,
 	OPEN_CALL_WINDOW,
 	openCalls,
+	reachesSaid,
 	type StoredItem,
 	saidItems,
 	saidLines,
@@ -476,19 +477,30 @@ export class FoundryAgentHost implements AgentHost {
 			const thread = await readThreadDocument(resourceId, threadId);
 			if (!thread) return "invalid";
 			const store = this.history.for(thread);
-			const newest = await store.newestFirst(thread, CONTINUATION_WINDOW);
+			// Back to the person's latest message, however much one run wrote
+			// after it: a read that stops short of it would count nothing.
+			let newest: StoredItem[];
+			for (let limit = CONTINUATION_WINDOW; ; limit *= 2) {
+				newest = await store.newestFirst(thread, limit);
+				if (newest.length < limit || reachesSaid(newest)) break;
+			}
 			const open = openCalls(newest, this.controls);
+			const unanswered = new Set(open.map((call) => call.id));
 			// A control the host answered itself was run by the browser all the
 			// same, and a client that answers every call it ran sends that
-			// result beside the others: the call has its answer, so it is left out.
+			// result beside the others: the call has its answer, so it is left
+			// out. One the thread still holds open, left by a host that
+			// answered none itself, is the browser's to answer as it was.
 			const answered = callsTo(newest, this.settled);
 			const results = request.results.filter(
-				(result) => !answered.has(result.toolCallId),
+				(result) =>
+					unanswered.has(result.toolCallId) || !answered.has(result.toolCallId),
 			);
 			if (!answersOpenCalls(open, results)) return "invalid";
 			const answers = answeredItems(results);
-			// The run the person's message began asked for one response at
-			// least, and so did each continuation: one more is past the bound.
+			// The bound is on runs, not responses: the run the person's message
+			// began and each one the browser started since count one apiece,
+			// whatever responses each asked for, and this one is one more.
 			const { maxSteps } = (await agentSettings()).foundry;
 			const spent = continuations(newest, this.awaited) + 2 > maxSteps;
 			// Nothing left to answer is nothing to ask the model about, and no continuation to count.
@@ -699,12 +711,6 @@ export class FoundryAgentHost implements AgentHost {
 		opened: OpenedThread,
 		{ answers, spent }: NonNullable<OpenedThread["unasked"]>,
 	): Promise<LoopResult> {
-		if (spent) {
-			problems.report("agent.turn.continuations_spent", {});
-			console.warn(
-				"[agent] the browser's answers continued one message of the person's past foundry.maxSteps: they are kept, and the model is not asked again",
-			);
-		}
 		try {
 			await opened.prepared.shape.hold(answers);
 		} catch (err) {
@@ -714,6 +720,13 @@ export class FoundryAgentHost implements AgentHost {
 				written: [],
 				responseIds: [],
 			};
+		}
+		// Said once the answers are held: "kept" is then true.
+		if (spent) {
+			problems.report("agent.turn.continuations_spent", {});
+			console.warn(
+				"[agent] the browser's answers started more runs on one message of the person's than foundry.maxSteps allows: they are kept, and the model is not asked again",
+			);
 		}
 		return {
 			kind: "finished",

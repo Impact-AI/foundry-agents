@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readStageToolBriefs } from "../stage/tool-briefs";
 import {
 	alreadyWaiting,
 	atRest,
@@ -13,6 +14,11 @@ import {
 	sendAfter,
 } from "./send-queue";
 
+/** The tools as the backend briefs them: `suggestNext` is one it answers itself. */
+const briefs = readStageToolBriefs([
+	{ name: "openDocument", description: "" },
+	{ name: "suggestNext", description: "", answer: "" },
+]);
 const user: QueueMessage = { role: "user" };
 const answer: QueueMessage = { role: "assistant" };
 const calls = (...ids: string[]): QueueMessage => ({
@@ -26,21 +32,23 @@ const result = (id: string): QueueMessage => ({
 
 describe("atRest", () => {
 	test("a run in flight is never at rest", () => {
-		expect(atRest([user, answer], true)).toBe(false);
+		expect(atRest([user, answer], true, briefs)).toBe(false);
 	});
 
 	test("a finished answer is at rest", () => {
-		expect(atRest([user, answer], false)).toBe(true);
-		expect(atRest([], false)).toBe(true);
+		expect(atRest([user, answer], false, briefs)).toBe(true);
+		expect(atRest([], false, briefs)).toBe(true);
 	});
 
 	test("a control's answer as the last message means the follow-up run is about to start", () => {
-		expect(atRest([user, calls("a"), result("a")], false)).toBe(false);
+		expect(atRest([user, calls("a"), result("a")], false, briefs)).toBe(false);
 	});
 
 	test("a call the page has not answered yet holds the thread", () => {
-		expect(atRest([user, calls("a", "b"), result("a")], false)).toBe(false);
-		expect(atRest([user, calls("a")], false)).toBe(false);
+		expect(atRest([user, calls("a", "b"), result("a")], false, briefs)).toBe(
+			false,
+		);
+		expect(atRest([user, calls("a")], false, briefs)).toBe(false);
 	});
 
 	test("a reply that ended with a control the backend answers itself is over: no run follows the page's answer, before it or after", () => {
@@ -48,10 +56,14 @@ describe("atRest", () => {
 			role: "assistant",
 			toolCalls: [{ id: "s", function: { name: "suggestNext" } }],
 		};
-		expect(atRest([user, offer], false)).toBe(true);
-		expect(atRest([user, offer, result("s")], false)).toBe(true);
-		expect(mayPost([user, offer, result("s")], false, false)).toBe(true);
-		expect(sendAfter([user, offer, result("s")], false, false)).toBe(REST_MS);
+		expect(atRest([user, offer], false, briefs)).toBe(true);
+		expect(atRest([user, offer, result("s")], false, briefs)).toBe(true);
+		expect(mayPost([user, offer, result("s")], false, false, briefs)).toBe(
+			true,
+		);
+		expect(sendAfter([user, offer, result("s")], false, false, briefs)).toBe(
+			REST_MS,
+		);
 		// Beside a control the page answers, the run that follows is that one's.
 		const both: QueueMessage = {
 			role: "assistant",
@@ -60,28 +72,32 @@ describe("atRest", () => {
 				{ id: "s", function: { name: "suggestNext" } },
 			],
 		};
-		expect(atRest([user, both, result("s")], false)).toBe(false);
-		expect(atRest([user, both, result("o"), result("s")], false)).toBe(false);
+		expect(atRest([user, both, result("s")], false, briefs)).toBe(false);
+		expect(atRest([user, both, result("o"), result("s")], false, briefs)).toBe(
+			false,
+		);
 		expect(lastSaid([user, both, result("o")])).toBe(both);
 	});
 
 	test("the follow-up's own answer brings it back to rest", () => {
-		expect(atRest([user, calls("a"), result("a"), answer], false)).toBe(true);
+		expect(atRest([user, calls("a"), result("a"), answer], false, briefs)).toBe(
+			true,
+		);
 	});
 });
 
 describe("sendAfter", () => {
 	test("waits while the run is in flight or a picture is still being prepared", () => {
-		expect(sendAfter([user], true, false)).toBeNull();
-		expect(sendAfter([user, answer], false, true)).toBeNull();
+		expect(sendAfter([user], true, false, briefs)).toBeNull();
+		expect(sendAfter([user, answer], false, true, briefs)).toBeNull();
 	});
 
 	test("a short settle once at rest", () => {
-		expect(sendAfter([user, answer], false, false)).toBe(REST_MS);
+		expect(sendAfter([user, answer], false, false, briefs)).toBe(REST_MS);
 	});
 
 	test("a longer one when only an unanswered call is in the way, so a stall cannot hold the queue for ever", () => {
-		expect(sendAfter([user, calls("a")], false, false)).toBe(STALL_MS);
+		expect(sendAfter([user, calls("a")], false, false, briefs)).toBe(STALL_MS);
 	});
 });
 
@@ -97,13 +113,13 @@ describe("joinQueued", () => {
 
 describe("mayPost", () => {
 	test("a thread at rest takes a turn, unless a live session holds it", () => {
-		expect(mayPost([user, answer], false, false)).toBe(true);
-		expect(mayPost([user, answer], false, true)).toBe(false);
+		expect(mayPost([user, answer], false, false, briefs)).toBe(true);
+		expect(mayPost([user, answer], false, true, briefs)).toBe(false);
 	});
 
 	test("a run in flight, or a call the page has not answered, does not", () => {
-		expect(mayPost([user], true, false)).toBe(false);
-		expect(mayPost([user, calls("a")], false, false)).toBe(false);
+		expect(mayPost([user], true, false, briefs)).toBe(false);
+		expect(mayPost([user, calls("a")], false, false, briefs)).toBe(false);
 	});
 });
 

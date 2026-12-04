@@ -41,3 +41,10 @@ export const VoiceProvider = VoiceContext.Provider;
 export function useVoiceChannel(): VoiceChannel | null {
 	return useContext(VoiceContext);
 }
+
+const NO_BRIEFS: readonly StageToolBrief[] = [];
+
+/** The tools as the backend briefed them, which say the ones it answers itself; none outside a workspace. */
+export function useStageBriefs(): readonly StageToolBrief[] {
+	return useContext(VoiceContext)?.briefs ?? NO_BRIEFS;
+}

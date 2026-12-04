@@ -74,7 +74,10 @@ export interface ClientTool {
 	 * whose result tells the model nothing it goes on from: the chips under
 	 * the composer, a cleared stage. The client that registered it still
 	 * runs it, for what the person sees, and its call is never left for the
-	 * client to answer, so it starts no run of the client's.
+	 * client to answer, so it starts no run of the client's. A line with
+	 * words says the control did what was asked for, and a reply may be that
+	 * call alone; an empty one is for a control that only closes a reply, so
+	 * called before any words the model is asked for them.
 	 */
 	answer?: string;
 }
