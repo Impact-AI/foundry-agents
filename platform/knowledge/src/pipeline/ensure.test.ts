@@ -197,7 +197,15 @@ test("under the readers clause a look at the index that fails is not an index th
 test("while Search's permissions enforce, the index is written with its permission filters enabled, in place, marked with the probe's two chunks and shown to trim", async () => {
 	const k = standInKnowledge();
 	await ensurePipeline();
-	k.index.documents.set("kept", chunk({ chunkId: "kept", groups: ["crew"] }));
+	// Read by Prompt Shields as it is and found clean: the one kind of chunk the switch keeps.
+	k.index.documents.set(
+		"kept",
+		chunk({
+			chunkId: "kept",
+			groups: ["crew"],
+			shieldedHash: textHash("body"),
+		}),
+	);
 	restoreSettings();
 	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
 	expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({

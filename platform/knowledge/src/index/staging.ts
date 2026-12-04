@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { textHash } from "../shield/scan";
+import { verdictStands } from "../shield/scan";
 import {
 	elevatedRead,
 	permissionSearchClient,
@@ -47,7 +47,14 @@ import { JOB_PAGE_DEADLINE_MS, walkChunks } from "./reads";
  * for the first time holds no chunk of such a file, and that says nothing
  * about the file: the chunks the one index holds of it, found clean, stay
  * as they are until a run reads the file. A chunk the staging index does
- * hold, flagged or unread, is deleted whichever file it is of.
+ * hold, flagged or unread, is deleted whichever file it is of. A staging
+ * index another run is still writing is read the same way: what the read
+ * does not show is not deleted for it (`spare: "all"`).
+ *
+ * The staging index is read twice, every chunk for the comparison and the
+ * changed ones again with their vectors, and it can be written between the
+ * two. A changed chunk the second read no longer finds clean, or no longer
+ * finds, is not copied, and the copy the one index holds of it is deleted.
  *
  * The same rule holds before any copy ({@link withdrawUnclean}): an index
  * that was filled under the readers clause keeps a flagged chunk, since
@@ -104,10 +111,7 @@ function print(chunk: Pick<ChunkDocument, (typeof COPIED)[number]>): string {
 function clean(
 	chunk: Pick<ChunkDocument, "chunk" | "injection" | "shieldedHash">,
 ): boolean {
-	return (
-		chunk.injection === false &&
-		chunk.shieldedHash === textHash(chunk.chunk ?? "")
-	);
+	return chunk.injection === false && verdictStands(chunk);
 }
 
 /** The probe's two chunks: the one index's own, flagged by design, of no document. */
@@ -115,7 +119,8 @@ const CANARIES: ReadonlySet<string> = new Set(
 	Object.values(PERMISSION_CANARIES),
 );
 
-async function deleteServed(keys: readonly string[]): Promise<void> {
+/** Chunks deleted from the one index by key, a request's worth at a time. */
+export async function deleteServed(keys: readonly string[]): Promise<void> {
 	for (let at = 0; at < keys.length; at += DELETE_BATCH)
 		await permissionSearchClient().deleteDocuments(
 			FIELD.key,
@@ -125,11 +130,13 @@ async function deleteServed(keys: readonly string[]): Promise<void> {
 }
 
 /**
- * Every chunk of the one index that Prompt Shields flagged or has not read,
- * deleted, the probe's two aside; answers how many. While Azure AI Search
- * enforces the readers a knowledge base asked by the Agent Service filters
- * on no verdict, so the index may hold no such chunk at any time, not only
- * after a copy. The job's `index` step calls this as it switches the index
+ * Every chunk of the one index that Prompt Shields flagged or has not read
+ * as its text is now, deleted, the probe's two aside; answers how many. The
+ * rule is the copy's (`clean`), so every chunk is read: a verdict of clean
+ * left on text rewritten since is one no filter on the verdict shows. While
+ * Azure AI Search enforces the readers a knowledge base asked by the Agent
+ * Service filters on no verdict, so the index may hold no such chunk at any
+ * time, not only after a copy. The job's `index` step calls this as it switches the index
  * to trimming, and every scan of the one index after it. A chunk deleted
  * here that the library still holds comes back with the copy, once it has
  * been read in the staging index and found clean.
@@ -137,12 +144,12 @@ async function deleteServed(keys: readonly string[]): Promise<void> {
 export async function withdrawUnclean(): Promise<number> {
 	const keys: string[] = [];
 	for await (const chunk of walkChunks(
-		`${FIELD.injection} eq true or ${FIELD.injection} eq null`,
-		[],
+		null,
+		[FIELD.chunk, FIELD.injection, FIELD.shieldedHash],
 		elevatedRead(),
 		JOB_PAGE_DEADLINE_MS,
 	))
-		if (!CANARIES.has(chunk.chunkId)) keys.push(chunk.chunkId);
+		if (!clean(chunk) && !CANARIES.has(chunk.chunkId)) keys.push(chunk.chunkId);
 	await deleteServed(keys);
 	return keys.length;
 }
@@ -152,8 +159,9 @@ export interface CopyOptions {
 	 * The files the indexer failed in the run this copy follows, by blob
 	 * name: the chunks the one index holds of them, clean, are not deleted
 	 * for being absent from the staging index. `"all"` when a failure named
-	 * no file: which chunks are that file's is unknown, so nothing is
-	 * deleted for being absent.
+	 * no file, or when the staging index was still being written as it was
+	 * read: which chunks it lacks for good is unknown, so nothing is deleted
+	 * for being absent.
 	 */
 	spare?: ReadonlySet<string> | "all";
 }
@@ -183,6 +191,8 @@ export async function copyStaged(options: CopyOptions = {}): Promise<{
 				clean: clean(chunk),
 			});
 	const changed: string[] = [];
+	/** Changed, and held by the one index as it was: deleted from it unless the read below still finds the chunk clean. */
+	const replaced = new Set<string>();
 	/** Staged, and flagged or unread: deleted from the one index whatever is spared. */
 	const withheld = new Set<string>();
 	for await (const chunk of walkChunks(
@@ -197,29 +207,36 @@ export async function copyStaged(options: CopyOptions = {}): Promise<{
 			if (held.has(chunk.chunkId)) withheld.add(chunk.chunkId);
 			continue;
 		}
-		if (held.get(chunk.chunkId)?.print !== print(chunk))
+		if (held.get(chunk.chunkId)?.print !== print(chunk)) {
 			changed.push(chunk.chunkId);
+			if (held.has(chunk.chunkId)) replaced.add(chunk.chunkId);
+		}
 		held.delete(chunk.chunkId);
 	}
+	let copied = 0;
 	for (let at = 0; at < changed.length; at += COPY_BATCH) {
 		const batch: ChunkDocument[] = [];
-		// Flagged or rewritten since the walk above: not copied; the next copy deletes it.
+		// Flagged, rewritten or deleted since the walk above: not copied, and
+		// left in `replaced`, so the copy the one index holds is deleted.
 		for await (const chunk of walkChunks(
 			oneOf(FIELD.key, changed.slice(at, at + COPY_BATCH)),
 			[...COPIED, FIELD.vector],
 			staging,
 			JOB_PAGE_DEADLINE_MS,
 		))
-			if (clean(chunk)) batch.push(chunk);
-		// A chunk the indexer deleted since the walk is not there to copy.
+			if (clean(chunk)) {
+				batch.push(chunk);
+				replaced.delete(chunk.chunkId);
+			}
 		if (batch.length)
 			await permissionSearchClient().mergeOrUploadDocuments(batch, {
 				throwOnAnyFailure: true,
 			});
+		copied += batch.length;
 	}
 	// From the one index alone: a chunk that was not copied stays in the
 	// staging index, a flagged one kept from the next copy by its verdict.
-	const gone: string[] = [];
+	const gone: string[] = [...replaced];
 	const spared = new Set<string>();
 	let sparedChunks = 0;
 	for (const [key, chunk] of held) {
@@ -239,8 +256,8 @@ export async function copyStaged(options: CopyOptions = {}): Promise<{
 	if (sparedChunks > 0)
 		console.warn(
 			spare === "all"
-				? `[index] the indexer's run failed an item that names no file, so no chunk was deleted for being absent from the staging index: ${sparedChunks} chunk(s) of ${spared.size} file(s) stay in the index as it held them, until a run with no such failure is copied`
+				? `[index] the indexer's run failed an item that names no file, or the staging index was still being written, so no chunk was deleted for being absent from the staging index: ${sparedChunks} chunk(s) of ${spared.size} file(s) stay in the index as it held them, until a run with no such failure is copied`
 				: `[index] ${sparedChunks} chunk(s) of ${spared.size} file(s) the indexer failed (${[...spared].join(", ")}) stay in the index as it held them, until a run reads the file`,
 		);
-	return { copied: changed.length, deleted: gone.length };
+	return { copied, deleted: gone.length };
 }

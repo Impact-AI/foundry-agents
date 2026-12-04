@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { knowledgeSettings } from "../config/knowledge";
 import type { SearchRead } from "../index/client";
 import { FIELD } from "../index/definition";
+import type { ChunkDocument } from "../index/documents";
 import { oneOf } from "../index/odata";
 import { jobRead } from "../index/permissions";
 import { JOB_PAGE_DEADLINE_MS, walkChunks } from "../index/reads";
@@ -74,6 +75,20 @@ export function textHash(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
 }
 
+/**
+ * Whether the chunk carries a verdict about the text it holds now. The one
+ * form of the rule: the scan reads again what fails it, and nothing is
+ * copied or kept on a verdict that fails it.
+ */
+export function verdictStands(
+	chunk: Pick<ChunkDocument, "chunk" | "injection" | "shieldedHash">,
+): boolean {
+	return (
+		typeof chunk.injection === "boolean" &&
+		chunk.shieldedHash === textHash(chunk.chunk ?? "")
+	);
+}
+
 interface Pending {
 	chunkId: string;
 	path: string;
@@ -117,10 +132,9 @@ export async function shieldChunks(
 		read,
 		JOB_PAGE_DEADLINE_MS,
 	)) {
+		if (verdictStands(chunk)) continue;
 		const text = chunk.chunk ?? "";
 		const hash = textHash(text);
-		if (typeof chunk.injection === "boolean" && chunk.shieldedHash === hash)
-			continue;
 		const foreign =
 			options.library !== undefined && chunk.library !== options.library;
 		const window = foreign ? others : own;

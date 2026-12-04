@@ -182,6 +182,36 @@ test("a chunk whose verdict was withdrawn leaves the one index with the readers 
 	expect(k.indexer.staging.documents.has(doc.chunkId)).toBe(true);
 });
 
+test("a changed chunk flagged, rewritten or deleted between the copy's two reads of the staging index is not copied, and its earlier copy leaves the one index", async () => {
+	const flagged = staged(1, { groups: ["crew"] });
+	const deleted = staged(2);
+	const steady = staged(3);
+	await copyStaged();
+	// Each changed, and found clean by the first read.
+	staged(1, { groups: [] });
+	staged(2, { oids: ["b2"] });
+	staged(3, { oids: ["b2"] });
+	const search = k.indexer.staging.client.search.bind(k.indexer.staging.client);
+	const read = spyOn(k.indexer.staging.client, "search").mockImplementation(
+		(text, options) => {
+			// The read by key, of the changed chunks: another run wrote in between.
+			if (options?.filter) {
+				staged(1, { groups: [], injection: true });
+				k.indexer.staging.documents.delete(deleted.chunkId);
+			}
+			return search(text, options);
+		},
+	);
+	try {
+		expect(await copyStaged()).toEqual({ copied: 1, deleted: 2 });
+	} finally {
+		read.mockRestore();
+	}
+	expect(k.index.documents.has(flagged.chunkId)).toBe(false);
+	expect(k.index.documents.has(deleted.chunkId)).toBe(false);
+	expect(k.index.documents.get(steady.chunkId)?.oids).toEqual(["b2"]);
+});
+
 test("a file the run failed keeps the clean chunks the one index holds of it; one the staging index holds flagged, or the index holds unclean, is deleted all the same", async () => {
 	staged(1);
 	const failed = chunk({
@@ -238,7 +268,7 @@ test("a failure that names no file spares every clean chunk the staging index la
 			deleted: 1,
 		});
 		expect(String(warn.mock.calls[0]?.[0])).toContain(
-			"failed an item that names no file, so no chunk was deleted for being absent from the staging index",
+			"so no chunk was deleted for being absent from the staging index",
 		);
 	} finally {
 		warn.mockRestore();
@@ -257,4 +287,17 @@ test("every chunk the one index holds flagged or unread is deleted from it, the 
 	expect([...k.index.documents.keys()].sort()).toEqual(
 		[clean.chunkId, ...Object.values(PERMISSION_CANARIES)].sort(),
 	);
+});
+
+test("a chunk the one index holds as clean on a verdict about other text is deleted from it: no filter on the verdict shows it", async () => {
+	const clean = chunk({ chunkId: "key-clean", shieldedHash: textHash("body") });
+	const stale = chunk({
+		chunkId: "key-stale",
+		chunk: "rewritten, unread",
+		shieldedHash: textHash("body"),
+	});
+	for (const doc of [clean, stale]) k.index.documents.set(doc.chunkId, doc);
+	expect(await withdrawUnclean()).toBe(1);
+	expect(k.index.documents.has(stale.chunkId)).toBe(false);
+	expect(k.index.documents.has(clean.chunkId)).toBe(true);
 });
