@@ -139,7 +139,7 @@
 	"suggest": {
 		"library": "Enséñame la biblioteca de documentos",
 		"record": "¿Quién está trabajando en nuestros proyectos?",
-		"chart": "Haz un gráfico del gasto de un proyecto por trimestre",
+		"chart": "Haz un gráfico del gasto de Warehouse Vision por trimestre",
 		"openFirst": "Abre el primer documento",
 		"narrowLibrary": "Acota la búsqueda",
 		"summarise": "Resume este documento",
@@ -227,7 +227,7 @@
 			},
 			"chart": {
 				"title": "Un gráfico",
-				"ask": "Haz un gráfico del gasto de un proyecto por trimestre"
+				"ask": "Haz un gráfico del gasto de Warehouse Vision por trimestre"
 			}
 		},
 		"note": "Todo lo que hay aquí es contenido de ejemplo: personas, proyectos, clientes y recursos ficticios."

@@ -139,7 +139,7 @@
 	"suggest": {
 		"library": "Show me the document library",
 		"record": "Who is working on our projects?",
-		"chart": "Chart a project's spend by quarter",
+		"chart": "Chart Warehouse Vision's spend by quarter",
 		"openFirst": "Open the first document",
 		"narrowLibrary": "Narrow this down",
 		"summarise": "Summarize this document",
@@ -231,7 +231,7 @@
 			},
 			"chart": {
 				"title": "A chart",
-				"ask": "Chart a project's spend by quarter"
+				"ask": "Chart Warehouse Vision's spend by quarter"
 			}
 		},
 		"note": "Everything here is sample content: fictional people, projects, customers and assets."

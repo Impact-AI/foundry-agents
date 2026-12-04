@@ -139,7 +139,7 @@
 	"suggest": {
 		"library": "Montre-moi la bibliothèque de documents",
 		"record": "Qui travaille sur nos projets ?",
-		"chart": "Fais un graphique des dépenses d'un projet par trimestre",
+		"chart": "Fais un graphique des dépenses de Warehouse Vision par trimestre",
 		"openFirst": "Ouvre le premier document",
 		"narrowLibrary": "Affine la recherche",
 		"summarise": "Résume ce document",
@@ -231,7 +231,7 @@
 			},
 			"chart": {
 				"title": "Un graphique",
-				"ask": "Fais un graphique des dépenses d'un projet par trimestre"
+				"ask": "Fais un graphique des dépenses de Warehouse Vision par trimestre"
 			}
 		},
 		"note": "Tout ici est du contenu d'exemple : des personnes, des projets, des clients et des ressources fictifs."

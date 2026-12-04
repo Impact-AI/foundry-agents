@@ -139,7 +139,7 @@
 	"suggest": {
 		"library": "Mostrami la libreria dei documenti",
 		"record": "Chi sta lavorando ai nostri progetti?",
-		"chart": "Fai un grafico della spesa di un progetto per trimestre",
+		"chart": "Fai un grafico della spesa di Warehouse Vision per trimestre",
 		"openFirst": "Apri il primo documento",
 		"narrowLibrary": "Restringi la ricerca",
 		"summarise": "Riassumi questo documento",
@@ -231,7 +231,7 @@
 			},
 			"chart": {
 				"title": "Un grafico",
-				"ask": "Fai un grafico della spesa di un progetto per trimestre"
+				"ask": "Fai un grafico della spesa di Warehouse Vision per trimestre"
 			}
 		},
 		"note": "Qui è tutto contenuto d'esempio: persone, progetti, clienti e risorse immaginari."

@@ -139,7 +139,7 @@
 	"suggest": {
 		"library": "Zeig mir die Dokumentbibliothek",
 		"record": "Wer arbeitet an unseren Projekten?",
-		"chart": "Stell die Ausgaben eines Projekts nach Quartal dar",
+		"chart": "Stell die Ausgaben von Warehouse Vision nach Quartal dar",
 		"openFirst": "Öffne das erste Dokument",
 		"narrowLibrary": "Grenz das ein",
 		"summarise": "Fass dieses Dokument zusammen",
@@ -231,7 +231,7 @@
 			},
 			"chart": {
 				"title": "Ein Diagramm",
-				"ask": "Stell die Ausgaben eines Projekts nach Quartal dar"
+				"ask": "Stell die Ausgaben von Warehouse Vision nach Quartal dar"
 			}
 		},
 		"note": "Alles hier sind Beispielinhalte: erfundene Personen, Projekte, Kunden und Anlagen."
