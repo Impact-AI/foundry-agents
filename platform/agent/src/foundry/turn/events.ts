@@ -154,7 +154,7 @@ function serviceWords(error: unknown): string {
  * the token, and the turn failed likewise: signing in again is advised
  * only where Search is known to refuse.
  */
-export async function failureEventFor(
+async function failureEventFor(
 	error: unknown,
 	reason: string,
 	options: Pick<ReadOptions, "searchAsPerson" | "personTokenRefused"> = {},
