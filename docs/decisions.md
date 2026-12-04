@@ -293,7 +293,7 @@ The served filter and the readers clause go on each call, and the read-back appl
 **When each fits.**
 
 - *The backend's function* fits a deployment that wants its own hands on what the model reads: the Prompt Shields verdict, the reranker floor, a reasoning effort and a deadline per channel, the sources under an answer, and people who hold no Azure role at all. It works under every sign-in mode and both enforcers of decision 32. It is the default, and everything about it is checked by the template's own tests.
-- *The service's tool* fits a deployment whose reviewers ask for Microsoft's own integration end to end: the Agent Service calling the base inside the response, Azure AI Search deciding who reads a row, and no search crossing the backend. It costs what the first keeps, and it puts the person's Search token into each request's body.
+- *The service's tool* fits a deployment whose reviewers ask for Microsoft's own integration end to end: the Agent Service calling the base inside the response, Azure AI Search deciding who reads a row, and no search crossing the backend. It costs what the first keeps, and it puts the person's Search token into each request's body. It is an opt-in, not the recommendation: a deployment with sign-in that trims documents per person has Azure AI Search enforce it (decision 32) and keeps the backend's function ([which to choose](configuration.md#who-runs-the-search)).
 
 **Why the function stays the default.**
 
@@ -311,7 +311,7 @@ The served filter and the readers clause go on each call, and the read-back appl
 
 **Rejected.**
 
-- *Calling the Agent Service as the person, so the service names the caller to Search itself.* No token rides in a request's body. It needs a second delegated permission with admin consent, a second token of the person's crossing from the frontend to the backend, and a role on the agent for everyone who signs in, which lets each of them ask that agent outside the app, past its sign-in rules and allowances; a stored conversation would be the person's, out of the backend's reach.
+- *Calling the Agent Service as the person, so the service names the caller to Search itself ([user delegation](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/configure-user-delegation)).* No token rides in a request's body. It needs a second delegated permission with admin consent, a second token of the person's crossing from the frontend to the backend, and a role on the agent for everyone who signs in, which lets each of them ask that agent outside the app, past its sign-in rules and allowances; a stored conversation would be the person's, out of the backend's reach.
 - *Foundry User for everyone who signs in, so a live session can use the service's tool too.* It is the project's whole data plane: each person could make agents, call the model deployments and read other people's conversations with a token of their own.
 - *An empty token when a person has none.* Public-only results would read as "nothing found for you".
 - *The backend exchanging a token on-behalf-of the person.* The same cost as in decision 32: the registration's credential on the backend, and a second consent path.
