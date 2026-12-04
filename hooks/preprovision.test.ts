@@ -379,6 +379,7 @@ eachTwin(
 					private:
 						network.PRIVATE_NETWORKING === "true" ||
 						(network.PRIVATE_NETWORKING === "" && network.HARDENED === "true"),
+					tracing: false,
 				});
 				const hook = run(shell, env);
 				expect({ env, refused: refusedLines(hook.stderr) }).toEqual({
@@ -402,7 +403,7 @@ eachTwin(
 			const hook = run(shell, { [variable]: "bogus" });
 			expect(hook.exitCode).toBe(1);
 			expect(refusedLines(hook.stderr)).toEqual(
-				refusals({ [variable]: "bogus" }, { private: false }),
+				refusals({ [variable]: "bogus" }, { private: false, tracing: false }),
 			);
 		}
 	},
@@ -427,6 +428,35 @@ eachTwin(
 );
 
 eachTwin(
+	"the Agent Service's own search beside its tracing is refused exactly as the job's table refuses it: the traces may hold the person's Search token",
+	(shell) => {
+		for (const tracing of ["true", "false", ""])
+			for (const tool of ["foundry", "own", ""]) {
+				const env = { AGENT_TRACING: tracing, RETRIEVAL_TOOL: tool };
+				const expected = refusals(tool ? { RETRIEVAL_TOOL: tool } : {}, {
+					private: false,
+					tracing: tracing === "true",
+				});
+				const hook = run(shell, env);
+				expect({ env, refused: refusedLines(hook.stderr) }).toEqual({
+					env,
+					refused: expected,
+				});
+				expect(expected.length).toBe(
+					tracing === "true" && tool === "foundry" ? 1 : 0,
+				);
+				expect(hook.exitCode).toBe(expected.length ? 1 : 0);
+				if (expected.length) {
+					expect(hook.stderr).toContain("knowledge.retrieval.tool_traced");
+					expect(hook.sets).toEqual([]);
+					expect(hook.providers).toEqual([]);
+				}
+			}
+	},
+	60_000,
+);
+
+eachTwin(
 	"every value the job's table allows a component is one the hook allows, and one outside it is refused by name",
 	(shell) => {
 		for (const component of COMPONENTS) {
@@ -435,13 +465,13 @@ eachTwin(
 				const hook = run(shell, env);
 				expect({ env, refused: refusedLines(hook.stderr) }).toEqual({
 					env,
-					refused: refusals(env, { private: false }),
+					refused: refusals(env, { private: false, tracing: false }),
 				});
 			}
 			const env = { [component.variable]: "bogus" };
 			expect({ env, refused: refusedLines(run(shell, env).stderr) }).toEqual({
 				env,
-				refused: refusals(env, { private: false }),
+				refused: refusals(env, { private: false, tracing: false }),
 			});
 		}
 	},

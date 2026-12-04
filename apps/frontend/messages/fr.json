@@ -536,6 +536,7 @@
 		"handshake_failed": "Le canal vocal n'a pas pu être ouvert.",
 		"settings_refused": "Le service vocal a refusé les réglages audio de cette session — rouvre le canal et, si tu as modifié le réglage de la voix, essaie une autre réduction du bruit.",
 		"account_deactivated": "Ce compte a été désactivé.",
+		"search_refused": "La bibliothèque n’a pas pu être consultée en ton nom : ta connexion n’a pas été acceptée, le plus souvent parce qu’elle a expiré. Déconnecte-toi puis reconnecte-toi.",
 		"erase_incomplete": "Tout n’a pas pu être supprimé. Réessaie pour relancer les étapes restantes. Contacte l’organisation qui gère l’application si la suppression continue d’échouer.",
 		"unsupported_type": "Ce type de fichier ne peut pas être affiché ici.",
 		"unavailable": "Le service n'est pas disponible pour le moment. Réessaie dans un instant.",

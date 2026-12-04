@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * What a document is to the stage: something to read, or a picture to show.
- * A Zod enum because the query planner validates a model's answer against it.
+ * A Zod enum because a file's metadata is validated against it.
  */
 export const documentKind = z.enum(["document", "picture"]);
 export type DocumentKind = z.infer<typeof documentKind>;

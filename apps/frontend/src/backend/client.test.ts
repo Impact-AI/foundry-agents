@@ -11,6 +11,7 @@ import {
 	backendFetch,
 	backendJson,
 	type Caller,
+	callerHeaders,
 	isAbort,
 	relayResponse,
 } from "./client";
@@ -238,4 +239,16 @@ test("a compressed event stream is handed on decoded, named as it is, and kept a
 		restore();
 		upstream.close();
 	}
+});
+
+test("the person's Search token rides beside the assertion where the caller has one, as it is, and nowhere else", async () => {
+	const without = await callerHeaders(caller);
+	expect(Object.keys(without).sort()).toEqual([
+		"Accept-Language",
+		"Authorization",
+	]);
+	const forwarded = await callerHeaders({ ...caller, searchToken: "a.b.c" });
+	expect(forwarded["x-search-authorization"]).toBe("a.b.c");
+	// The assertion still says who is calling; the token is not in it.
+	expect(forwarded.Authorization).not.toContain("a.b.c");
 });

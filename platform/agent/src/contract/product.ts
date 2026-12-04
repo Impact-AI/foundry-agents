@@ -19,6 +19,13 @@ export interface ProductTurn {
 	surface: string;
 	/** The operator's enabled tool keys, from the `tools` document. */
 	enabledTools: readonly string[];
+	/**
+	 * Of those, the keys whose work the service does itself on this turn — a
+	 * knowledge base it asks as its own tool ({@link ServiceKnowledgeBase}).
+	 * The tool is not among the turn's, under any name the product gave it;
+	 * the product's words name the work without that name. Absent: none.
+	 */
+	handedOver?: readonly string[];
 }
 
 /**
@@ -71,6 +78,36 @@ export interface ClientTool {
 	parameters: Record<string, unknown>;
 }
 
+/**
+ * A knowledge base the Agent Service asks itself, as its own tool on the
+ * agent's version, in place of one of the product's tools: the base's MCP
+ * endpoint, reached under a connection of the project. The host hands the
+ * service the signed-in person's Search token with each response, the
+ * service puts it on the tool's calls, and Azure AI Search trims what comes
+ * back to that person.
+ */
+export interface ServiceKnowledgeBase {
+	/** The product's tool key it stands in for: taken out of the version, and the service's tool present only where that key is enabled. */
+	replaces: string;
+	/** The base's MCP endpoint. */
+	serverUrl: string;
+	/** The project connection the tool runs under. */
+	connection: string;
+	/** The library documents one result of the tool handed the model, read from the result as the service wrote it, for the sources under the answer; asked inside the turn's scope, so `currentTurn()` answers. None: the answer names none. */
+	sources?(output: string): DocumentSource[] | Promise<DocumentSource[]>;
+	/**
+	 * Whether Azure AI Search itself refuses the person's Search token,
+	 * asked of it directly with one query that carries the token. The
+	 * service answers every fault of the tool's with one code, so this is
+	 * asked once when a response fails on it, inside the turn's scope, and
+	 * tells a sign-in that is no longer accepted (true) from a tool that
+	 * failed for another reason (false). It throws when Search could not be
+	 * asked, which says nothing of the token. None: every such fault is read
+	 * as the token refused.
+	 */
+	personTokenRefused?(): Promise<boolean>;
+}
+
 export interface AgentProduct {
 	/** The agent's name: the id the frontend's runtime registers it under. */
 	agentId: string;
@@ -87,6 +124,11 @@ export interface AgentProduct {
 	behaviour(turn: ProductTurn): string | null;
 	/** The tools a turn of this shape registers, in the order the model reads them. */
 	tools(turn: ProductTurn): ProductTools;
+	/**
+	 * The knowledge base as the service's own tool, resolved per turn as the
+	 * settings are; null or absent: the product's own tools search.
+	 */
+	knowledgeBase?(): Promise<ServiceKnowledgeBase | null>;
 	/**
 	 * Every tool key the product ships, {@link WEB_SEARCH} among them when it
 	 * offers the web. The operator's `tools` document switches them off; all

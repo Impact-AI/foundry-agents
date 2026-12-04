@@ -64,9 +64,10 @@ export function knowledgeSourceDefinition(): SearchIndexKnowledgeSource {
 }
 
 /**
- * The model the base plans with above `minimal`: the deployment the template
- * makes for it alone (`models.knowledgeBase`, `AZURE_OPENAI_KNOWLEDGE_BASE_*`),
- * on the account's `openai.azure.com` host, reached keyless as the search
+ * The model the base plans with above `minimal`, as
+ * `AZURE_OPENAI_KNOWLEDGE_BASE_*` name it: the `chat` deployment as the
+ * template sets them, or the deployment it makes for the base alone
+ * (`models.knowledgeBase`, with `KNOWLEDGE_BASE=true`), on the account's `openai.azure.com` host, reached keyless as the search
  * service's own identity, which holds Cognitive Services User on the
  * account — the same identity and route its vectorizer embeds every query
  * with. No `apiKey` and no `authIdentity`: both blank is the system identity
@@ -152,6 +153,27 @@ function knowledgeBasePath(): string {
 /** Where the job PUTs the base, on the preview version that accepts its model and effort. */
 export function knowledgeBaseUrl(): string {
 	return `${knowledgeBasePath()}?api-version=${KNOWLEDGE_BASE_PREVIEW_API_VERSION}`;
+}
+
+/**
+ * The version the base's MCP endpoint is addressed on, by the agents' own
+ * knowledge-base tool and by the project connection it runs under
+ * (`infra/modules/foundry.bicep` writes the same address as the
+ * connection's target): the generally available one. Called straight, the
+ * endpoint names its argument `queries` on this version and
+ * `query_variants` on the previews; an agent is not affected, since the
+ * Agent Service lists the tool with `query_variants` and makes the call
+ * itself on either. One call hands the model five passages on this
+ * version unless the base's `retrieveDefaults.maxOutputDocuments` (a
+ * preview property, which this endpoint honors) names fewer; a preview
+ * address with several query variants returned several times as much.
+ * Known from how the two services behave together.
+ */
+export const KNOWLEDGE_BASE_MCP_API_VERSION = "2026-10-01";
+
+/** The base as an MCP server: what an agent's version names when the Agent Service runs the search (`retrieval.tool: "foundry"`). */
+export function knowledgeBaseMcpUrl(): string {
+	return `${knowledgeBasePath()}/mcp?api-version=${KNOWLEDGE_BASE_MCP_API_VERSION}`;
 }
 
 /** The base's `retrieve` route, which `knowledgeSearch` calls with the backend as the caller (`search.ts`). */

@@ -1,4 +1,4 @@
-import type { CallerRefusal } from "@platform/agent";
+import type { CallerIdentity, CallerRefusal } from "@platform/agent";
 import {
 	ACCOUNT_ERASED,
 	type AccountAccess,
@@ -11,7 +11,7 @@ import type { CallerAccess } from "@platform/knowledge";
 import type { Context, MiddlewareHandler } from "hono";
 import { problems } from "../problems";
 import { refuse } from "../routes/reply";
-import { callerGateOpen } from "./caller";
+import { callerGateOpen, searchTokenOf } from "./caller";
 import type { AppEnv } from "./context";
 
 /**
@@ -240,9 +240,23 @@ export function accessOf(c: Context<AppEnv>): AccountAccess {
 
 /**
  * Who is asking, as the knowledge base's readers rule reads it: the verified
- * subject and the groups the account's row holds, never a parameter. Only
- * behind `requireStanding`.
+ * subject and the groups the account's row holds, never a parameter — and
+ * the person's own Search token where the web app forwarded one, which
+ * Search's permissions are evaluated by when they enforce. Only behind
+ * `requireStanding`.
  */
 export function callerAccess(c: Context<AppEnv>): CallerAccess {
-	return { oid: c.get("caller").sub, groups: accessOf(c).groups };
+	return {
+		oid: c.get("caller").sub,
+		groups: accessOf(c).groups,
+		searchToken: searchTokenOf(c.req.raw),
+	};
+}
+
+/**
+ * The person behind a turn or a live session: who is asking, their Search
+ * token with it, and the tier from the row. Only behind `requireStanding`.
+ */
+export function callerIdentity(c: Context<AppEnv>): CallerIdentity {
+	return { ...callerAccess(c), tier: accessOf(c).tier };
 }

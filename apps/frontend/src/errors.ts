@@ -23,6 +23,7 @@ export const ERROR_CODES = [
 	"handshake_failed",
 	"settings_refused",
 	"account_deactivated",
+	"search_refused",
 	"erase_incomplete",
 	"unsupported_type",
 	"unavailable",

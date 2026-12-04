@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { resetSearchClients } from "../index/client";
 import { mergeChunks } from "../index/writes";
 import {
+	stagedAccessSettings,
 	stagedKnowledgeSettings,
 	stagedSettings,
 } from "../testing/fake-config";
@@ -9,6 +10,7 @@ import {
 	chunk,
 	type FakeIndex,
 	fakeSearchClient,
+	trimmed,
 } from "../testing/fake-search";
 import { PLANTED_ATTACK, plantedShield } from "../testing/fake-shield";
 import { resetShield } from "./client";
@@ -230,4 +232,41 @@ test("a merge into a chunk the index no longer holds names it and is not a failu
 	await expect(
 		mergeChunks([{ chunkId: "held", injection: true }]),
 	).rejects.toThrow('refused a merge into "held" (503): busy');
+});
+
+test("on an index Search trims, the scan still reads every chunk whoever may read it, and leaves the probe's chunks alone", async () => {
+	restoreSettings();
+	restoreSettings = stagedAccessSettings({
+		enforceAccessControl: true,
+		enforcedBy: "searchPermissions",
+	});
+	const shield = plantedShield();
+	trimmed(index);
+	hold(
+		{
+			chunkId: "board",
+			chunk: "For the board.",
+			injection: null,
+			groups: ["board"],
+		},
+		{
+			chunkId: "one",
+			chunk: "For one person.",
+			injection: null,
+			groups: [],
+			oids: ["p-1"],
+		},
+	);
+	const report = await shieldChunks(null);
+	expect(report.scanned).toBe(2);
+	expect(shield.requests.flat().sort()).toEqual([
+		"For one person.",
+		"For the board.",
+	]);
+	expect(index.documents.get("board")?.injection).toBe(false);
+	// Every read of the walk was elevated; none carried anybody's token.
+	for (const search of index.searches)
+		expect(search.options.requestOptions).toEqual({
+			headers: { "x-ms-enable-elevated-read": "true" },
+		});
 });

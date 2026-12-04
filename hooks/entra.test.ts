@@ -3,7 +3,9 @@
  * call costs no time), each twin in turn. The stand-in `az` answers Microsoft Graph as a tenant
  * holding, or not holding, the registration `<env>-sign-in`; `refuse` makes
  * every call matching it answer as Graph answers a deployer who may not
- * register applications. What a test reads back: every az call (a request
+ * register applications; `search` says what the tenant holds of Azure AI
+ * Search's delegated permission (its service principal, the scope on the
+ * registration, a tenant-wide grant). What a test reads back: every az call (a request
  * body handed over as a file is read into its call, so both twins' calls read
  * alike), every value set into the azd environment, the roles file the
  * registration was made or completed with, and what the script said.
@@ -44,6 +46,15 @@ type Tenant = {
 		assigned?: string[];
 	};
 	refuse?: string;
+	/** Azure AI Search's delegated permission, as the tenant holds it. */
+	search?: {
+		/** The tenant has no service principal for Azure AI Search. */
+		absent?: boolean;
+		/** The registration already requires the scope. */
+		held?: boolean;
+		/** A tenant-wide grant already covers it. */
+		granted?: boolean;
+	};
 };
 
 function run(
@@ -82,6 +93,11 @@ echo "$line" >> "${calls}"
 case "$*" in
 ${tenant.refuse ? `*"${tenant.refuse}"*) echo "ERROR: Insufficient privileges to complete the operation." >&2; exit 1 ;;` : ""}
 *"--query user.type"*) echo ${tenant.userType ?? "user"} ;;
+"ad sp list"*) ${tenant.search?.absent ? ":" : "echo search-app"} ;;
+"ad sp show --id search-app --query oauth2PermissionScopes"*) echo scope-1 ;;
+"ad sp show --id search-app --query id"*) echo search-sp ;;
+*"--query requiredResourceAccess"*) ${tenant.search?.held ? "echo scope-1" : ":"} ;;
+"ad app permission list-grants"*) ${tenant.search?.granted ? "echo grant-1" : ":"} ;;
 "account show --query tenantId"*) echo ${tenant.selectedTenant ?? "t1"} ;;
 "account show --subscription sub --query tenantId"*) echo t1 ;;
 "ad signed-in-user show"*) echo deployer-1 ;;
@@ -487,5 +503,245 @@ eachTwin(
 		const { exitCode, calls } = run(shell, ENTRA, "rename");
 		expect(exitCode).toBe(1);
 		expect(calls).toEqual([]);
+	},
+);
+
+const SEARCHING = { ...ENTRA, AUTH_SEARCH_PERMISSIONS: "true" };
+const REGISTERED = { ...SEARCHING, AUTH_MICROSOFT_ENTRA_ID_ID: "app-1" };
+const SEARCH_FILTER =
+	"servicePrincipalNames/any(n:n eq 'https://search.azure.com')";
+/** What the script asks of, and does to, Azure AI Search's permission on `app`. */
+const searchCalls = (app: string) => ({
+	lookup: [
+		`ad sp list --filter ${SEARCH_FILTER} --query [0].appId -o tsv`,
+		"ad sp show --id search-app --query oauth2PermissionScopes[?value=='user_impersonation'].id -o tsv",
+		`ad app show --id ${app} --query requiredResourceAccess[?resourceAppId=='search-app'].resourceAccess[].id -o tsv`,
+	],
+	add: `ad app permission add --id ${app} --api search-app --api-permissions scope-1=Scope --only-show-errors -o none`,
+	grants: [
+		"ad sp show --id search-app --query id -o tsv",
+		`ad app permission list-grants --id ${app} --query [?consentType=='AllPrincipals' && resourceId=='search-sp' && contains(scope, 'user_impersonation')].id -o tsv`,
+	],
+	consent: `ad app permission admin-consent --id ${app} --only-show-errors -o none`,
+});
+const permission = (calls: string[]) =>
+	calls.filter((c) =>
+		/^ad (sp list|sp show --id search-app|app permission)|requiredResourceAccess/.test(
+			c,
+		),
+	);
+/** The steps by hand, with the registration's id filled in. */
+function expectStepsByHand(said: string, app: string) {
+	expect(said).toContain("AADSTS65001");
+	expect(said).toContain("Grant admin consent");
+	expect(said).toContain(
+		`search="$(az ad sp list --filter "${SEARCH_FILTER}" --query "[0].appId" -o tsv)"`,
+	);
+	expect(said).toContain(
+		`scope="$(az ad sp show --id "$search" --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)"`,
+	);
+	expect(said).toContain(
+		`az ad app permission add --id ${app} --api "$search" --api-permissions "$scope=Scope"`,
+	);
+	expect(said).toContain(`az ad app permission admin-consent --id ${app}`);
+	// Not the report of a registration that failed: the deployment has its sign-in.
+	expect(said).not.toContain("sign-in app registration was not finished");
+}
+
+eachTwin(
+	"with AUTH_SEARCH_PERMISSIONS, a fresh registration gets Azure AI Search's delegated permission and admin consent, before the deployer's roles",
+	(shell) => {
+		const { exitCode, calls, sets, said } = run(shell, SEARCHING, "register");
+		const search = searchCalls("app-new");
+		expect(exitCode).toBe(0);
+		expect(permission(calls)).toEqual([
+			...search.lookup,
+			search.add,
+			...search.grants,
+			search.consent,
+		]);
+		expect(said).toContain("added the delegated permission user_impersonation");
+		expect(said).toContain("granted admin consent");
+		expect(sets).toHaveLength(2);
+		expect(calls.indexOf(search.consent)).toBeLessThan(
+			calls.findIndex((c) => c.startsWith("rest --method post")),
+		);
+		expect(
+			calls.filter((c) => c.startsWith("rest --method post")),
+		).toHaveLength(2);
+	},
+);
+
+eachTwin(
+	"an environment registered already gets the permission and the consent at its next provision, whatever case the setting is written in, and with nothing to change in its redirect URIs",
+	(shell) => {
+		const { exitCode, calls } = run(
+			shell,
+			{ ...REGISTERED, AUTH_SEARCH_PERMISSIONS: "True" },
+			"redirect",
+			{ existing: { owned: true, roles: [], redirectUris: [CALLBACK] } },
+		);
+		const search = searchCalls("app-1");
+		expect(exitCode).toBe(0);
+		expect(graph(calls)).toEqual([
+			"ad app show --id app-1 --query displayName -o tsv",
+			"ad app show --id app-1 --query web.redirectUris -o tsv",
+			...search.lookup,
+			search.add,
+			...search.grants,
+			search.consent,
+		]);
+	},
+);
+
+eachTwin(
+	"a permission the registration holds is not added again, and one a tenant-wide grant covers is not consented again",
+	(shell) => {
+		const existing = { owned: true, roles: [], redirectUris: [CALLBACK] };
+		const search = searchCalls("app-1");
+		const held = run(shell, REGISTERED, "redirect", {
+			existing,
+			search: { held: true },
+		});
+		expect(permission(held.calls)).toEqual([
+			...search.lookup,
+			...search.grants,
+			search.consent,
+		]);
+		expect(held.said).not.toContain("added the delegated permission");
+		const granted = run(shell, REGISTERED, "redirect", {
+			existing,
+			search: { held: true, granted: true },
+		});
+		expect(granted.exitCode).toBe(0);
+		expect(permission(granted.calls)).toEqual([
+			...search.lookup,
+			...search.grants,
+		]);
+		expect(granted.said).toBe("");
+	},
+);
+
+eachTwin(
+	"a deployer who may not consent for the tenant is told what was added, what sign-in does without consent and the steps by hand, and nothing fails",
+	(shell) => {
+		const refuse = "permission admin-consent";
+		const redirect = run(shell, REGISTERED, "redirect", {
+			existing: { owned: true, roles: [], redirectUris: [] },
+			refuse,
+		});
+		expect(redirect.exitCode).toBe(0);
+		expect(redirect.calls).toContain(searchCalls("app-1").add);
+		expect(redirect.said).toContain("Insufficient privileges");
+		expect(redirect.said).toContain(
+			"Azure Cognitive Search is on the registration env-1-sign-in,\nand admin consent was not granted",
+		);
+		expect(redirect.said).toContain("Application Administrator");
+		expectStepsByHand(redirect.said, "app-1");
+
+		// The registration goes on to the deployer's roles.
+		const register = run(shell, SEARCHING, "register", { refuse });
+		expect(register.exitCode).toBe(0);
+		expect(register.sets).toHaveLength(2);
+		expect(
+			register.calls.filter((c) => c.startsWith("rest --method post")),
+		).toHaveLength(2);
+		expectStepsByHand(register.said, "app-new");
+
+		// Through the hook, as azd runs it.
+		const hook = run(
+			shell,
+			REGISTERED,
+			"redirect",
+			{ existing: { owned: true, roles: [], redirectUris: [] }, refuse },
+			join(import.meta.dir, "postprovision"),
+		);
+		expect(hook.exitCode).toBe(0);
+		expectStepsByHand(hook.said, "app-1");
+	},
+);
+
+eachTwin(
+	"a Search service principal that cannot be found, a registration that cannot be read and a permission that cannot be added are each said with the steps by hand; consent is not attempted and nothing fails",
+	(shell) => {
+		for (const tenant of [
+			{ refuse: "ad sp list" },
+			{ search: { absent: true } },
+			{ refuse: "oauth2PermissionScopes" },
+			{ refuse: "requiredResourceAccess" },
+			{ refuse: "permission add" },
+		] satisfies Tenant[]) {
+			const label = JSON.stringify(tenant);
+			const { exitCode, calls, said } = run(shell, REGISTERED, "redirect", {
+				existing: { owned: true, roles: [], redirectUris: [CALLBACK] },
+				...tenant,
+			});
+			expect(exitCode, label).toBe(0);
+			expect(
+				calls.filter((c) => /list-grants|admin-consent/.test(c)),
+				label,
+			).toEqual([]);
+			expect(said, label).toContain(
+				"could not be added to the registration env-1-sign-in,\nand admin consent was not attempted",
+			);
+			expectStepsByHand(said, "app-1");
+		}
+	},
+);
+
+eachTwin(
+	"grants that cannot be read are asked for again rather than taken as given",
+	(shell) => {
+		for (const refuse of ["--query id", "list-grants"]) {
+			const { exitCode, calls } = run(shell, REGISTERED, "redirect", {
+				existing: { owned: true, roles: [], redirectUris: [CALLBACK] },
+				search: { held: true, granted: true },
+				refuse,
+			});
+			expect(exitCode, refuse).toBe(0);
+			expect(calls, refuse).toContain(searchCalls("app-1").consent);
+		}
+	},
+);
+
+eachTwin(
+	"the permission is left alone unless the setting is true, on a registration under another name, for a pipeline's identity, and with ENTRA_APP_SETUP off",
+	(shell) => {
+		const existing = { owned: true, roles: [], redirectUris: [CALLBACK] };
+		for (const value of ["false", "", "1"]) {
+			const env = { ...REGISTERED, AUTH_SEARCH_PERMISSIONS: value };
+			expect(
+				permission(run(shell, env, "redirect", { existing }).calls),
+				value,
+			).toEqual([]);
+			expect(
+				permission(
+					run(shell, { ...env, AUTH_MICROSOFT_ENTRA_ID_ID: "" }, "register")
+						.calls,
+				),
+				value,
+			).toEqual([]);
+		}
+		expect(
+			permission(
+				run(shell, REGISTERED, "redirect", {
+					existing: { ...existing, displayName: "their-app" },
+				}).calls,
+			),
+		).toEqual([]);
+		expect(
+			run(shell, REGISTERED, "redirect", {
+				existing,
+				userType: "servicePrincipal",
+			}).calls.filter((c) => !c.startsWith("account show")),
+		).toEqual([]);
+		expect(
+			run(shell, { ...REGISTERED, ENTRA_APP_SETUP: "false" }, "redirect", {
+				existing,
+			}).calls,
+		).toEqual([]);
+		// An environment that holds a client id is not registered again: its
+		// permission is the provision's second half's to give.
+		expect(run(shell, REGISTERED, "register").calls).toEqual([]);
 	},
 );

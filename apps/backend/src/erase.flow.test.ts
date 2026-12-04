@@ -106,7 +106,6 @@ beforeAll(async () => {
 	});
 	restoreConfig = fakeConfigStore({
 		agent: { memory: { store: "own", updateDelaySeconds: 0 } },
-		knowledge: { planner: { enabled: false } },
 	});
 	resetAgentSettings();
 	resetVoiceSettings();

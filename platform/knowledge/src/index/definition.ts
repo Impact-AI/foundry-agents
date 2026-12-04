@@ -25,6 +25,17 @@ export function indexName(): string {
 	return envString("AZURE_SEARCH_INDEX") ?? "chunks";
 }
 
+/**
+ * Where the indexer writes while Azure AI Search enforces the readers
+ * (`access.enforcedBy: "searchPermissions"`): the service refuses an indexer
+ * over Blob Storage any index that carries a permission filter, so its
+ * chunks land here, in an index with none, and the job copies them into the
+ * one index with the push API (`staging.ts`). Nothing queries it.
+ */
+export function stagingIndexName(): string {
+	return `${indexName()}-staging`;
+}
+
 export function semanticConfigurationName(): string {
 	return `${indexName()}-semantic`;
 }
@@ -189,5 +200,20 @@ export async function chunkIndexDefinition(): Promise<SearchIndex> {
 				},
 			],
 		},
+	};
+}
+
+/**
+ * The staging index: the one index's definition under the staging name,
+ * with the vector retrievable, since the copy reads it from here.
+ */
+export async function stagingIndexDefinition(): Promise<SearchIndex> {
+	const definition = await chunkIndexDefinition();
+	return {
+		...definition,
+		name: stagingIndexName(),
+		fields: definition.fields.map((field) =>
+			field.name === FIELD.vector ? { ...field, hidden: false } : field,
+		),
 	};
 }

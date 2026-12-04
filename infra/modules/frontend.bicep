@@ -18,6 +18,7 @@ param insightsConnectionString string
 param hardened bool
 param authMode string
 param authRequireRole bool
+param authSearchPermissions bool
 
 var port = 3000
 // With no image named, an app that exists keeps the one it runs; one that
@@ -52,6 +53,7 @@ var env = [
   { name: 'AUTH_MICROSOFT_ENTRA_ID_SECRET', secretRef: 'entra-client-secret' }
   { name: 'AUTH_MICROSOFT_ENTRA_ID_ISSUER', secretRef: 'entra-issuer' }
   { name: 'AUTH_REQUIRE_ROLE', value: authRequireRole ? '1' : '' }
+  { name: 'AUTH_SEARCH_PERMISSIONS', value: authSearchPermissions ? '1' : '' }
   { name: 'HARDENED', value: string(hardened) }
   { name: 'SSE_HEARTBEAT_MS', value: '15000' }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insightsConnectionString }

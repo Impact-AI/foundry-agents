@@ -13,6 +13,7 @@ import {
 import type { BrowserSocket } from "@platform/voice";
 import { createApp } from "./app";
 import { callerGateOpen } from "./auth/caller";
+import { assertEnforceable } from "./auth/enforcement";
 import { product } from "./product";
 import { shutDown } from "./shutdown";
 import { startWhenAdmitted } from "./startup";
@@ -30,6 +31,9 @@ const wiring = wire(product, host);
 // applied — Cosmos DB, the search index, the agent service — is waited for
 // rather than crash-looped on, with the readiness route answering 503.
 const startup = startWhenAdmitted(async () => {
+	// An `access` document this process's sign-in mode cannot serve is a
+	// failed start, said by name, rather than a library that answers nobody.
+	await assertEnforceable();
 	// A search service that is configured and cannot answer is
 	// misconfiguration, as the cache is. The index itself is the job's
 	// `index` step to make, with the indexer that fills it; a replica starts

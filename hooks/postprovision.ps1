@@ -1,7 +1,8 @@
 # After the template: the sign-in callback on the Entra app registration,
 # project connections to a knowledge base's MCP endpoint deleted, since
 # nothing uses one, the project's Application Insights connection deleted
-# unless AGENT_TRACING asks for it, and, behind Front Door, the edge's private link to the
+# unless AGENT_TRACING asks for it, with RETRIEVAL_TOOL at foundry a warning where the project's
+# identity still holds Search Index Data Contributor, and, behind Front Door, the edge's private link to the
 # Container Apps environment approved. Control-plane and Microsoft Graph calls only; what
 # lives inside the data services is written by the migrate job after the
 # deploy.
@@ -17,16 +18,19 @@ if (-not $env:AZURE_SUBSCRIPTION_ID) { throw 'postprovision: AZURE_SUBSCRIPTION_
 try { & (Join-Path $PSScriptRoot 'entra.ps1') -Mode redirect } catch { Write-Warning $_ }
 $global:LASTEXITCODE = 0
 
-# The backend asks the knowledge base itself, on both channels; a project
-# connection to a base's MCP endpoint (category RemoteTool, a target under
-# /knowledgebases/) is one nothing uses. Deleted where it is left; never
-# fails the provision.
+# By default the backend asks the knowledge base itself, on both channels; a
+# project connection to a base's MCP endpoint (category RemoteTool, a target
+# under /knowledgebases/) is then one nothing uses. Deleted where it is left;
+# never fails the provision. With RETRIEVAL_TOOL=foundry the template makes
+# exactly such a connection for the agents' own tool, so none is deleted.
 if ($env:AZURE_OPENAI_RESOURCE_NAME -and $env:FOUNDRY_PROJECT_ENDPOINT) {
 	$project = ($env:FOUNDRY_PROJECT_ENDPOINT -split '/')[-1]
 	$connections = "https://management.azure.com/subscriptions/$($env:AZURE_SUBSCRIPTION_ID)/resourceGroups/$($env:AZURE_RESOURCE_GROUP)/providers/Microsoft.CognitiveServices/accounts/$($env:AZURE_OPENAI_RESOURCE_NAME)/projects/$project/connections"
 	try {
-		$names = az rest --method get --url "$($connections)?api-version=2025-10-01-preview" `
-			--query "value[?properties.category=='RemoteTool' && contains(properties.target, '/knowledgebases/')].name" -o tsv
+		$names = if ($env:RETRIEVAL_TOOL -ceq 'foundry') { $global:LASTEXITCODE = 0; '' } else {
+			az rest --method get --url "$($connections)?api-version=2025-10-01-preview" `
+				--query "value[?properties.category=='RemoteTool' && contains(properties.target, '/knowledgebases/')].name" -o tsv
+		}
 		if ($LASTEXITCODE -ne 0) { throw 'list failed' }
 		foreach ($name in ($names -split "`n" | Where-Object { $_ })) {
 			az rest --method delete --url "$connections/$($name)?api-version=2025-10-01-preview" -o none
@@ -61,6 +65,30 @@ if ($env:AZURE_OPENAI_RESOURCE_NAME -and $env:FOUNDRY_PROJECT_ENDPOINT) {
 			}
 		} catch {
 			Write-Warning "postprovision: the project's connections could not be read to check for insights, which traces every turn's words while it stands; with AGENT_TRACING off, delete it in the portal if it is there (Management center, Connected resources)"
+		}
+		$global:LASTEXITCODE = 0
+	}
+	# With RETRIEVAL_TOOL=foundry the knowledge base's tool searches as the
+	# project's identity, and the template gives it Search Index Data Reader in
+	# the contributor's place (infra/modules/agent-service.bicep). A provision
+	# removes no assignment, so a deployment provisioned before the setting
+	# keeps Search Index Data Contributor, the role Search grants an elevated
+	# read. Named with the command that removes it and never removed here: an
+	# assignment is its owner's to take away. Never fails the provision.
+	if ($env:RETRIEVAL_TOOL -ceq 'foundry' -and $env:AZURE_SEARCH_ENDPOINT) {
+		$service = (($env:AZURE_SEARCH_ENDPOINT -replace '^.*://', '') -split '\.')[0]
+		$assignments = "https://management.azure.com/subscriptions/$($env:AZURE_SUBSCRIPTION_ID)/resourceGroups/$($env:AZURE_RESOURCE_GROUP)/providers/Microsoft.Search/searchServices/$service/providers/Microsoft.Authorization/roleAssignments"
+		try {
+			$principal = az rest --method get --url ($connections -replace '/connections$', '') --url-parameters api-version=2025-12-01 --query identity.principalId -o tsv
+			if ($LASTEXITCODE -ne 0 -or -not $principal) { throw 'read failed' }
+			$held = az rest --method get --url $assignments --url-parameters api-version=2022-04-01 ('$filter=' + "principalId eq '$principal'") `
+				--query "value[?ends_with(properties.roleDefinitionId, '/8ebe5a00-799e-43f5-93ac-243d3dce84a7')].id" -o tsv
+			if ($LASTEXITCODE -ne 0) { throw 'list failed' }
+			foreach ($id in ($held -split "`n" | Where-Object { $_ })) {
+				Write-Warning "postprovision: the Foundry project's identity holds Search Index Data Contributor on the search service $service, which a provision never removes, so Search grants an elevated read to a tool that runs as that identity although RETRIEVAL_TOOL is foundry. Remove it: az role assignment delete --ids $id"
+			}
+		} catch {
+			Write-Warning "postprovision: the Foundry project's role assignments on the search service $service could not be read; with RETRIEVAL_TOOL at foundry, check that its identity holds no Search Index Data Contributor there (docs/security.md, Who can read around the trimming)"
 		}
 		$global:LASTEXITCODE = 0
 	}

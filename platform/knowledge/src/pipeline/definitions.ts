@@ -115,8 +115,10 @@ export function dataSourceDefinition(): SearchIndexerDataSourceConnection {
 	};
 }
 
+/** `target` is the index the chunks are projected into: the one index, or its staging index. */
 export async function skillsetDefinition(
 	settings: KnowledgeSettings["indexer"],
+	target = indexName(),
 ): Promise<SearchIndexerSkillset> {
 	const { dimensions } = (await llmSettings()).embeddings;
 	const text = settings.ocr ? "/document/merged_content" : "/document/content";
@@ -180,7 +182,7 @@ export async function skillsetDefinition(
 		indexProjection: {
 			selectors: [
 				{
-					targetIndexName: indexName(),
+					targetIndexName: target,
 					parentKeyFieldName: FIELD.parent,
 					sourceContext: PAGES,
 					mappings: PROJECTION_MAPPINGS,
@@ -198,13 +200,14 @@ export async function skillsetDefinition(
  */
 export function indexerDefinition(
 	settings: KnowledgeSettings["indexer"],
+	target = indexName(),
 ): SearchIndexer {
 	const names = pipelineNames();
 	return {
 		name: names.indexer,
 		dataSourceName: names.dataSource,
 		skillsetName: names.skillset,
-		targetIndexName: names.index,
+		targetIndexName: target,
 		fieldMappings: FIELD_MAPPINGS,
 		parameters: {
 			maxFailedItems: -1,

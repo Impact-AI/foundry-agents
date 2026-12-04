@@ -156,7 +156,9 @@ forwarded properties. The backend accepts no request id there and refuses a run
 that carries one, so the agent removes that one mark and passes on anything
 else a browser put there, to be refused. A run the backend refuses before it
 starts arrives as its status and code. A run that ends with `turn.blocked`
-(the content filter) says only that the assistant cannot help with it.
+(the content filter) says only that the assistant cannot help with it, and one
+that ends with `turn.search_refused` says the library could not be searched as
+the person and to sign out and in again, not to send the message again.
 
 ## Layout
 
@@ -231,7 +233,14 @@ does. `AUTH_MODE` picks the one provider the sign-in page registers:
   switch, or `AUTH_REQUIRE_ROLE=1` for a token that must carry `user` or
   `premium`. The token's `groups` claim is recorded on the account at sign-in,
   for access control at the level of a document. What each role does and how
-  to set the registration up is in `platform/identity/README.md`.
+  to set the registration up is in `platform/identity/README.md`. With
+  `AUTH_SEARCH_PERMISSIONS=1`, for a deployment whose documents Azure AI
+  Search itself trims to the person asking, the sign-in also asks for the
+  delegated Search permission and a refresh token. The refresh token stays
+  on the encrypted session token and is never on the session a browser
+  reads; the server redeems it for the person's Search token
+  (`src/search-token.ts`) and forwards that to the backend beside the caller
+  assertion (`src/backend/client.ts`).
 - `local`: for trying Agent on Azure with no app registration yet. It asks for
   a name and no password, and every sign-in is a new person. The name is only
   what the assistant calls you. The account behind it is random, so nobody can

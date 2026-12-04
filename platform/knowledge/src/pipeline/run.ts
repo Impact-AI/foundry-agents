@@ -148,20 +148,24 @@ export async function runIndexer(
  * an index that still looks as it did before the run — empty, after a
  * rebuild — and give nothing a verdict. So the count of chunks is read
  * `settleMs` apart until {@link SETTLE_READS} reads in a row agree, within
- * the indexer's own wait.
+ * the indexer's own wait. `client` is the index that was written: the one
+ * index's unless given.
  */
-export async function settleIndex(options: RunOptions = {}): Promise<number> {
+export async function settleIndex(
+	options: RunOptions = {},
+	client = searchClient(),
+): Promise<number> {
 	const settleMs = options.settleMs ?? Math.min(options.pollMs ?? 5_000, 2_000);
 	const { waitMinutes } = (await knowledgeSettings()).indexer;
 	const deadline = Date.now() + waitMinutes * 60_000;
-	let count = await searchClient().getDocumentsCount();
+	let count = await client.getDocumentsCount();
 	for (let agreeing = 1; agreeing < SETTLE_READS; ) {
 		if (Date.now() > deadline)
 			throw new Error(
 				`the index's count of chunks was still changing after ${waitMinutes} minutes`,
 			);
 		await sleep(settleMs);
-		const now = await searchClient().getDocumentsCount();
+		const now = await client.getDocumentsCount();
 		agreeing = now === count ? agreeing + 1 : 1;
 		count = now;
 	}

@@ -26,6 +26,7 @@ import {
 import { llmSettings, requireDeployment } from "@platform/llm";
 import type { PromptSync } from "@platform/prompt/store";
 import { closeRedis } from "@platform/redis";
+import { assertEnforceableSettled } from "./auth/enforcement";
 import {
 	assertCompatible,
 	choicesFromDocuments,
@@ -56,7 +57,12 @@ import { product, prompt, skills } from "./product";
  *   index           AI Search's index, data source, skillset and indexer,
  *                   made or brought up to date — an index that must be
  *                   made again is, and is refilled from the blobs and
- *                   scanned in the same step; the knowledge source and
+ *                   scanned in the same step; its readers fields marked
+ *                   as Azure AI Search's permission filters, and shown to
+ *                   trim, while the `access` document's `enforcedBy` is
+ *                   `searchPermissions`, and the indexer pointed at a
+ *                   staging index the step fills where it is empty; the
+ *                   knowledge source and
  *                   base over the index too, when the `knowledge`
  *                   document's `retrieval.engine` is `knowledgeBase`
  *   skills          the product's default skills seeded into Cosmos DB, each
@@ -67,7 +73,11 @@ import { product, prompt, skills } from "./product";
  *                   traffic does; the voice agent's version (preview) for
  *                   each engine some tier is answered by — speech-to-speech
  *                   falling back to the cascade, under a code, while no
- *                   realtime deployment is configured; all but the newest
+ *                   realtime deployment is configured; each carrying the
+ *                   knowledge base as the Agent Service's own tool in
+ *                   place of the backend's search, the voice agent's
+ *                   through a toolbox the step makes, when the `knowledge`
+ *                   document's `retrieval.tool` is `foundry`; all but the newest
  *                   versions of each pruned, every engine's current one
  *                   kept; and, when
  *                   `history.store` is `foundry`, a warning that the
@@ -77,8 +87,9 @@ import { product, prompt, skills } from "./product";
  *                          container, then loaded as below
  *   library:<name>         the library uploaded under <name>/: each file
  *                          described in its blob's metadata, the indexer run
- *                          and waited for, what left it pruned, every new
- *                          chunk read by Prompt Shields
+ *                          and waited for, its staging index copied into the
+ *                          index while there is one, what left it pruned,
+ *                          every new chunk read by Prompt Shields
  *   remove-library         the product's own library's blobs and chunks deleted
  *   remove-library:<name>  that library's blobs and chunks deleted
  *   shield                 every chunk of every library Prompt Shields has
@@ -144,6 +155,8 @@ export const STEPS: Record<string, StepRunner> = {
 			console.warn(`[settings] ${line}`);
 		// An edit since the last deploy that cannot work here fails this deploy; the backend's own guards cover one made after it.
 		assertCompatible(choicesFromDocuments(stored), deployment);
+		// So does an `access` document the sign-in mode cannot serve, or a search the Agent Service cannot hold to the person asking.
+		await assertEnforceableSettled();
 		const persona = personaLine(await prompt.sync());
 		return [
 			written.length > 0
@@ -153,11 +166,13 @@ export const STEPS: Record<string, StepRunner> = {
 		].join("; ");
 	},
 	index: async () => {
-		const { names, rebuilt } = await ensurePipeline();
-		// A rebuilt index is empty: refilled here, since no later step need run the indexer.
-		const refill = rebuilt ? await refillIndex() : null;
+		// Before the index is switched to trimming nobody's token can pass.
+		await assertEnforceableSettled();
+		const { names, rebuilt, staged, permissions } = await ensurePipeline();
+		// A rebuilt index is empty, and so is a staging index just made: refilled here, since no later step need run the indexer.
+		const refill = rebuilt || staged ? await refillIndex() : null;
 		const base = await ensureKnowledgeBase();
-		return `index "${names.index}", data source, skillset and indexer ensured${refill ? `; the index was rebuilt and refilled: the indexer read ${refill.indexed} file(s), ${refill.failures.length} failed, ${refill.shield.scanned} chunk(s) read by Prompt Shields, ${refill.shield.flagged.length} flagged, ${refill.shield.withheld} left unserved for a later scan` : ""}; ${base.made ? `knowledge base "${base.made}" and its source ensured` : "no knowledge base: the hybrid search answers"}${base.retired.length ? `; retired knowledge base(s) ${base.retired.map((name) => `"${name}"`).join(", ")} deleted` : ""}`;
+		return `index "${names.index}", data source, skillset and indexer ensured${permissions === "enabled" ? "; Azure AI Search trims every query to the person asking (access.enforcedBy is searchPermissions), shown by the probe" : permissions === "disabled" ? "; Azure AI Search's trimming switched off: the readers clause enforces" : ""}${refill ? `; the ${rebuilt ? "index was rebuilt and refilled" : "staging index was filled from the blobs and copied into the index"}: the indexer read ${refill.indexed} file(s), ${refill.failures.length} failed, ${refill.shield.scanned} chunk(s) read by Prompt Shields, ${refill.shield.flagged.length} flagged, ${refill.shield.withheld} left unserved for a later scan` : ""}; ${base.made ? `knowledge base "${base.made}" and its source ensured` : "no knowledge base: the hybrid search answers"}${base.retired.length ? `; retired knowledge base(s) ${base.retired.map((name) => `"${name}"`).join(", ")} deleted` : ""}`;
 	},
 	skills: async () => {
 		const seeded = await skills.seed();
@@ -203,7 +218,11 @@ export const STEPS: Record<string, StepRunner> = {
 			.map(([engine, version]) => `${version} (${engine})`)
 			.join(", ");
 		const warnings = notes.map((note) => `; ${note}`).join("");
-		return `${store}; version ${versions.join(", ")} for ${typed.join(", ")}; voice ${spoken}; ${pruned} old version(s) pruned${threads}${warnings}`;
+		// Which search the versions just made carry: the backend's function, or the service's own tool.
+		const search = (await product.knowledgeBase?.())
+			? "; the knowledge base is the Agent Service's own tool on the typed agent, searched by the signed-in person's Search token, and a live session searches through the backend (retrieval.tool is foundry)"
+			: "";
+		return `${store}; version ${versions.join(", ")} for ${typed.join(", ")}; voice ${spoken}; ${pruned} old version(s) pruned${threads}${search}${warnings}`;
 	},
 	library: async (name) => {
 		if (name) return summary(await loadLibrary(name, { onFile: logFile }));

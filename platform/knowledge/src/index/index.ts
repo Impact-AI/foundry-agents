@@ -1,5 +1,8 @@
 export {
 	isSearchConfigured,
+	PERMISSIONS_API_VERSION,
+	PERSON_TOKEN_HEADER,
+	type PermissionFilterOption,
 	resetSearchClients,
 	searchClient,
 	searchEndpoint,
@@ -8,6 +11,7 @@ export {
 	setSearchClient,
 	setSearchIndexClient,
 	setSearchIndexerClient,
+	withPermissionFilters,
 } from "./client";
 export {
 	ANALYZER,
@@ -28,6 +32,14 @@ export {
 	odataQuote,
 	oneOf,
 } from "./odata";
+export {
+	type IndexTrimming,
+	PERMISSION_CANARIES,
+	PERSON_TOKEN_REFUSED,
+	type PersonTokenRefusal,
+	PersonTokenRefusedError,
+	probeTrimming,
+} from "./permissions";
 export {
 	type ChunkIndexReadiness,
 	checkChunkIndex,

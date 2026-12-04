@@ -206,7 +206,12 @@ test("aborting the request ends the wait at once and starts no further attempt",
 	const { calls, doGenerate } = flaky(Number.POSITIVE_INFINITY, () =>
 		apiError(429),
 	);
-	const model = retried(doGenerate, { initialDelayMs: 10_000 });
+	// The draw is pinned to the whole window: a wait drawn near zero would end
+	// before the abort and start the attempt this case says never starts.
+	const model = retried(doGenerate, {
+		initialDelayMs: 10_000,
+		random: () => 1,
+	});
 	const controller = new AbortController();
 	setTimeout(() => controller.abort(), 20);
 	const started = Date.now();

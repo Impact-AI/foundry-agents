@@ -16,6 +16,7 @@ import { SURFACES } from "./product/surfaces";
 import {
 	KNOWLEDGE_SEARCH,
 	knowledgeSearch,
+	serviceKnowledgeBase,
 } from "./product/tools/knowledge-search";
 import { LIST_RECORDS, listRecordsTool } from "./product/tools/list-records";
 import { LOOKUP_RECORD, lookupRecordTool } from "./product/tools/lookup-record";
@@ -153,6 +154,7 @@ export const product: BackendProduct = {
 		Object.fromEntries(
 			Object.entries(TOOLS).filter(([key]) => enabledTools.includes(key)),
 		),
+	knowledgeBase: serviceKnowledgeBase,
 	// Web search is the service's own tool, switched off like any other tool.
 	toolKeys: TOOL_KEYS,
 	clientTools: STAGE_TOOLS,

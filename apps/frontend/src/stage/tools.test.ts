@@ -90,8 +90,17 @@ describe("each tool mutates the stage and answers the status with the cue", () =
 		expect(h.stage()).toMatchObject([
 			{ section: "library", query: "onboarding", tags: ["people"] },
 		]);
+	});
+
+	test("an empty list for a query is not reported as an empty knowledge base: the model is sent to search it", async () => {
+		const h = harness();
+		const search =
+			"before saying so, search the knowledge base, one subject per query";
 		expect(await h.handlers.showLibrary({ query: "nothing" })).toBe(
-			`Library on stage: 0 documents for 'nothing'. ${FOLLOW_UP_CUE}`,
+			`Library on stage: 0 documents for 'nothing'. An empty list is not a finding that the knowledge base holds nothing on this: ${search}. ${FOLLOW_UP_CUE}`,
+		);
+		expect(await h.handlers.showLibrary({ query: "onboarding" })).not.toContain(
+			search,
 		);
 	});
 

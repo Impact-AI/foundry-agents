@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { scopedEnv } from "@platform/test-support";
 import { resetSearchClients } from "../index/client";
 import { stagedAccessSettings } from "../testing/fake-config";
 import {
 	chunk,
 	type FakeIndex,
+	fakePersonToken,
 	fakeSearchClient,
+	trimmed,
 } from "../testing/fake-search";
 import { compileFilter } from "../testing/odata";
 import { knowledgeBaseRetrieveUrl } from "./definition";
@@ -13,8 +15,10 @@ import {
 	knowledgeBaseSearch,
 	referencedChunks,
 	resetKnowledgeBaseRetriever,
+	retrieveHeaders,
 	retrieveRequest,
 	setKnowledgeBaseRetriever,
+	toolResultDocuments,
 } from "./search";
 
 let restoreEnv = () => {};
@@ -276,4 +280,198 @@ test("a chunk the shield flagged, has not read, or no load described is never ch
 	} finally {
 		console.info = info;
 	}
+});
+
+const SEARCH_PERMISSIONS = {
+	enforceAccessControl: true,
+	enforcedBy: "searchPermissions",
+} as const;
+
+test("a retrieve call carries the backend's bearer, and the person's token raw where Search trims; never the header that lifts the trimming", () => {
+	expect(retrieveHeaders("bearer")).toEqual({
+		Authorization: "Bearer bearer",
+		"Content-Type": "application/json",
+	});
+	expect(retrieveHeaders("bearer", null)).not.toHaveProperty(
+		"x-ms-query-source-authorization",
+	);
+	expect(retrieveHeaders("bearer", "eyJ.person.token")).toEqual({
+		Authorization: "Bearer bearer",
+		"Content-Type": "application/json",
+		"x-ms-query-source-authorization": "eyJ.person.token",
+	});
+});
+
+test("while Search's permissions enforce, the base is asked with the person's token and the served filter alone, and its choice is read back under the same token", async () => {
+	restoreSettings = stagedAccessSettings(SEARCH_PERMISSIONS);
+	const index = trimmed(fakeSearchClient());
+	index.memberships.set("p-1", ["crew"]);
+	for (const [id, groups] of [
+		["crew", ["crew"]],
+		["board", ["board"]],
+	] as const)
+		index.documents.set(
+			`c_${id}_pages_0`,
+			chunk({
+				chunkId: `c_${id}_pages_0`,
+				documentId: id.padEnd(32, "0"),
+				groups: [...groups],
+			}),
+		);
+	const asked: { filter?: string | null; token?: string | null }[] = [];
+	// A base that ignored the token and chose both: the read-back still trims.
+	setKnowledgeBaseRetriever({
+		async retrieve(_query, _effort, _signal, filter, token) {
+			asked.push({ filter, token });
+			return [
+				{ key: "c_board_pages_0", rerankerScore: 3 },
+				{ key: "c_crew_pages_0", rerankerScore: 2 },
+			];
+		},
+	});
+	const token = fakePersonToken("p-1");
+	const info = spyOn(console, "info").mockImplementation(() => {});
+	try {
+		const hits = await knowledgeBaseSearch({
+			query: "q",
+			access: { oid: "p-1", groups: [], searchToken: token },
+		});
+		expect(hits.map((h) => h.chunkId)).toEqual(["c_crew_pages_0"]);
+		expect(String(info.mock.calls.at(-1)?.[0])).toContain("cited_unserved");
+	} finally {
+		info.mockRestore();
+	}
+	expect(asked).toEqual([
+		{
+			filter:
+				"injection eq false and documentId ne null and not oids/any(t: t eq 'all')",
+			token,
+		},
+	]);
+	const readBack = index.searches.at(-1);
+	expect(readBack?.options.requestOptions).toEqual({
+		headers: { "x-ms-query-source-authorization": token },
+	});
+	expect(String(readBack?.options.filter)).not.toContain("p-1");
+});
+
+test("while Search's permissions enforce, a caller with no token is refused before the base is asked, and the base's 502 for a refused token is the token's refusal, not an empty answer", async () => {
+	restoreSettings = stagedAccessSettings(SEARCH_PERMISSIONS);
+	trimmed(fakeSearchClient());
+	let calls = 0;
+	setKnowledgeBaseRetriever({
+		async retrieve() {
+			calls++;
+			// As the route answers a token the index refuses.
+			throw new Error(
+				"knowledge base retrieve answered 502: All retrieval tasks failed. Invalid header: 'x-ms-query-source-authorization'. JWT token is invalid, please confirm that you are not using a service principal token.",
+			);
+		},
+	});
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		expect(
+			await knowledgeBaseSearch({
+				query: "q",
+				access: { oid: "p-1", groups: ["crew"] },
+			}),
+		).toEqual([]);
+		expect(calls).toBe(0);
+		await expect(
+			knowledgeBaseSearch({
+				query: "q",
+				access: {
+					oid: "p-1",
+					groups: [],
+					searchToken: fakePersonToken("p-1"),
+				},
+			}),
+		).rejects.toMatchObject({
+			name: "PersonTokenRefusedError",
+			reason: "not_a_person",
+		});
+		expect(calls).toBe(1);
+	} finally {
+		said.mockRestore();
+	}
+});
+
+test("the base's unexplained 502 is the token's refusal for a search that carried one, and the base's own failure under the readers clause", async () => {
+	const hidden =
+		"knowledge base retrieve answered 502: All retrieval tasks failed. Failures:\r\n Knowledge source 'chunks-source': Failed to query search index 'chunks'";
+	setKnowledgeBaseRetriever({
+		async retrieve() {
+			throw new Error(hidden);
+		},
+	});
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		restoreSettings = stagedAccessSettings(SEARCH_PERMISSIONS);
+		trimmed(fakeSearchClient());
+		await expect(
+			knowledgeBaseSearch({
+				query: "q",
+				access: {
+					oid: "p-1",
+					groups: [],
+					searchToken: fakePersonToken("p-1"),
+				},
+			}),
+		).rejects.toMatchObject({
+			name: "PersonTokenRefusedError",
+			reason: "unexplained_by_base",
+		});
+		restoreSettings();
+		restoreSettings = stagedAccessSettings({ enforceAccessControl: true });
+		await expect(
+			knowledgeBaseSearch({
+				query: "q",
+				access: { oid: "p-1", groups: [] },
+			}),
+		).rejects.toThrow(hidden);
+	} finally {
+		said.mockRestore();
+	}
+});
+
+test("under the readers clause the base is never handed a person's token", async () => {
+	restoreSettings = stagedAccessSettings({ enforceAccessControl: true });
+	fakeSearchClient();
+	const tokens: unknown[] = [];
+	setKnowledgeBaseRetriever({
+		async retrieve(_query, _effort, _signal, _filter, token) {
+			tokens.push(token);
+			return [];
+		},
+	});
+	await knowledgeBaseSearch({
+		query: "q",
+		access: { oid: "o", groups: [], searchToken: fakePersonToken("o") },
+	});
+	expect(tokens).toEqual([null]);
+});
+
+test("the documents behind the base's own tool result are read from each passage's fields: each once, in order, and nothing from a result of another shape", () => {
+	const passage = (fields: object) => ({
+		id: crypto.randomUUID(),
+		content: JSON.stringify(fields, null, 2),
+		url: "https://svc.search.windows.net/indexes/chunks/docs/c1?api-version=2026-10-01",
+	});
+	const output = JSON.stringify({
+		documents: [
+			passage({ chunkId: "c1", documentId: "doc-a", title: "Depot checklist" }),
+			passage({ chunkId: "c2", documentId: "doc-a", title: "Depot checklist" }),
+			passage({ chunkId: "c3", documentId: "doc-b", title: "Shift plan" }),
+			// A passage that names no document, and one whose content is not its fields.
+			passage({ chunkId: "c4" }),
+			{ content: "plain words" },
+		],
+	});
+	const expected = [
+		{ documentId: "doc-a", title: "Depot checklist" },
+		{ documentId: "doc-b", title: "Shift plan" },
+	];
+	expect(toolResultDocuments(output)).toEqual(expected);
+	for (const other of ["not json", "{}", '{"documents":"x"}', "[]", null, 3])
+		expect(toolResultDocuments(other)).toEqual([]);
 });

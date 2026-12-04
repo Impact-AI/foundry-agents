@@ -43,7 +43,7 @@ param realtimeCapacity int = 1
 param realtimeAlternateCapacity int = 1
 
 @minValue(1)
-@description('The capacity of the knowledge base\'s planning deployment (`models.knowledgeBase`), made only with `knowledgeBase` on. A planning call reads the question and the source\'s description, a few thousand tokens at most, so ten is room for a few searches a minute; raise it before letting real traffic plan.')
+@description('The capacity of the knowledge base\'s own planning deployment (`models.knowledgeBase`), made only with `knowledgeBase` on; without it the base plans on the `chat` deployment\'s capacity. A planning call reads the question and the source\'s description, a few thousand tokens at most, so ten is room for a few searches a minute; raise it before letting real traffic plan.')
 param knowledgeBaseCapacity int = 10
 
 @description('One switch for the hardened bundle: a virtual network, private endpoints with private DNS and the public listeners off, Front Door Premium with a WAF and the origin sealed, locks, purge protection and zone redundancy where a service offers it. False is the demo: public endpoints, the Container Apps ingress as the edge, nothing locked, the smallest SKUs. Each switch below overrides one part of it.')
@@ -152,7 +152,7 @@ param entraIssuer string = '${az.environment().authentication.loginEndpoint}${te
 @description('The one AI Search index; the code\'s own default, so the template and a bare checkout name the same index.')
 param searchIndex string = 'chunks'
 
-@description('Make the knowledge base\'s planning deployment (`models.knowledgeBase`), which a search above `minimal` reasoning effort needs (the `knowledge` document\'s `retrieval.reasoningEffort`). The base itself is the migrate job\'s, made beside the index while `retrieval.engine` is `knowledgeBase`, with or without it.')
+@description('Make a planning deployment of the knowledge base\'s own (`models.knowledgeBase`) for a search above `minimal` reasoning effort (the `knowledge` document\'s `retrieval.reasoningEffort`) to plan with. Without it the base plans with the `chat` deployment. The base itself is the migrate job\'s, made beside the index while `retrieval.engine` is `knowledgeBase`, with or without it.')
 param knowledgeBase bool = false
 var planned = knowledgeBase && models.?knowledgeBase != null
 
@@ -170,6 +170,9 @@ param historyStore string = ''
 @description('What answers a search, typed or spoken: hybrid, or knowledgeBase. Empty: hybrid.')
 @allowed(['', 'hybrid', 'knowledgeBase'])
 param retrievalEngine string = ''
+@description('Who runs the agents\' search: own, the backend\'s function tool, or foundry, the knowledge base as the Agent Service\'s own tool (Foundry IQ), which searches as the signed-in person by their Azure AI Search token. foundry makes the project connection the tool runs under; it needs Entra sign-in, authSearchPermissions and an access document whose enforcedBy is searchPermissions. Empty: own.')
+@allowed(['', 'own', 'foundry'])
+param retrievalTool string = ''
 @description('What answers a live session: speechToSpeech or cascade. Empty: speechToSpeech.')
 @allowed(['', 'speechToSpeech', 'cascade'])
 param voiceEngine string = ''
@@ -187,6 +190,8 @@ param seedSampleLibrary bool = true
 param authMode string = 'local'
 @description('Refuse a sign-in whose token carries neither of the app roles user, premium. Hardened deployments always refuse one, whatever this says.')
 param authRequireRole bool = false
+@description('Ask every Entra sign-in for the person\'s own Azure AI Search token (a delegated permission on the app registration, with consent) and forward it to the backend, for a deployment whose access document sets enforcedBy to searchPermissions. Only with Entra sign-in.')
+param authSearchPermissions bool = false
 var signInMode = hardened ? 'entra' : authMode
 var roleRequired = hardened || authRequireRole
 
@@ -559,6 +564,7 @@ module foundry 'modules/foundry.bicep' = {
       assignment(migrate.principalId, 'ServicePrincipal', foundryUser)
       assignment(operator.id, operator.type, foundryUser)
     ]
+    knowledgeBase: retrievalTool == 'foundry' ? '${searchIndex}-kb' : ''
   }
 }
 
@@ -574,6 +580,7 @@ module agentService 'modules/agent-service.bicep' = {
     cosmosName: cosmos.outputs.name
     storageName: storage.outputs.name
     searchName: search.outputs.name
+    searchesForPeople: retrievalTool == 'foundry'
     injected: private
   }
 }
@@ -621,6 +628,7 @@ module backendApp 'modules/backend.bicep' = {
     foundry: {
       endpoint: foundry.outputs.endpoint
       raiPolicy: modelAccount.outputs.guardrail
+      knowledgeConnection: foundry.outputs.knowledgeConnection
     }
     libraryContainer: storage.outputs.libraryContainer
     appearanceContainer: storage.outputs.appearanceContainer
@@ -635,11 +643,13 @@ module backendApp 'modules/backend.bicep' = {
     insightsConnectionString: monitoring.outputs.insightsConnectionString
     hardened: hardened
     privateNetworking: private
+    agentTracing: agentTracing
     knowledgeBasePlanner: planned
     components: {
       memoryStore: memoryStore
       historyStore: historyStore
       retrievalEngine: retrievalEngine
+      retrievalTool: retrievalTool
       voiceEngine: voiceEngine
     }
     records: { url: recordsApiUrl, scope: recordsApiScope }
@@ -669,6 +679,7 @@ module frontendApp 'modules/frontend.bicep' = {
     hardened: hardened
     authMode: signInMode
     authRequireRole: roleRequired
+    authSearchPermissions: authSearchPermissions
   }
 }
 

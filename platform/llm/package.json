@@ -3,7 +3,7 @@
 	"version": "0.0.0",
 	"type": "module",
 	"private": true,
-	"description": "What every call to a model deployment shares, keyless: the token, the one fetch, the settings, the roles and their deployments, a concurrency cap and a retry budget per role, and the small model behind titles and search plans, measured onto the usage line.",
+	"description": "What every call to a model deployment shares, keyless: the token, the one fetch, the settings, the roles and their deployments, a concurrency cap and a retry budget per role, and the small model behind titles and memory extraction, measured onto the usage line.",
 	"exports": {
 		".": "./src/index.ts",
 		"./testing": "./src/testing/index.ts"

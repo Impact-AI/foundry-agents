@@ -42,7 +42,7 @@ Each has a README with its contract, its settings and how it is tested.
 | [`metering`](../platform/metering/README.md) | The `limits` document, credit buckets, per-account allowances, the record of live-voice seconds used. |
 | [`prompt`](../platform/prompt/README.md) | The three-part system prompt, tunable guardrails, the persona's versions. |
 | [`llm`](../platform/llm/README.md) | Azure OpenAI model adapters on the managed identity, with concurrency caps, retries and usage lines. |
-| [`knowledge`](../platform/knowledge/README.md) | Retrieval over one AI Search index that Azure's indexer fills: the index and the pipeline's definitions, a library described in blob metadata, the Prompt Shields scan, the planned hybrid query, document access. |
+| [`knowledge`](../platform/knowledge/README.md) | Retrieval over one AI Search index that Azure's indexer fills: the index and the pipeline's definitions, a library described in blob metadata, the Prompt Shields scan, the hybrid query, document access. |
 | [`voice`](../platform/voice/README.md) | Live voice with a Foundry voice agent: the protocol client, and the relay that holds both sockets of a session — the browser's and the voice agent's — on the replica the browser reached, metered. |
 | [`agent`](../platform/agent/README.md) | The `AgentHost` interface and its implementation on Foundry Agent Service: agent versions, the tool loop, the memory store or the deployment's own by one setting, skills, web search, thread ownership, idempotent turns, erasure. |
 
