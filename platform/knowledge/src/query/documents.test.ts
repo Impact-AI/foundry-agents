@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { resetBlobService } from "@platform/storage";
 import { scopedEnv } from "@platform/test-support";
 import { resetSearchClients } from "../index/client";
+import { PersonTokenRefusedError } from "../index/permissions";
 import { loadLibrary } from "../library/load";
 import { ensurePipeline } from "../pipeline/ensure";
 import { resetShield } from "../shield/client";
 import { stagedSettings } from "../testing/fake-config";
+import { fakePersonToken } from "../testing/fake-search";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
 import type { SearchHit } from "../types";
 import { listDocuments, pagesOf, picturesOf, readDocument } from "./documents";
@@ -279,4 +281,29 @@ test("a listing says when the library holds more than it lists, and a tag holdin
 	const few = await listDocuments(null, { tags: ["a|b"] });
 	expect(few.documents).toHaveLength(0);
 	expect(few.truncated).toBe(false);
+});
+
+test("a token Search refuses fails the read by name, apart from a document that is absent", async () => {
+	await load({ "notes/plain.txt": "Plain words." });
+	const id = idOf("lib/notes/plain.txt");
+	restoreSettings();
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+	});
+	await ensurePipeline({ settleMs: 0 });
+	const said = spyOn(console, "error").mockImplementation(() => {});
+	try {
+		// A managed identity's token, which the service refuses in these words.
+		const read = readDocument(id, {
+			oid: "p-1",
+			groups: [],
+			searchToken: fakePersonToken("p-1", { idtyp: "app" }),
+		});
+		await expect(read).rejects.toBeInstanceOf(PersonTokenRefusedError);
+		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
+			"knowledge.person_token_refused",
+		);
+	} finally {
+		said.mockRestore();
+	}
 });

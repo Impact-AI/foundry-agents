@@ -13,5 +13,8 @@
 		"mermaid": "11.17.2",
 		"svg-pan-zoom": "3.6.2",
 		"vitepress": "1.6.4"
+	},
+	"overrides": {
+		"dompurify": "^3.5.0"
 	}
 }

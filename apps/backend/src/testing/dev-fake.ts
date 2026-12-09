@@ -338,8 +338,6 @@ const LOGO_KEY = `appearance/logo/${createHash("sha256").update(LOGO).digest("he
 const restoreConfig = fakeConfigStore({
 	appearance: { brand: { logo: LOGO_KEY } },
 	agent: { memory: { updateDelaySeconds: 0 } },
-	// The planner's small model is not scripted here; the plain search runs.
-	knowledge: { planner: { enabled: false } },
 	access: { enforceAccessControl: true },
 });
 resetAgentSettings();

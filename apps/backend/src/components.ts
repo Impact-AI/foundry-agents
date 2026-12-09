@@ -26,7 +26,11 @@ import {
 	VOICE_ENGINES,
 } from "@platform/agent";
 import { envFlag } from "@platform/config";
-import { type KnowledgeSettings, RETRIEVAL_ENGINES } from "@platform/knowledge";
+import {
+	type KnowledgeSettings,
+	RETRIEVAL_ENGINES,
+	RETRIEVAL_TOOLS,
+} from "@platform/knowledge";
 
 export interface Component {
 	/** The azd variable, also the container's environment variable. */
@@ -73,6 +77,13 @@ export const COMPONENTS: readonly Component[] = [
 		values: RETRIEVAL_ENGINES,
 		stored: (d) => d.knowledge.retrieval.engine,
 	},
+	{
+		variable: "RETRIEVAL_TOOL",
+		document: "knowledge",
+		field: "retrieval.tool",
+		values: RETRIEVAL_TOOLS,
+		stored: (d) => d.knowledge.retrieval.tool,
+	},
 ];
 
 /** A set of choices by variable name; a missing one is not chosen. */
@@ -82,6 +93,8 @@ export type Choices = Partial<Record<string, string>>;
 export interface Deployment {
 	/** `PRIVATE_NETWORKING`, as `HARDENED` resolves it. */
 	private: boolean;
+	/** `AGENT_TRACING`: the project is connected to Application Insights, and the Agent Service traces every turn. */
+	tracing: boolean;
 }
 
 export interface Rule {
@@ -106,6 +119,13 @@ export const RULES: readonly Rule[] = [
 		message:
 			"agent.memory.store_unreachable_private: memory.store is foundry on a private deployment (PRIVATE_NETWORKING), where the Foundry memory store extraction calls the account from public Microsoft addresses and is refused 403; Microsoft documents that VNet integration is not supported for memory stores. Set MEMORY_STORE=own (azd env set MEMORY_STORE own), and memory.store to own in the app/agent document if it exists.",
 	},
+	{
+		// Learn, structured inputs: an access token passed as one may be captured by logs or tracing; docs/security.md, "The Agent Service as the searcher".
+		code: "knowledge.retrieval.tool_traced",
+		refuses: (c, d) => d.tracing && c.RETRIEVAL_TOOL === "foundry",
+		message:
+			"knowledge.retrieval.tool_traced: retrieval.tool is foundry with the Agent Service tracing on (AGENT_TRACING), where each response of a typed turn carries the Azure AI Search token of the person asking as a structured input and the traces may hold it. Set AGENT_TRACING=false (azd env set AGENT_TRACING false), or RETRIEVAL_TOOL=own (azd env set RETRIEVAL_TOOL own) and retrieval.tool to own in the app/knowledge document if it exists.",
+	},
 ];
 
 /** The line for a variable whose value is not one of its component's. */
@@ -117,6 +137,7 @@ function unknownValueMessage(component: Component, value: string): string {
 export function deploymentFromEnv(): Deployment {
 	return {
 		private: envFlag("PRIVATE_NETWORKING"),
+		tracing: envFlag("AGENT_TRACING"),
 	};
 }
 

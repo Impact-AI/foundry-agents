@@ -9,15 +9,16 @@ const MAX_SEARCH_TEXT = 400;
  * whoever wrote them. Every string that reaches the simple query syntax
  * passes here, a question searched as typed included. The phrase quote is
  * kept, because it is the point; quotes survive only if they balance. A
- * hyphen is stripped only where it negates, leading a token.
+ * hyphen is stripped only where it negates, leading a token; the backslash
+ * goes before that is decided, so the hyphen it stood before leads its token
+ * and goes too.
  */
 export function lexicalText(raw: string): string {
 	let text = raw.replace(/[\r\n\t]+/g, " ").trim();
 	if ((text.match(/"/g) ?? []).length % 2 !== 0) text = text.replace(/"/g, "");
 	text = text
-		.replace(/[+|*?()]/g, " ")
+		.replace(/[+|*?()\\]/g, " ")
 		.replace(/(^|\s)-+/g, "$1")
-		.replace(/\\/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
 	if (text.length > MAX_SEARCH_TEXT) {

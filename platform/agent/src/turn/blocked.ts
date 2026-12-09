@@ -17,7 +17,7 @@ interface ServiceError {
 }
 
 /** The error object, from the client's thrown error or as a failed response carries it. */
-function serviceErrorOf(error: unknown): ServiceError | null {
+export function serviceErrorOf(error: unknown): ServiceError | null {
 	if (!error || typeof error !== "object") return null;
 	const nested = (error as { error?: unknown }).error;
 	return (

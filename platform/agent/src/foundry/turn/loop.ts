@@ -18,7 +18,7 @@ import type { DeveloperNoteItem, MessageItem } from "../../turn/items";
 import { namedSources, uniqueSources } from "../../turn/named-sources";
 import { runInTurnScope, type TurnScope } from "../../turn/scope";
 import { hasStatus, streamResponse } from "../client";
-import { PERSONALIZATION_INPUT } from "../definition";
+import { PERSONALIZATION_INPUT, SEARCH_TOKEN_INPUT } from "../definition";
 import {
 	type FunctionCall,
 	failureEvent,
@@ -90,6 +90,14 @@ export interface LoopContext {
 	controls: ReadonlySet<string>;
 	maxSteps: number;
 	signal?: AbortSignal;
+	/** The person's own Search token, when the turn's knowledge search is the service's tool: every response then carries it as a structured input, which the service puts on the tool's calls. */
+	searchToken?: string;
+	/** Azure AI Search asked directly whether it refuses that token (`ServiceKnowledgeBase.personTokenRefused`): asked once, when the service fails a response on its tool's call. */
+	personTokenRefused?: () => Promise<boolean>;
+	/** The documents a result of the service's own knowledge-base tool handed the model, when the turn has that tool. */
+	serviceSources?: (
+		output: string,
+	) => DocumentSource[] | Promise<DocumentSource[]>;
 	/** Whether the thread ended under the turn: asked before each further step, and a yes is the turn's end. */
 	ended?: () => Promise<boolean>;
 	/** The version went missing under the turn (a prune): the version to use instead. */
@@ -389,7 +397,10 @@ async function* stepEvents(
 		...ctx.shape.fields,
 		...(wordsOnly ? { tool_choice: "none" } : {}),
 		truncation: "auto",
-		structured_inputs: { [PERSONALIZATION_INPUT]: ctx.personalization },
+		structured_inputs: {
+			[PERSONALIZATION_INPUT]: ctx.personalization,
+			...(ctx.searchToken ? { [SEARCH_TOKEN_INPUT]: ctx.searchToken } : {}),
+		},
 	});
 	const ask = async function* (version: string) {
 		const sent = body(version);
@@ -416,6 +427,41 @@ async function* stepEvents(
 		if (!hasStatus(err, 404)) throw err;
 		ctx.agent.version = await ctx.reensure();
 		yield* ask(ctx.agent.version);
+	}
+}
+
+/**
+ * What one result of the service's own knowledge-base tool named, or
+ * nothing when it could not be read. A result that holds something and
+ * names no document is said: the documents are read from a shape the
+ * service does not document, and one that changed would otherwise show only
+ * as answers with nothing under them. The result is the library's text, so
+ * its length is logged and never the result.
+ */
+export async function serviceSourcesOf(
+	output: string,
+	read: (output: string) => DocumentSource[] | Promise<DocumentSource[]>,
+): Promise<DocumentSource[]> {
+	let named: DocumentSource[] = [];
+	try {
+		named = await read(output);
+	} catch {}
+	if (!named.length && !holdsNothing(output))
+		console.warn(
+			`[agent] a result of the service's knowledge-base tool (${output.length} characters) named no document: no source is shown for it, and the shape the service writes its results in may have changed`,
+		);
+	return named;
+}
+
+/** Whether a tool's result is one that found nothing: blank, or JSON that holds only empty lists. */
+function holdsNothing(output: string): boolean {
+	try {
+		const result: unknown = JSON.parse(output);
+		return result && typeof result === "object"
+			? Object.values(result).every((v) => Array.isArray(v) && !v.length)
+			: !result;
+	} catch {
+		return !output.trim();
 	}
 }
 
@@ -459,6 +505,7 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		signal: ctx.signal,
 	};
 	let input = ctx.input;
+	const tokenRefused = ctx.personTokenRefused;
 	// Set after a step that wrote nothing and called a control this client
 	// cannot run, or that hit the step limit wordless: the next step may not
 	// call anything, so the turn ends in words rather than in silence.
@@ -469,10 +516,12 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		const startedAt = performance.now();
 		firstContentAt = null;
 		// Never throws: a stream that breaks is a response that failed.
-		const response = await readResponse(
-			stepEvents(ctx, input, wordsOnly),
-			read,
-		);
+		const response = await readResponse(stepEvents(ctx, input, wordsOnly), {
+			...read,
+			searchAsPerson: !!ctx.searchToken,
+			personTokenRefused:
+				tokenRefused && (() => runInTurnScope(ctx.scope, tokenRefused)),
+		});
 		if (response.responseId) responseIds.push(response.responseId);
 		written.push(...response.items);
 		if (response.usage)
@@ -496,6 +545,14 @@ export async function runLoop(ctx: LoopContext): Promise<LoopResult> {
 		usage.inputTokens += response.usage?.inputTokens ?? 0;
 		usage.outputTokens += response.usage?.outputTokens ?? 0;
 		if (response.text) said.push(response.text);
+		const serviceSources = ctx.serviceSources;
+		if (serviceSources)
+			for (const output of response.toolOutputs)
+				sources.push(
+					...(await serviceSourcesOf(output, (result) =>
+						runInTurnScope(ctx.scope, () => serviceSources(result)),
+					)),
+				);
 		if (response.end.kind === "failed")
 			return {
 				kind: "failed",

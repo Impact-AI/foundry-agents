@@ -1,9 +1,10 @@
+import { withDeadline } from "@platform/config";
 import { type BlobEntry, blobProperties } from "@platform/storage";
 import { knowledgeSettings } from "../config/knowledge";
-import { searchClient } from "../index/client";
 import { FIELD } from "../index/definition";
 import { type ChunkDocument, chunkOrdinal } from "../index/documents";
 import { equals } from "../index/odata";
+import { throwExplained } from "../index/permissions";
 import { walkChunks } from "../index/reads";
 import { formatOf } from "../library/formats";
 import {
@@ -14,13 +15,14 @@ import {
 } from "../library/markdown";
 import { decodeMetadata } from "../library/metadata";
 import { readText } from "../library/text";
-import type { DocumentKind, SearchHit } from "../types";
+import type { DocumentAccess, DocumentKind, SearchHit } from "../types";
 import {
 	accessClauseFor,
 	type CallerAccess,
 	type RetrievalRefusal,
 	readableSettings,
 	readerAdmits,
+	readFor,
 	servedFilter,
 } from "./access";
 import { anyTag } from "./spec";
@@ -78,15 +80,6 @@ const DOCUMENT_ID = /^[0-9a-f]{32}$/;
  * response, a few megabytes of text, not a limit on what the library holds.
  */
 const MAX_PAGES = 1000;
-
-/** The readers clause for a read, or null for one that may read nothing. */
-async function readersFilter(
-	access: CallerAccess | null | undefined,
-): Promise<{ filter: string | null } | null> {
-	const clause = await accessClauseFor(access);
-	if (clause.kind === "refused") return null;
-	return { filter: clause.kind === "filter" ? clause.filter : null };
-}
 
 const and = (...clauses: (string | null)[]) =>
 	clauses.filter(Boolean).join(" and ");
@@ -221,7 +214,11 @@ export async function listDocuments(
 	>();
 	let read = 0;
 	let truncated = false;
-	for await (const doc of walkChunks(filter, [...CARD_FIELDS, FIELD.chunk])) {
+	for await (const doc of walkChunks(
+		filter,
+		[...CARD_FIELDS, FIELD.chunk],
+		readFor(clause),
+	)) {
 		// The chunk past a bound is what says the catalogue goes on.
 		if (
 			read >= LIST_MAX_CHUNKS ||
@@ -248,17 +245,44 @@ export async function readDocument(
 	access: CallerAccess | null | undefined,
 ): Promise<DocumentView | null> {
 	if (!DOCUMENT_ID.test(id)) return null;
-	const readers = await readersFilter(access);
-	if (!readers) return null;
-	const byId = and(equals(FIELD.documentId, id), readers.filter);
-	const found = await searchClient().search("*", {
-		filter: byId,
-		select: [...CARD_FIELDS],
-		top: 1,
-	});
+	// The readers alone, not the served filter: a person reads a document
+	// whole, flagged passages included.
+	const clause = await accessClauseFor(access);
+	if (clause.kind === "refused") return null;
+	const read = readFor(clause);
+	const byId = and(
+		equals(FIELD.documentId, id),
+		clause.kind === "open" ? null : clause.filter,
+	);
+	// The first request to carry the person's token, bounded and explained as
+	// a search's is: a token Search refuses fails the read by name.
+	const deadline = (await knowledgeSettings()).retrieval.deadlineMs;
+	const found = await withDeadline(
+		(abortSignal) =>
+			read.client.search("*", {
+				...read.options,
+				abortSignal,
+				filter: byId,
+				// Where Search trims, the readers it has just held this person to.
+				select:
+					clause.kind === "permissions"
+						? [...CARD_FIELDS, FIELD.oids, FIELD.groups]
+						: [...CARD_FIELDS],
+				top: 1,
+			}),
+		deadline,
+		() => new Error(`search did not answer within ${deadline}ms`),
+	).catch(throwExplained);
 	let card: DocumentCard | null = null;
+	let admittedBySearch: DocumentAccess | null = null;
 	for await (const hit of found.results) {
 		const doc = hit.document;
+		if (
+			clause.kind === "permissions" &&
+			Array.isArray(doc.oids) &&
+			Array.isArray(doc.groups)
+		)
+			admittedBySearch = { oids: doc.oids, groups: doc.groups };
 		card = {
 			id: doc.documentId,
 			path: doc.path,
@@ -283,12 +307,16 @@ export async function readDocument(
 		// says who may read it as it is now. A blob a load has described for
 		// this document decides: the text for those it admits, and for the
 		// rest the same null as a document they cannot read, even while the
-		// index still carries them. A file replaced since its last indexing
+		// index still carries them. Where Search trims, it has resolved this
+		// person's groups itself and admitted them to the readers the index
+		// holds; a blob that names those same readers admits them too,
+		// whatever groups their row holds, and one that names others is held
+		// to the row. A file replaced since its last indexing
 		// that no load has described yet is shown as the index holds it,
 		// below, which is what a search serves.
 		const described =
 			read.kind === "text"
-				? await describedFor(read.metadata, id, access)
+				? await describedFor(read.metadata, id, access, admittedBySearch)
 				: "undescribed";
 		if (described === "refused") return null;
 		if (read.kind === "text" && described === "admitted") {
@@ -309,7 +337,7 @@ export async function readDocument(
 	// A format only the indexer can read, or a text file too large to read
 	// whole here: the reader shows what the indexer cut, in order.
 	const chunks: Pick<ChunkDocument, "chunkId" | "chunk">[] = [];
-	for await (const chunk of walkChunks(byId, [FIELD.chunk])) {
+	for await (const chunk of walkChunks(byId, [FIELD.chunk], read)) {
 		chunks.push(chunk);
 		if (chunks.length >= MAX_PAGES) break;
 	}
@@ -330,20 +358,35 @@ export async function readDocument(
  * hand. A blob nobody has described since it was written, or described as
  * another document, says nothing (`undescribed`); one described as this
  * document admits the caller or refuses them, and unread settings admit
- * nobody.
+ * nobody. `admittedBySearch` is the readers Azure AI Search has just admitted
+ * this caller to, where it is the enforcer: a description that names exactly
+ * those readers admits them by its verdict, which knows groups the row may
+ * not.
  */
 async function describedFor(
 	metadata: Record<string, string>,
 	id: string,
 	access: CallerAccess | null | undefined,
+	admittedBySearch: DocumentAccess | null = null,
 ): Promise<"admitted" | "refused" | "undescribed"> {
 	const description = decodeMetadata(metadata);
 	if (!description || description.id !== id) return "undescribed";
 	const settings = await readableSettings();
-	return settings !== null &&
-		readerAdmits(description.readers, access, settings)
+	if (settings === null) return "refused";
+	if (admittedBySearch && sameReaders(description.readers, admittedBySearch))
+		return "admitted";
+	return readerAdmits(description.readers, access, settings)
 		? "admitted"
 		: "refused";
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) =>
+	a.length === b.length &&
+	[...a].sort().join("\n") === [...b].sort().join("\n");
+
+/** Two declarations name the same readers, in any order. */
+function sameReaders(a: DocumentAccess, b: DocumentAccess): boolean {
+	return sameList(a.oids, b.oids) && sameList(a.groups, b.groups);
 }
 
 /**

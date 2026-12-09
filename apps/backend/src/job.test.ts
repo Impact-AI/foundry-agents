@@ -19,9 +19,11 @@ import {
 	resetShield,
 } from "@platform/knowledge";
 import {
+	fakeSearchClient,
 	PIPELINE_ENV,
 	stagedSettings,
 	standInKnowledge,
+	trimmed,
 } from "@platform/knowledge/testing";
 import { configure } from "@platform/llm/testing";
 import { problemChannel } from "@platform/observability";
@@ -419,6 +421,92 @@ test("the agent step makes a version per engine in use, and with speech-to-speec
 	}
 });
 
+test("the agent step makes the toolbox and both agents' versions for the route retrieval.tool names: the service's tool in place of knowledgeSearch on foundry, the function back on own, and nothing twice", async () => {
+	const cosmos = await openTestCosmos(promptContainers);
+	const namespace = throwawayNamespace();
+	const documents: Record<string, unknown> = {
+		agent: { memory: { store: "own" }, voice: { engine: "cascade" } },
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+		knowledge: { retrieval: { tool: "foundry" } },
+	};
+	const restores = [
+		scopedEnv({
+			FOUNDRY_PROJECT_ENDPOINT: FAKE_FOUNDRY_ENDPOINT,
+			AGENT_KEY_PREFIX: namespace.prefix,
+			AZURE_SEARCH_ENDPOINT: "https://svc.search.windows.net",
+			AZURE_SEARCH_INDEX: undefined,
+			FOUNDRY_KNOWLEDGE_CONNECTION: "knowledge-base",
+		}),
+		configure({
+			AZURE_OPENAI_RESOURCE_NAME: "account",
+			AZURE_OPENAI_CHAT_DEPLOYMENT: "chat",
+			AZURE_OPENAI_SMALL_CHAT_DEPLOYMENT: "small",
+			AZURE_OPENAI_EMBEDDING_DEPLOYMENT: "embed",
+		}),
+		stagedSettings(documents),
+	];
+	resetAgentSettings();
+	// The index as the job's index step leaves it under Search's permissions: seen to trim.
+	resetSearchClients();
+	trimmed(fakeSearchClient());
+	const foundry = fakeFoundry();
+	restores.push(foundry.install());
+	const toolsOf = (agent: string, version: string) => {
+		const held = foundry.state.agents
+			.get(agent)
+			?.find((v) => v.version === version);
+		const { tools = [] } = (held?.definition ?? {}) as {
+			tools?: Record<string, unknown>[];
+		};
+		return tools.map((tool) => String(tool.name ?? tool.type));
+	};
+	const ROUTE =
+		"the knowledge base is the Agent Service's own tool on the typed agent";
+	try {
+		const handed = await STEPS.agent?.();
+		expect(handed).toContain("version 1 for web; voice 1 (cascade)");
+		expect(handed).toContain(ROUTE);
+		expect(toolsOf("assistant", "1")).toContain("mcp");
+		expect(toolsOf("assistant", "1")).not.toContain("knowledgeSearch");
+		// A live session's search stays the backend's function, whichever route a typed turn takes.
+		expect(toolsOf("assistant-voice", "1")).toContain("knowledgeSearch");
+		// Again: the same versions.
+		expect(await STEPS.agent?.()).toBe(handed);
+
+		// Switched back: versions that hold the backend's function, and no word of the service's tool.
+		documents.knowledge = { retrieval: { tool: "own" } };
+		resetKnowledgeSettings();
+		const own = await STEPS.agent?.();
+		expect(own).toContain("version 2 for web; voice 1 (cascade)");
+		expect(own).not.toContain(ROUTE);
+		expect(toolsOf("assistant", "2")).toContain("knowledgeSearch");
+		expect(toolsOf("assistant", "2")).not.toContain("mcp");
+
+		// Handed over again, with the search switched off under its key: neither the function nor the service's tool.
+		documents.knowledge = { retrieval: { tool: "foundry" } };
+		documents.tools = { enabled_tools: ["lookupRecord"] };
+		resetKnowledgeSettings();
+		const off = await STEPS.agent?.();
+		expect(off).toContain("version 3 for web; voice 2 (cascade)");
+		for (const [agent, version] of [
+			["assistant", "3"],
+			["assistant-voice", "2"],
+		] as const) {
+			const tools = toolsOf(agent, version);
+			expect(tools).toContain("lookupRecord");
+			for (const search of ["knowledgeSearch", "mcp"])
+				expect(tools, agent).not.toContain(search);
+		}
+	} finally {
+		for (const restore of restores.reverse()) restore();
+		resetAgentSettings();
+		resetSearchClients();
+		await cosmos.drop();
+		await sweepNamespace(namespace);
+		await closeRedis();
+	}
+});
+
 /** An App Configuration that answers from, and writes into, `stored`. */
 function memoryStore(initial: Record<string, unknown> = {}) {
 	const stored = new Map<string, string>(
@@ -461,6 +549,8 @@ async function settingsStep(
 	const restore = scopedEnv({
 		APP_CONFIG_KEY_PREFIX: undefined,
 		PRIVATE_NETWORKING: undefined,
+		AGENT_TRACING: undefined,
+		RETRIEVAL_TOOL: undefined,
 		MEMORY_STORE: undefined,
 		HISTORY_STORE: undefined,
 		VOICE_ENGINE: undefined,
@@ -582,6 +672,44 @@ test("a stored document edited to an incompatible component since the last deplo
 	expect(memory.error?.message).toBe(
 		rule("agent.memory.store_unreachable_private"),
 	);
+});
+
+test("the Agent Service's own search beside its tracing fails the settings step, chosen at the deploy or stored since, and the index step: the traces may hold the person's Search token", async () => {
+	const chosen = await settingsStep({
+		AGENT_TRACING: "true",
+		RETRIEVAL_TOOL: "foundry",
+	});
+	expect(chosen.error?.message).toBe(rule("knowledge.retrieval.tool_traced"));
+	expect(chosen.error?.message).toContain("AGENT_TRACING=false");
+	expect(chosen.store.size()).toBe(0);
+	const stored = await settingsStep(
+		{ AGENT_TRACING: "true" },
+		{ knowledge: { retrieval: { tool: "foundry" } } },
+	);
+	expect(stored.error?.message).toBe(rule("knowledge.retrieval.tool_traced"));
+	// Tracing with the backend's own search is no refusal.
+	const own = await settingsStep({ AGENT_TRACING: "true" });
+	expect(own.error).toBeUndefined();
+
+	// The index step reads the stored documents alone, and everything else the route needs is in place.
+	const restoreEnv = scopedEnv({
+		APP_CONFIG_ENDPOINT: undefined,
+		AUTH_MODE: "entra",
+		FOUNDRY_KNOWLEDGE_CONNECTION: "knowledge-base",
+		AGENT_TRACING: "true",
+	});
+	const restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+		knowledge: { retrieval: { tool: "foundry" } },
+	});
+	try {
+		await expect(STEPS.index?.()).rejects.toThrow(
+			"retrieval.tool is foundry and AGENT_TRACING is on",
+		);
+	} finally {
+		restoreSettings();
+		restoreEnv();
+	}
 });
 
 test("an index the index step must make again is refilled and scanned in that step, so a deploy that loads no library leaves no empty index", async () => {

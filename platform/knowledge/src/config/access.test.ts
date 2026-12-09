@@ -10,6 +10,7 @@ import {
 	defaultDocumentAccess,
 	parseAccessSettings,
 	resetAccessSettings,
+	searchTrims,
 	settledAccessSettings,
 } from "./access";
 
@@ -25,7 +26,29 @@ test("enforcement is off and global access on until an operator says otherwise",
 	expect(DEFAULT_ACCESS_SETTINGS).toEqual({
 		enforceAccessControl: false,
 		globalDocumentAccess: true,
+		enforcedBy: "readersClause",
 	});
+});
+
+test("a deploy that hands the agents' search to the Agent Service starts with Azure AI Search as the enforcer, hardened or not; any other value of the variable changes nothing", () => {
+	for (const hardened of [undefined, "true"]) {
+		const chosen = scopedEnv({ RETRIEVAL_TOOL: "foundry", HARDENED: hardened });
+		try {
+			expect(defaultAccessSettings()).toEqual({
+				enforceAccessControl: true,
+				globalDocumentAccess: true,
+				enforcedBy: "searchPermissions",
+			});
+		} finally {
+			chosen();
+		}
+	}
+	const own = scopedEnv({ RETRIEVAL_TOOL: "own", HARDENED: undefined });
+	try {
+		expect(defaultAccessSettings()).toEqual(DEFAULT_ACCESS_SETTINGS);
+	} finally {
+		own();
+	}
 });
 
 test("a hardened deployment enforces readers by default, with undeclared documents still everybody's; a stored document still decides", async () => {
@@ -34,6 +57,7 @@ test("a hardened deployment enforces readers by default, with undeclared documen
 		expect(defaultAccessSettings()).toEqual({
 			enforceAccessControl: true,
 			globalDocumentAccess: true,
+			enforcedBy: "readersClause",
 		});
 		resetAccessSettings();
 		// No store: the deployment's default.
@@ -43,6 +67,7 @@ test("a hardened deployment enforces readers by default, with undeclared documen
 		expect(await accessSettings()).toEqual({
 			enforceAccessControl: true,
 			globalDocumentAccess: false,
+			enforcedBy: "readersClause",
 		});
 		restore();
 		restore = stagedAccessSettings({ enforceAccessControl: false });
@@ -63,22 +88,35 @@ test("a hardened deployment enforces readers by default, with undeclared documen
 test("a stored switch is taken only as a boolean; anything else closes it, and an absent one keeps the default", () => {
 	expect(
 		parseAccessSettings(
-			{ enforceAccessControl: true, globalDocumentAccess: false },
+			{
+				enforceAccessControl: true,
+				globalDocumentAccess: false,
+				enforcedBy: "readersClause",
+			},
 			DEFAULT_ACCESS_SETTINGS,
 		),
-	).toEqual({ enforceAccessControl: true, globalDocumentAccess: false });
+	).toEqual({
+		enforceAccessControl: true,
+		globalDocumentAccess: false,
+		enforcedBy: "readersClause",
+	});
 	expect(
 		parseAccessSettings(
 			{ enforceAccessControl: "true", globalDocumentAccess: 1, extra: true },
 			DEFAULT_ACCESS_SETTINGS,
 		),
-	).toEqual({ enforceAccessControl: true, globalDocumentAccess: false });
+	).toEqual({
+		enforceAccessControl: true,
+		globalDocumentAccess: false,
+		enforcedBy: "readersClause",
+	});
 	expect(parseAccessSettings({}, DEFAULT_ACCESS_SETTINGS)).toEqual(
 		DEFAULT_ACCESS_SETTINGS,
 	);
 	expect(parseAccessSettings("oops", DEFAULT_ACCESS_SETTINGS)).toEqual({
 		enforceAccessControl: true,
 		globalDocumentAccess: false,
+		enforcedBy: "readersClause",
 	});
 });
 
@@ -101,6 +139,7 @@ test("a store that is configured and has never answered is an error, not the def
 	expect(await accessSettings()).toEqual({
 		enforceAccessControl: true,
 		globalDocumentAccess: true,
+		enforcedBy: "readersClause",
 	});
 });
 
@@ -110,6 +149,7 @@ test("the key reads the stored document through the memo, and the default with n
 	expect(await accessSettings()).toEqual({
 		enforceAccessControl: true,
 		globalDocumentAccess: true,
+		enforcedBy: "readersClause",
 	});
 });
 
@@ -122,6 +162,7 @@ test("an undescribed document is everybody's while global access is on, and nobo
 		defaultDocumentAccess({
 			enforceAccessControl: true,
 			globalDocumentAccess: false,
+			enforcedBy: "readersClause",
 		}),
 	).toEqual({ oids: [], groups: [] });
 });
@@ -131,6 +172,7 @@ test("a document stored as null closes both switches, where an absent one keeps 
 	expect(await accessSettings()).toEqual({
 		enforceAccessControl: true,
 		globalDocumentAccess: false,
+		enforcedBy: "readersClause",
 	});
 	restore();
 	restore = stagedSettings({});
@@ -154,6 +196,7 @@ test("a job's read asks a store that has not answered again, and gives up only a
 		expect(await settledAccessSettings([1, 1, 1])).toEqual({
 			enforceAccessControl: true,
 			globalDocumentAccess: true,
+			enforcedBy: "readersClause",
 		});
 		expect(asked).toBe(3);
 		failures = 100;
@@ -198,6 +241,7 @@ test("an answer an invalidation overtook is the caller's alone: a read that then
 		expect(await first).toEqual({
 			enforceAccessControl: true,
 			globalDocumentAccess: true,
+			enforcedBy: "readersClause",
 		});
 		// and left nothing held: the next read fails, and is a refusal.
 		await new Promise((r) => setTimeout(r, 250));
@@ -207,4 +251,35 @@ test("an answer an invalidation overtook is the caller's alone: a read that then
 	} finally {
 		warned.mockRestore();
 	}
+});
+
+test("who enforces is the readers clause unless the document names Search's permissions; a name it does not know is the clause, never Search", () => {
+	const parse = (stored: unknown) =>
+		parseAccessSettings(stored, DEFAULT_ACCESS_SETTINGS).enforcedBy;
+	expect(DEFAULT_ACCESS_SETTINGS.enforcedBy).toBe("readersClause");
+	expect(parse({})).toBe("readersClause");
+	expect(parse({ enforcedBy: "searchPermissions" })).toBe("searchPermissions");
+	expect(parse({ enforcedBy: "readersClause" })).toBe("readersClause");
+	for (const unknown of ["SearchPermissions", "search", "", 1, true, null, []])
+		expect(parse({ enforcedBy: unknown })).toBe("readersClause");
+	// A document that is no object closes the switches and keeps the clause.
+	expect(parse("searchPermissions")).toBe("readersClause");
+	// An absent field keeps what the deployment's defaults say.
+	expect(
+		parseAccessSettings(
+			{},
+			{ ...DEFAULT_ACCESS_SETTINGS, enforcedBy: "searchPermissions" },
+		).enforcedBy,
+	).toBe("searchPermissions");
+});
+
+test("Search trims only while enforcement is on and its permissions are the enforcer", () => {
+	const on = { enforceAccessControl: true, enforcedBy: "searchPermissions" };
+	expect(searchTrims(on as never)).toBe(true);
+	expect(searchTrims({ ...on, enforceAccessControl: false } as never)).toBe(
+		false,
+	);
+	expect(
+		searchTrims({ enforceAccessControl: true, enforcedBy: "readersClause" }),
+	).toBe(false);
 });

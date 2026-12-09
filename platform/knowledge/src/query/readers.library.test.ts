@@ -7,8 +7,9 @@ import { documentIdOf } from "../library/metadata";
 import { ensurePipeline } from "../pipeline/ensure";
 import { resetShield } from "../shield/client";
 import { stagedSettings } from "../testing/fake-config";
+import { fakePersonToken } from "../testing/fake-search";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
-import { readablePicture, readDocument } from "./documents";
+import { listDocuments, readablePicture, readDocument } from "./documents";
 import { retrieve } from "./retrieve";
 
 /**
@@ -45,8 +46,6 @@ beforeEach(async () => {
 	});
 	restoreSettings = stagedSettings({
 		access: { enforceAccessControl: true },
-		// The planner's model is not the subject; the filter it rides beside is.
-		knowledge: { planner: { enabled: false } },
 	});
 	k = standInKnowledge();
 	await ensurePipeline();
@@ -199,9 +198,7 @@ describe("a hardened deployment with nothing stored enforces the readers", () =>
 	test("with no access document, HARDENED holds Bob to the readers: the pay review is not found, not read and its picture not served, while the open handbook still is", async () => {
 		restoreSettings();
 		const hardened = scopedEnv({ HARDENED: "true" });
-		restoreSettings = stagedSettings({
-			knowledge: { planner: { enabled: false } },
-		});
+		restoreSettings = stagedSettings({});
 		try {
 			expect(await titles(BOB)).toEqual([
 				"Field rollout",
@@ -246,7 +243,6 @@ describe("under enforcement, a document that declares no readers follows globalD
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, globalDocumentAccess: false },
-			knowledge: { planner: { enabled: false } },
 		});
 		expect(await memo(BOB)).toBe(false);
 		expect(await memo(ANN)).toBe(false);
@@ -257,10 +253,113 @@ describe("under enforcement, a document that declares no readers follows globalD
 		restoreSettings();
 		restoreSettings = stagedSettings({
 			access: { enforceAccessControl: true, globalDocumentAccess: false },
-			knowledge: { planner: { enabled: false } },
 		});
 		await loadPlain();
 		expect(await memo(ANN)).toBe(false);
 		expect(await memo(BOB)).toBe(false);
+	});
+});
+
+describe("the same library with Azure AI Search's permissions as the enforcer", () => {
+	const as = (who: typeof ANN) => ({
+		...who,
+		searchToken: fakePersonToken(who.oid),
+	});
+
+	beforeEach(async () => {
+		restoreSettings();
+		restoreSettings = stagedSettings({
+			access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+		});
+		// The job's index step, run after the setting changed: the readers the
+		// indexer already wrote become what Search trims by, in place.
+		expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({
+			rebuilt: false,
+			permissions: "enabled",
+		});
+		// The service resolves a person's groups itself.
+		k.index.memberships.set(ANN.oid, ANN.groups);
+		k.index.memberships.set(BOB.oid, BOB.groups);
+	});
+
+	test("each person finds their own group's document and the open one, with no readers clause on any query", async () => {
+		expect(await titles(as(ANN))).toEqual([
+			"Onboarding handbook",
+			"Onboarding pay review",
+		]);
+		expect(await titles(as(BOB))).toEqual([
+			"Field rollout",
+			"Onboarding handbook",
+		]);
+		for (const search of k.index.searches.filter((s) => s.text !== "*")) {
+			expect(String(search.options.filter)).not.toContain("g-people");
+			expect(String(search.options.filter)).not.toContain(ANN.oid);
+			expect(search.options.requestOptions).toBeDefined();
+		}
+	});
+
+	test("the groups are Search's to find: a person whose row holds none still reads by them, and one Search finds in none reads only what is open", async () => {
+		expect(await titles({ ...as(ANN), groups: [] })).toEqual([
+			"Onboarding handbook",
+			"Onboarding pay review",
+		]);
+		k.index.memberships.delete(ANN.oid);
+		expect(await titles(as(ANN))).toEqual(["Onboarding handbook"]);
+	});
+
+	test("a person with no token gets nothing and the reason, never the open documents as if they were all there is", async () => {
+		const said = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const result = await retrieve("onboarding", { access: ANN, topK: 10 });
+			expect(result.hits).toEqual([]);
+			expect(result.refused).toBe("caller_token_missing");
+			expect(await listDocuments(ANN)).toEqual({
+				documents: [],
+				truncated: false,
+				refused: "caller_token_missing",
+			});
+		} finally {
+			said.mockRestore();
+		}
+	});
+
+	test("the catalogue and the reader are trimmed the same way", async () => {
+		const listed = async (who: typeof ANN) =>
+			(await listDocuments(as(who))).documents.map((d) => d.title).sort();
+		expect(await listed(ANN)).toEqual([
+			"Onboarding handbook",
+			"Onboarding pay review",
+		]);
+		expect(await listed(BOB)).not.toContain("Onboarding pay review");
+		const id = [...k.index.documents.values()].find(
+			(d) => d.title === "Onboarding pay review",
+		)?.documentId as string;
+		expect((await readDocument(id, as(ANN)))?.title).toBe(
+			"Onboarding pay review",
+		);
+		expect(await readDocument(id, as(BOB))).toBeNull();
+	});
+
+	test("the reader shows a file's own text to a person Search admits by a group their row does not hold, and holds a file restricted since to the row", async () => {
+		const id = documentIdOf("people/pay-review.md");
+		const ann = { ...as(ANN), groups: [] };
+		expect((await listDocuments(ann)).documents.map((d) => d.id)).toContain(id);
+		expect((await readDocument(id, ann))?.sections).toEqual([
+			expect.objectContaining({ heading: "Offers" }),
+		]);
+		// The blob described for other readers than the index holds: Search's
+		// verdict is not on them, so the row decides, and it holds no group.
+		const access = JSON.parse(
+			new TextDecoder().decode(
+				k.store.objects.get("people/access.json")?.bytes,
+			),
+		) as Record<string, unknown>;
+		k.store.put(
+			"people/access.json",
+			JSON.stringify({ ...access, "pay-review.md": { groups: ["g-board"] } }),
+		);
+		k.indexer.failing.set("people/pay-review.md", "could not be read");
+		await loadLibrary("people", { pollMs: 0 });
+		expect(await readDocument(id, ann)).toBeNull();
 	});
 });

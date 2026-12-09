@@ -11,6 +11,8 @@ param insightsName string
 param agentTracing bool
 @description('Who may use the project: create agent versions, conversations and responses. Scoped to the project, never the account.')
 param projectUsers RoleAssignment[]
+@description('The knowledge base the agents ask as the Agent Service\'s own tool, by its name on the search service; empty: the backend runs the search, and no connection is made for it.')
+param knowledgeBase string
 
 // The Foundry project the agent lives in, and its connections: the three the
 // Agent Service's standard setup keeps its state in (threads in Cosmos DB,
@@ -105,6 +107,27 @@ resource insightsConnection 'Microsoft.CognitiveServices/accounts/projects/conne
   }
 }
 
+// The knowledge base as an MCP server the Agent Service calls itself
+// (`retrieval.tool: "foundry"`): the base's endpoint on the version
+// `KNOWLEDGE_BASE_MCP_API_VERSION` names (platform/knowledge), reached as the
+// project's identity for Azure AI Search's audience. Who the search is for
+// is not the connection's to say: the service names the person who called
+// it, and Search trims to them. `RemoteTool` and this authentication type
+// are in preview, and the resource type's published schema lists neither.
+resource knowledgeConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-12-01' = if (!empty(knowledgeBase)) {
+  parent: project
+  name: 'knowledge-base'
+  dependsOn: [searchConnection, insightsConnection]
+  properties: {
+    category: 'RemoteTool'
+    target: 'https://${search.name}.search.windows.net/knowledgebases/${knowledgeBase}/mcp?api-version=2026-10-01'
+    authType: 'ProjectManagedIdentity'
+    isSharedToAll: true
+    audience: 'https://search.azure.com/'
+    metadata: { ApiType: 'Azure' }
+  }
+}
+
 resource projectRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for user in projectUsers: {
     scope: project
@@ -126,6 +149,7 @@ output name string = project.name
 output principalId string = project.identity.principalId
 output workspaceId string = '${substring(internalId, 0, 8)}-${substring(internalId, 8, 4)}-${substring(internalId, 12, 4)}-${substring(internalId, 16, 4)}-${substring(internalId, 20, 12)}'
 output endpoint string = 'https://${accountName}.services.ai.azure.com/api/projects/${project.name}'
+output knowledgeConnection string = empty(knowledgeBase) ? '' : knowledgeConnection.name
 output connections object = {
   threads: cosmosConnection.name
   files: storageConnection.name

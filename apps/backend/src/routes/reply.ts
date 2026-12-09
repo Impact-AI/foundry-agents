@@ -13,6 +13,16 @@ export function refuse(
 	return c.json({ code, ...facets }, status, NO_STORE);
 }
 
+/**
+ * The person's sign-in for the library is not one Azure AI Search will
+ * answer: their Search token was refused by the service, has run out, or
+ * never came. The code the chat ends such a turn with, so the person is told
+ * to sign out and in again; the one place this answer is built.
+ */
+export function searchRefused(c: Context): Response {
+	return refuse(c, 403, "search_refused");
+}
+
 /** The body as a JSON object, or null when it is not one. */
 export async function readObject(
 	c: Context,

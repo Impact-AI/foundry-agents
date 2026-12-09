@@ -3,10 +3,11 @@ import {
 	type CallerAccess,
 	chunkOrdinal,
 	type DocumentCard,
-	fallbackPlan,
 	type KnowledgeBaseEffort,
 	knowledgeBaseSearch,
+	knowledgeSettings,
 	listDocuments,
+	PersonTokenRefusedError,
 	picturesOf,
 	type RetrievalRefusal,
 	readDocument as readLibraryDocument,
@@ -134,9 +135,9 @@ function libraryDocument(card: DocumentCard): LibraryDocument {
  * A search as the caller: who is asking rides to the readers clause, so
  * under enforcement a person reads what their groups may and nothing else,
  * and a turn nobody verified gets no passages and a refusal, never the open
- * corpus. Tags are a constraint the caller set by hand, so they ride as the
- * plan rather than through the planner. The library's cards ask for one
- * passage a document, so a long one does not crowd the others off.
+ * corpus. Tags are a constraint the caller set, so they ride as the search's
+ * filter. The library's cards ask for one passage a document, so a long one
+ * does not crowd the others off.
  */
 export async function searchLibrary(
 	query: string,
@@ -147,15 +148,16 @@ export async function searchLibrary(
 		maxPerDocument?: number;
 		/**
 		 * `knowledgeBase`: the knowledge base chooses the chunks
-		 * (`knowledgeBaseSearch`), with no query planner of the backend's, since the
-		 * base plans its own; the readers clause and the served filter still
-		 * apply to what it chose. The hybrid query otherwise.
+		 * (`knowledgeBaseSearch`); the readers clause and the served filter
+		 * still apply to what it chose. The hybrid query otherwise.
 		 */
 		engine?: "hybrid" | "knowledgeBase";
 		/** The effort a `knowledgeBase` search is asked at. */
 		effort?: KnowledgeBaseEffort;
 		/** The bound on one search request; absent: the process's search deadline. */
 		deadlineMs?: number;
+		/** When the caller's whole request ends, where it makes several searches under one budget (`retrieve`). */
+		endsAt?: number;
 	} = {},
 ): Promise<LibrarySearch> {
 	const tags = options.tags?.filter((t) => t.trim()) ?? [];
@@ -164,14 +166,9 @@ export async function searchLibrary(
 		topK: options.topK ?? MAX_PASSAGES,
 		maxPerDocument: options.maxPerDocument,
 		deadlineMs: options.deadlineMs,
+		endsAt: options.endsAt,
 		access,
-		plan:
-			tags.length || onBase
-				? {
-						...fallbackPlan(query, "unfiltered"),
-						...(tags.length ? { spec: { tags } } : {}),
-					}
-				: undefined,
+		...(tags.length ? { spec: { tags } } : {}),
 		...(onBase
 			? {
 					search: (opts: SearchOptions) =>
@@ -201,6 +198,104 @@ export async function searchLibrary(
 		),
 		unmatchedTerms: result.unmatchedTerms,
 		refused: result.refused,
+	};
+}
+
+/**
+ * The most single-word searches one empty library search is followed by: a
+ * bound on what one request spends, each an embedding and a reranked query.
+ *
+ * ponytail: the first words of the query, function words among them; the
+ * words past the bound are not searched.
+ */
+const MAX_TERM_SEARCHES = 8;
+/** A word shorter than this is not searched alone: "of", "km", an initial. */
+const MIN_TERM_LENGTH = 3;
+
+/**
+ * The query's distinct words, in its order, as the searches an empty answer
+ * is followed by. A combining mark is part of its word, composed where it
+ * can be: a script written with marks has words, and a lowercased dotted
+ * capital I is an i and a mark.
+ */
+function termsOf(query: string): string[] {
+	const words = query
+		.normalize("NFC")
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}\p{M}]+/u)
+		.filter((word) => word.length >= MIN_TERM_LENGTH);
+	return [...new Set(words)].slice(0, MAX_TERM_SEARCHES);
+}
+
+/**
+ * The library's cards for a query: one passage a document, so a card is a
+ * document. A query that names several unrelated subjects scores every
+ * document below the reranker's floor, each being about one of them, and
+ * the cards would say the library holds nothing it does hold. So a query of
+ * more than one word that finds nothing is asked again a word at a time,
+ * and the cards are the documents those searches found: in the order of the
+ * words, then each search's own, a document once. Every one is this same
+ * search as this same caller under these same tags, so the cards are what
+ * the person would have found asking for each word themselves, and nothing
+ * else. A search that found a document is returned as it is; a refused one
+ * is not asked again.
+ *
+ * The whole request has one budget of time, twice `retrieval.deadlineMs`
+ * from its start: the first search has all of it, a request under tags
+ * being at most two queries of one deadline each (`retrieve`), and the
+ * words, asked together, have what it left. A word's query is bound by what
+ * is left when it is sent, and one with nothing left is not sent; either is
+ * a word's search that failed, below. So a slow service costs a request two
+ * deadlines at most, not one for every query in a row.
+ *
+ * The follow-up is bounded as the first search is. A word's search under
+ * tags is asked again without them when it finds nothing (`retrieve`), so
+ * under tags half as many words are asked and the queries stay within the
+ * bound; and the cards are at most the first search's own most. A word's
+ * search that fails is left out and said on stderr, since the first search
+ * answered and the cards are no worse for a word not asked. Two answers are
+ * not a miss and are never returned as one: a word's search refused for the
+ * caller is the whole answer, no cards and the reason, and a person's token
+ * Search refused is thrown as it came.
+ */
+export async function searchLibraryCards(
+	query: string,
+	access: CallerAccess | null,
+	options: { tags?: readonly string[] } = {},
+): Promise<Pick<LibrarySearch, "documents" | "refused">> {
+	const endsAt =
+		Date.now() + 2 * (await knowledgeSettings()).retrieval.deadlineMs;
+	const search = (text: string) =>
+		searchLibrary(text, access, {
+			tags: options.tags,
+			maxPerDocument: 1,
+			endsAt,
+		});
+	const whole = await search(query);
+	const tagged = options.tags?.some((t) => t.trim()) ?? false;
+	const terms = termsOf(query).slice(
+		0,
+		tagged ? MAX_TERM_SEARCHES / 2 : MAX_TERM_SEARCHES,
+	);
+	if (whole.refused || whole.documents.length || terms.length < 2) return whole;
+	const documents = new Map<string, LibraryDocument>();
+	for (const found of await Promise.allSettled(terms.map(search))) {
+		if (found.status === "rejected") {
+			const err: unknown = found.reason;
+			if (err instanceof PersonTokenRefusedError) throw err;
+			console.error(
+				`[backend] a library search for one word of a query failed and was left out: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
+			);
+			continue;
+		}
+		if (found.value.refused)
+			return { documents: [], refused: found.value.refused };
+		for (const card of found.value.documents)
+			if (!documents.has(card.id)) documents.set(card.id, card);
+	}
+	return {
+		documents: [...documents.values()].slice(0, MAX_PASSAGES),
+		refused: null,
 	};
 }
 

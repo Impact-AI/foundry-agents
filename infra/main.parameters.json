@@ -24,6 +24,7 @@
 		"memoryStore": { "value": "${MEMORY_STORE=}" },
 		"historyStore": { "value": "${HISTORY_STORE=}" },
 		"retrievalEngine": { "value": "${RETRIEVAL_ENGINE=}" },
+		"retrievalTool": { "value": "${RETRIEVAL_TOOL=}" },
 		"voiceEngine": { "value": "${VOICE_ENGINE=}" },
 		"recordsApiUrl": { "value": "${RECORDS_API_URL=}" },
 		"recordsApiScope": { "value": "${RECORDS_API_SCOPE=}" },
@@ -45,6 +46,9 @@
 		"entraClientSecret": { "value": "${AUTH_MICROSOFT_ENTRA_ID_SECRET=}" },
 		"authMode": { "value": "${AUTH_MODE=local}" },
 		"authRequireRole": { "value": "${AUTH_REQUIRE_ROLE=false}" },
+		"authSearchPermissions": {
+			"value": "${AUTH_SEARCH_PERMISSIONS=false}"
+		},
 		"realtimeCapacity": { "value": "${REALTIME_CAPACITY=1}" },
 		"realtimeAlternateCapacity": {
 			"value": "${REALTIME_ALTERNATE_CAPACITY=1}"

@@ -7,12 +7,15 @@
  * it to them after the project's identity has its roles on the three stores,
  * and the narrower roles follow them. Hardened injects the agent into a
  * subnet of its own, which creates the account's capability host; the demo
- * makes that host itself. People who sign in hold no Azure role, and no key
- * leaves the resource that issued it.
+ * makes that host itself. People who sign in hold no Azure role unless the
+ * deployment names a group for the project, and no key leaves the resource
+ * that issued it. With `retrievalTool` at `foundry` the project also holds
+ * the knowledge base's MCP endpoint as a connection.
  */
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { KNOWLEDGE_BASE_MCP_API_VERSION } from "../platform/knowledge/src/knowledge-base/definition";
 import {
 	allResources,
 	compiledMain,
@@ -46,6 +49,7 @@ const ROLES: Record<string, string> = {
 	"b7e6dc6d-f1e8-4753-8033-0f276bb0955b": "Storage Blob Data Owner",
 	"2a2b9908-6ea1-4ae2-8e65-a410df84e7d1": "Storage Blob Data Reader",
 	"8ebe5a00-799e-43f5-93ac-243d3dce84a7": "Search Index Data Contributor",
+	"1407120a-92aa-4202-b7e9-c0e197c71c8f": "Search Index Data Reader",
 	"7ca78c08-252a-4471-8644-bb5ff32d4ba0": "Search Service Contributor",
 	"00000000-0000-0000-0000-000000000001": "Cosmos DB Built-in Data Reader",
 	"00000000-0000-0000-0000-000000000002": "Cosmos DB Built-in Data Contributor",
@@ -190,7 +194,11 @@ it("the guardrail is DefaultV2 with indirect attacks blocked, and keeps every de
 			blocking: boolean;
 			severityThreshold?: string;
 		}[];
-	}>(ofType(deployment(), RAI)[0]);
+	}>(
+		ofType(deployment(), RAI).find((p) =>
+			String(p.name).endsWith("/default-indirect"),
+		),
+	);
 	expect(policy.basePolicyName).toBe("Microsoft.DefaultV2");
 	const filter = (name: string, source: string) =>
 		policy.contentFilters.find((f) => f.name === name && f.source === source);
@@ -460,6 +468,13 @@ it("each identity holds the design's roles for the new resources", () => {
 	expect(rolesOf(d, "search")).toEqual(
 		["Cognitive Services User", "Storage Blob Data Reader"].sort(),
 	);
+	// The knowledge base's tool runs as the project: the reader's role, which Search refuses an elevated read.
+	const searching = rolesOf(
+		deployment({ retrievalTool: "foundry" }),
+		"project",
+	);
+	expect(searching).toContain("Search Index Data Reader");
+	expect(searching).not.toContain("Search Index Data Contributor");
 	const onProject = (who: string) =>
 		assignments(d)
 			.filter((a) => a.holder === who && a.role === "Foundry User")
@@ -508,11 +523,46 @@ it("the project's endpoint is an output for the steps that follow, and nothing n
 	);
 });
 
-it("no project connection reaches a knowledge base: the backend asks the base itself, with or without the planning model", () => {
-	for (const overrides of [{}, { knowledgeBase: true }])
+it("no project connection reaches a knowledge base while the backend asks the base itself, with or without the planning model", () => {
+	for (const overrides of [
+		{},
+		{ knowledgeBase: true },
+		{ retrievalTool: "own" },
+	])
 		expect(
 			ofType(deployment(overrides), CONNECTION)
 				.map((c) => props<{ category: string }>(c).category)
 				.filter((category) => category === "RemoteTool"),
 		).toEqual([]);
+});
+
+it("with retrievalTool foundry the project gains the knowledge base's MCP endpoint as a connection, on the project's identity for Search's audience, last in the chain; the apps are told", () => {
+	const d = deployment({ retrievalTool: "foundry", agentTracing: true });
+	const foundry = nested(d, "foundry");
+	const made = foundry.resources.filter(
+		(r) =>
+			r.type === CONNECTION &&
+			props<{ category: string }>(r).category === "RemoteTool",
+	);
+	expect(made).toHaveLength(1);
+	expect(String(made[0]?.name)).toEndWith("/knowledge-base");
+	const p = props<Record<string, unknown>>(made[0]);
+	expect(p).toMatchObject({
+		authType: "ProjectManagedIdentity",
+		audience: "https://search.azure.com/",
+		isSharedToAll: true,
+	});
+	// The address the agents' tool names (`knowledgeBaseMcpUrl`): the index's base, on the same version.
+	expect(String(p.target)).toEndWith(
+		`.search.windows.net/knowledgebases/chunks-kb/mcp?api-version=${KNOWLEDGE_BASE_MCP_API_VERSION}`,
+	);
+	expect(p).not.toHaveProperty("credentials");
+	expect(made[0]?.dependsOn).toEqual(
+		expect.arrayContaining(["searchConnection", "insightsConnection"]),
+	);
+	expect(foundry.outputs.knowledgeConnection).toBe("knowledge-base");
+	expect(nested(deployment(), "foundry").outputs.knowledgeConnection).toBe("");
+	const envOf = (symbol: string, name: string) =>
+		JSON.stringify(nested(d, symbol)).includes(`"name":"${name}"`);
+	expect(envOf("backendApp", "FOUNDRY_KNOWLEDGE_CONNECTION")).toBe(true);
 });

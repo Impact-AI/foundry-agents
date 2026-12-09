@@ -133,6 +133,7 @@ test("the seeded access document enforces readers on a hardened deployment, and 
 		expect(seeded).toEqual({
 			enforceAccessControl: true,
 			globalDocumentAccess: true,
+			enforcedBy: "readersClause",
 		});
 		expect(seeded).toEqual(HARDENED_ACCESS_SETTINGS);
 		expect(parseAccessSettings(seeded, defaultAccessSettings())).toEqual(
@@ -147,6 +148,7 @@ test("the seeded access document enforces readers on a hardened deployment, and 
 			expect(configDocuments().access).toEqual({
 				enforceAccessControl: false,
 				globalDocumentAccess: true,
+				enforcedBy: "readersClause",
 			});
 			expect(configDocuments().access).toEqual(DEFAULT_ACCESS_SETTINGS);
 		} finally {
@@ -194,6 +196,7 @@ test("a hardened deploy seeds enforcement where no access document is stored, an
 		expect(JSON.parse(fresh.get("app/access") ?? "null")).toEqual({
 			enforceAccessControl: true,
 			globalDocumentAccess: true,
+			enforcedBy: "readersClause",
 		});
 		resetAccessSettings();
 		expect((await accessSettings()).enforceAccessControl).toBe(true);

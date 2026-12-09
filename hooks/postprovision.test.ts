@@ -27,6 +27,8 @@ function run(
 		refuse?: string;
 		/** The category of the project's `insights` connection, or false for none. */
 		insights?: string | false;
+		/** The ids of the project identity's Search Index Data Contributor assignments on the search service. */
+		contributor?: string[];
 	} = {},
 ) {
 	// Each pending request as the listing answers it: its id, then the message it was filed with.
@@ -35,6 +37,7 @@ function run(
 			`${ENVIRONMENT_ID}/privateEndpointConnections/pec-1\tfrontend`,
 		]
 	).join("\\n");
+	const contributor = (options.contributor ?? []).join("\\n");
 	const bin = mkdtempSync(join(tmpdir(), "postprovision-"));
 	const calls = join(bin, "calls");
 	writeFileSync(calls, "");
@@ -48,6 +51,8 @@ ${options.refuse ? `*"${options.refuse}"*) exit 1 ;;` : ""}
 *"private-endpoint-connection list"*) printf '${pending}\\n' ;;
 *"name=='insights' && properties.category=='${options.insights === false ? "" : (options.insights ?? "AppInsights")}'"*) echo insights ;;
 *"name=='insights'"*) ;;
+*"identity.principalId"*) echo principal-1 ;;
+*"Microsoft.Authorization/roleAssignments"*) printf '${contributor}\\n' ;;
 *"rest --method get"*) printf 'chunks-kb\nchunks-kb-low\n' ;;
 esac
 `,
@@ -189,6 +194,23 @@ eachTwin(
 );
 
 eachTwin(
+	"with RETRIEVAL_TOOL at foundry the connection to the knowledge base's MCP endpoint is the template's own: none is listed or deleted",
+	(shell) => {
+		const { exitCode, calls, said } = run(shell, {
+			AZURE_SUBSCRIPTION_ID: "sub",
+			AZURE_OPENAI_RESOURCE_NAME: "oai-x",
+			FOUNDRY_PROJECT_ENDPOINT:
+				"https://oai-x.services.ai.azure.com/api/projects/agent",
+			RETRIEVAL_TOOL: "foundry",
+		});
+		expect(exitCode).toBe(0);
+		expect(calls.filter((c) => c.includes("/knowledgebases/"))).toEqual([]);
+		expect(calls.filter((c) => c.includes("chunks-kb"))).toEqual([]);
+		expect(said).not.toContain("to a knowledge base's MCP endpoint");
+	},
+);
+
+eachTwin(
 	"a connection that could not be deleted is said to be left, never said to be deleted, and the provision goes on",
 	(shell) => {
 		const env = {
@@ -292,5 +314,80 @@ eachTwin(
 		expect(refused.said).toContain(
 			"the project connection insights could not be deleted",
 		);
+	},
+);
+
+const SEARCHING = {
+	...PROJECT,
+	RETRIEVAL_TOOL: "foundry",
+	AGENT_TRACING: "true",
+	AZURE_SEARCH_ENDPOINT: "https://srch-x.search.windows.net",
+};
+const SEARCH_ROLES =
+	"https://management.azure.com/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Search/searchServices/srch-x/providers/Microsoft.Authorization/roleAssignments";
+const LEFT = `${SEARCH_ROLES.slice("https://management.azure.com".length)}/left-1`;
+
+eachTwin(
+	"with RETRIEVAL_TOOL at foundry, a Search Index Data Contributor assignment the project's identity still holds on the search service is named with the command that removes it, and nothing is deleted",
+	(shell) => {
+		const { exitCode, calls, said } = run(shell, SEARCHING, {
+			contributor: [LEFT],
+		});
+		expect(exitCode).toBe(0);
+		expect(calls).toEqual([
+			`rest --method get --url ${CONNECTIONS.slice(0, -"/connections".length)} --url-parameters api-version=2025-12-01 --query identity.principalId -o tsv`,
+			`rest --method get --url ${SEARCH_ROLES} --url-parameters api-version=2022-04-01 $filter=principalId eq 'principal-1' --query value[?ends_with(properties.roleDefinitionId, '/8ebe5a00-799e-43f5-93ac-243d3dce84a7')].id -o tsv`,
+		]);
+		expect(said).toContain(
+			`the Foundry project's identity holds Search Index Data Contributor on the search service srch-x`,
+		);
+		expect(said).toContain(`az role assignment delete --ids ${LEFT}`);
+		// The role id the hook asks for is the one the template swaps for the reader's.
+		expect(
+			readFileSync(
+				join(import.meta.dir, "..", "infra", "modules", "agent-service.bicep"),
+				"utf8",
+			),
+		).toContain(
+			"var indexContributor = '8ebe5a00-799e-43f5-93ac-243d3dce84a7'",
+		);
+	},
+);
+
+eachTwin(
+	"the project's identity holding no contributor's role on the search service is said nothing about, and without RETRIEVAL_TOOL at foundry nothing is asked: the role is then the template's own",
+	(shell) => {
+		const clean = run(shell, SEARCHING);
+		expect(clean.exitCode).toBe(0);
+		expect(clean.calls).toHaveLength(2);
+		expect(clean.said).not.toContain("Search Index Data Contributor");
+
+		const own = run(
+			shell,
+			{ ...SEARCHING, RETRIEVAL_TOOL: "own" },
+			{ contributor: [LEFT] },
+		);
+		expect(own.exitCode).toBe(0);
+		expect(
+			own.calls.filter((call) => call.includes("roleAssignments")),
+		).toEqual([]);
+		expect(own.said).not.toContain("Search Index Data Contributor");
+	},
+);
+
+eachTwin(
+	"role assignments that cannot be read are said to be unchecked, and the provision goes on",
+	(shell) => {
+		for (const refuse of ["identity.principalId", "roleAssignments"]) {
+			const { exitCode, said } = run(shell, SEARCHING, {
+				refuse,
+				contributor: [LEFT],
+			});
+			expect(exitCode, refuse).toBe(0);
+			expect(said, refuse).toContain(
+				"role assignments on the search service srch-x could not be read",
+			);
+			expect(said, refuse).not.toContain("az role assignment delete");
+		}
 	},
 );

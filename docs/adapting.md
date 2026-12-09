@@ -88,7 +88,7 @@ Backend product behavior belongs in `apps/backend/src/product.ts` and `apps/back
 | --- | --- | --- | --- |
 | `voice.engine: speechToSpeech` | The [cascade](patterns.md#terms), on the `chat` deployment | No realtime deployment and no managed realtime model | `agent.voice.speech_to_speech_unconfigured` |
 | A transcriber documented only beside a cascade | `mai-transcribe` | Under [speech-to-speech](patterns.md#terms) | `agent.voice.transcriber_replaced` |
-| A knowledge base reasoning effort above `minimal` | `minimal` | No planning deployment (`KNOWLEDGE_BASE=true`) | `knowledge_base.planner_unconfigured` |
+| A knowledge base reasoning effort above `minimal` | `minimal` | No planning deployment named to the backend (`AZURE_OPENAI_KNOWLEDGE_BASE_*`; the template names `chat`) | `knowledge_base.planner_unconfigured` |
 | `memory.store: foundry` stored on a private deployment | The own store | Always: the Foundry store can't reach a private account | `agent.memory.store_unreachable_private` |
 | Live voice | Typed chat only | No Redis configured | The voice pane says no voice |
 

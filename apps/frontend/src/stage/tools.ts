@@ -156,9 +156,15 @@ export function stageToolHandlers(deps: StageToolDeps): StageToolHandlers {
 			// hears there is more, and how to reach it.
 			const partial =
 				" The library holds more than this list shows: say so, and offer to search for what they are after.";
+			// No card for a query is the list's answer, not the knowledge
+			// base's: a query of several subjects can rank every document
+			// below the list's cut, so the model is sent to search before it
+			// tells the person there is nothing.
+			const empty =
+				" An empty list is not a finding that the knowledge base holds nothing on this: before saying so, search the knowledge base, one subject per query.";
 			return withFollowUp(
 				query
-					? `Library on stage: ${count} for '${query}'.`
+					? `Library on stage: ${count} for '${query}'.${documents.length === 0 ? empty : ""}`
 					: truncated
 						? `Library on stage: the first ${count} the person may read.${partial}`
 						: `Library on stage: all ${count} the person may read.`,

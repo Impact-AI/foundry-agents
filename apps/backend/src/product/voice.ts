@@ -29,7 +29,9 @@ export function productVoice(surface: string): ProductVoice {
 }
 
 /** The live surface's part two: the stage in the spoken register, the spoken delivery, and the rule around a tool call. */
-export function liveBehaviour(turn: Pick<ProductTurn, "enabledTools">): string {
+export function liveBehaviour(
+	turn: Pick<ProductTurn, "enabledTools" | "handedOver">,
+): string {
 	return [
 		surfaceBlock(turn, "spoken"),
 		SPOKEN_DELIVERY,

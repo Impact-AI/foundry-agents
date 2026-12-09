@@ -36,7 +36,7 @@ import {
 	resetSearchClients,
 	resetShield,
 } from "@platform/knowledge";
-import { standInKnowledge } from "@platform/knowledge/testing";
+import { fakePersonToken, standInKnowledge } from "@platform/knowledge/testing";
 import { completion, configure } from "@platform/llm/testing";
 import {
 	invalidateLimits,
@@ -185,8 +185,6 @@ beforeAll(async () => {
 		titles: { burst: 1000, refillPerMinute: 1000 },
 		titlesPerResource: { burst: 1000, refillPerMinute: 1000 },
 	};
-	// The planner's model call is not this suite's subject; the search it would plan is.
-	documents.knowledge = { planner: { enabled: false } };
 	restoreConfig = fakeConfigStore(documents);
 	resetAgentSettings();
 	resetVoiceSettings();
@@ -890,6 +888,74 @@ t(
 			expect(member.status).toBe(200);
 		} finally {
 			await signInOwner(["g-1"]);
+			documents.access = { enforceAccessControl: false };
+			resetAccessSettings();
+		}
+	},
+);
+
+t(
+	"while Search's permissions enforce, a person's Search token that never came or has run out answers 403 search_refused on the catalogue, a search and the reader, never an empty library or an absent document; any other refusal keeps its answer",
+	async () => {
+		documents.access = {
+			enforceAccessControl: true,
+			enforcedBy: "searchPermissions",
+		};
+		resetAccessSettings();
+		const said = spyOn(console, "error").mockImplementation(() => {});
+		const reported = spyOn(console, "log").mockImplementation(() => {});
+		const token = (claims: Record<string, unknown> = {}) => ({
+			"x-search-authorization": fakePersonToken(OWNER, claims),
+		});
+		const spent = token({ exp: Math.floor(Date.now() / 1000) - 60 });
+		try {
+			for (const headers of [
+				// None forwarded, one that has run out, and somebody else's, which is none of this person's.
+				undefined,
+				spent,
+				{ "x-search-authorization": fakePersonToken(OTHER) },
+			])
+				for (const path of [
+					"/library",
+					"/library?query=handbook",
+					`/library/${HANDBOOK}`,
+					// Whatever the id: the answer names no document.
+					`/library/${"0".repeat(32)}`,
+				]) {
+					const res = await call(app, "GET", path, { as: OWNER, headers });
+					expect({ path, status: res.status }).toEqual({ path, status: 403 });
+					expect(await res.json()).toEqual({ code: "search_refused" });
+					expect(res.headers.get("cache-control")).toBe("no-store");
+				}
+			const lines = reported.mock.calls.join(" ");
+			expect(lines).toContain("backend.knowledge.refused");
+			expect(lines).toContain("caller_token_missing");
+			expect(lines).toContain("caller_token_expired");
+
+			// A good token over an index that does not trim is another refusal (index_untrimmed), answered as before: no cards, and no document.
+			const good = token();
+			for (const path of ["/library", "/library?query=handbook"]) {
+				const res = await call(app, "GET", path, { as: OWNER, headers: good });
+				expect({ path, status: res.status }).toEqual({ path, status: 200 });
+				expect(await res.json()).toMatchObject({ documents: [] });
+			}
+			const unread = await call(app, "GET", `/library/${HANDBOOK}`, {
+				as: OWNER,
+				headers: good,
+			});
+			expect(unread.status).toBe(404);
+			expect(await unread.json()).toEqual({ code: "not_found" });
+
+			// Under the readers clause no token is asked for, so none is missed: the same requests are answered.
+			documents.access = { enforceAccessControl: true };
+			resetAccessSettings();
+			for (const path of ["/library", `/library/${HANDBOOK}`])
+				expect(
+					(await call(app, "GET", path, { as: OWNER, headers: spent })).status,
+				).toBe(200);
+		} finally {
+			said.mockRestore();
+			reported.mockRestore();
 			documents.access = { enforceAccessControl: false };
 			resetAccessSettings();
 		}

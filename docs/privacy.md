@@ -179,7 +179,7 @@ Forgetting is final although both stores extract after a delay, each in its own 
 
 Everything stored is strictly necessary or chosen by the person, so there is no consent banner:
 
-- the Auth.js session cookie, and Auth.js's own short-lived cookies for a sign-in in progress (its CSRF token, the page to return to, and the state of an Entra sign-in);
+- the Auth.js session cookie, and Auth.js's own short-lived cookies for a sign-in in progress (its CSRF token, the page to return to, and the state of an Entra sign-in) on a deployment that lets Azure AI Search enforce readers (`AUTH_SEARCH_PERMISSIONS`), the session cookie also holds, encrypted, the refresh token the frontend's server redeems for the person's Search token ([security](security.md#azure-ai-search-as-the-enforcer));
 - a cookie for the language and one for the text size;
 - IndexedDB `sent-images` for the person's own pictures;
 - `workspace.guideSeen` in local storage, so the tour does not start again.

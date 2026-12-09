@@ -195,7 +195,9 @@ Errors cross the boundary as `{ code }` with the status; metered refusals use
 **The run route.** The events of `POST /agent/run` are the reasoning, the
 text, the tool calls and the results of the backend's own tools, the pages
 cited, then `RUN_FINISHED`. A failed turn ends with `RUN_ERROR` carrying
-`turn.failed` or `turn.blocked` (the content filter) and no cause. The memory
+`turn.failed`, `turn.blocked` (the content filter) or `turn.search_refused`
+(the Agent Service's knowledge-base tool did not accept the person's Search
+token) and no cause. The memory
 scope is the caller's account id.
 
 - A body that is not a run this route accepts is `400 { code: "turn.invalid" }`.
@@ -305,7 +307,23 @@ Two switches in the `access` document in App Configuration decide what that
 means ([configuration](../../docs/configuration.md#access)). Both have a
 compiled-in default. A stored value that is not a boolean takes the closed
 side, and a store that has never been read refuses the search as
-`access_unreadable`.
+`access_unreadable`. A third field, `enforcedBy`, names who enforces:
+the backend's own clause, or Azure AI Search's document permissions, for
+which the gate also reads the person's Search token from the header the
+frontend's server forwards (`searchTokenOf`, `src/auth/caller.ts`) and
+`callerAccess` carries it to the search. That mode under `AUTH_MODE=local`
+is refused at start and by the job (`src/auth/enforcement.ts`).
+
+Who runs the agents' search is the `knowledge` document's `retrieval.tool`
+([configuration](../../docs/configuration.md#who-runs-the-search)). On
+`foundry` the product hands the knowledge base to the host
+(`serviceKnowledgeBase`, `src/product/tools/knowledge-search.ts`), and
+`callerIdentity` carries the person's Search token to the typed turn, whose
+responses hand it to the Agent Service for the tool's calls; the backend's
+own identity asks for the responses, as on `own`. The
+same file refuses the setting at start and in the job unless sign-in is
+Entra, Search enforces the readers and the project has the tool's
+connection (`serviceToolRefusal`).
 
 - `enforceAccessControl` (default `false`) makes every search carry the
   caller's readers clause, and answers a turn nobody verified with no passages
@@ -442,7 +460,7 @@ starts the real app on a port with the same stand-ins:
   the job's own definitions, and shielded by a stand-in Prompt Shields
   (`standInKnowledge()` from `@platform/knowledge/testing`);
 - a stand-in index that applies the readers clause as the service does, with
-  the planner off and access control enforced, beside one document
+  access control enforced, beside one document
   (`src/testing/restricted-library`) only the group `people-team` may read;
 - a scripted model that answers a short paragraph and drives the stage: the
   library on the first turn, a document and a chart on the second, a record and
