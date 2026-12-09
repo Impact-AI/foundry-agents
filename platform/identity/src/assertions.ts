@@ -108,6 +108,16 @@ export const callerAssertion = defineAssertion<CallerClaims>({
 	},
 });
 
+/**
+ * The header a web app's server forwards the person's own Azure AI Search
+ * access token in, raw, beside the assertion — only where the deployment
+ * asks for one at sign-in (`AUTH_SEARCH_PERMISSIONS`). It is not what says
+ * who is calling: the assertion is, and a token naming anybody else is
+ * dropped where it would be used. Search evaluates it; the backend passes
+ * it on.
+ */
+export const SEARCH_TOKEN_HEADER = "x-search-authorization";
+
 /** What a caller may touch: one memory scope. */
 export interface ScopeClaims {
 	rid: string;

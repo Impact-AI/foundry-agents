@@ -1,13 +1,19 @@
-import { searchClient } from "./client";
+import { searchTrims, settledAccessSettings } from "../config/access";
+import { type SearchRead, stagingSearchClient } from "./client";
 import { FIELD } from "./definition";
 import type { ChunkDocument } from "./documents";
+import { jobRead } from "./permissions";
 
 /**
- * The only writes into the index that are not the indexer's: a removed
- * file's chunks deleted, and what Prompt Shields said merged onto a chunk.
+ * The writes into the index that are neither the indexer's nor the copy of
+ * its staging index (`staging.ts`): a removed file's chunks deleted, and
+ * what Prompt Shields said merged onto a chunk.
  * A batch at a time rather than fanned out, so a large library does not
  * saturate the service every concurrent query is also using; the service
  * caps a batch at 1000 documents, and these documents are keys and a flag.
+ * Both are the migrate job's, through the client its reads go through
+ * (`jobRead`): on an index Search trims, the version that carries its
+ * permissions.
  */
 
 const BATCH = 1000;
@@ -19,11 +25,23 @@ function batches<T>(items: readonly T[]): T[][] {
 	return out;
 }
 
-/** Delete chunks by key. Returns how many were asked for. */
+/**
+ * Delete chunks by key. Returns how many were asked for. While the indexer
+ * fills a staging index (`staging.ts`) they are deleted there first: a
+ * chunk gone from the one index alone would be copied back by the next load.
+ */
 export async function deleteChunks(keys: readonly string[]): Promise<number> {
-	const client = searchClient();
-	for (const batch of batches(keys))
-		await client.deleteDocuments(FIELD.key, batch, { throwOnAnyFailure: true });
+	const clients = [
+		...(searchTrims(await settledAccessSettings())
+			? [stagingSearchClient()]
+			: []),
+		(await jobRead()).client,
+	];
+	for (const client of clients)
+		for (const batch of batches(keys))
+			await client.deleteDocuments(FIELD.key, batch, {
+				throwOnAnyFailure: true,
+			});
 	return keys.length;
 }
 
@@ -43,8 +61,10 @@ export type ChunkPatch = Partial<ChunkDocument> & { chunkId: string };
  */
 export async function mergeChunks(
 	patches: readonly ChunkPatch[],
+	/** The index the patches are merged into; absent: the one index, as the job reads it. */
+	target?: Pick<SearchRead, "client">,
 ): Promise<string[]> {
-	const client = searchClient();
+	const { client } = target ?? (await jobRead());
 	const gone: string[] = [];
 	for (const batch of batches(patches)) {
 		const { results } = await client.mergeDocuments(batch as ChunkDocument[], {

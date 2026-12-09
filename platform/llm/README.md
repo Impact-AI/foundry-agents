@@ -1,6 +1,6 @@
 # @platform/llm
 
-This package holds what every call to a model deployment shares, using the process's managed identity and no API key anywhere. That is the token, the one fetch, the settings, the roles and their deployments, the bounds, and the small model that writes a title or a search plan, through the AI SDK's Azure provider.
+This package holds what every call to a model deployment shares, using the process's managed identity and no API key anywhere. That is the token, the one fetch, the settings, the roles and their deployments, the bounds, and the small model that writes a title, through the AI SDK's Azure provider.
 
 The chat model belongs to the agent, on Foundry Agent Service (`@platform/agent`), which takes the chat role's deployment, its cap and the retry budget from here. AI Search calls the embedding model itself, so nothing here embeds.
 

@@ -1,7 +1,13 @@
+import { createHash } from "node:crypto";
 import type { SearchClient } from "@azure/search-documents";
-import { setSearchClient } from "../index/client";
+import {
+	ELEVATED_READ_HEADER,
+	PERSON_TOKEN_HEADER,
+	setSearchClient,
+} from "../index/client";
 import { SEARCH_FIELDS } from "../index/definition";
 import type { ChunkDocument } from "../index/documents";
+import { PERMISSION_CANARY_READERS } from "../index/permissions";
 import { compileFilter } from "./odata";
 
 /**
@@ -14,6 +20,13 @@ import { compileFilter } from "./odata";
  * hybrid search returns its k best whether or not they match), the tag facet
  * counted. A test whose subject is the request's shape stages its own
  * answer instead.
+ *
+ * With `trimming` on it answers as an index whose permission filters are
+ * enabled: a request with nobody's token gets the chunks open to `all`, one
+ * with a person's token those naming them, a group of theirs
+ * (`memberships`, which stands in for the service's own lookup of a
+ * person's groups) or `all`, and an elevated one everything. A token that
+ * is not a person's is refused in the service's words.
  */
 
 export interface RecordedSearch {
@@ -36,6 +49,10 @@ export interface FakeIndex {
 	answer: (search: RecordedSearch) => FakeHit[];
 	/** What the service answers a count with instead of one: a 404 for a missing index, a 403 for a missing role. */
 	countFailure: unknown;
+	/** The index's permission filter option is enabled. */
+	trimming: boolean;
+	/** The groups the service finds each person in, by object id. */
+	memberships: Map<string, string[]>;
 	client: SearchClient<ChunkDocument>;
 }
 
@@ -71,6 +88,59 @@ function rank(text: string, docs: ChunkDocument[]): FakeHit[] {
 		.map(({ document, score }) => ({ document, score }));
 }
 
+/**
+ * An access token as Entra issues one for a person, unsigned: the stand-in
+ * reads `oid` and `idtyp` as the service does, and the backend reads `oid`
+ * and `exp`.
+ */
+export function fakePersonToken(
+	oid: string,
+	claims: Record<string, unknown> = {},
+): string {
+	const part = (value: unknown) =>
+		Buffer.from(JSON.stringify(value)).toString("base64url");
+	return `${part({ alg: "none" })}.${part({
+		aud: "https://search.azure.com",
+		oid,
+		exp: Math.floor(Date.now() / 1000) + 3600,
+		...claims,
+	})}.signature`;
+}
+
+/** Whether a trimmed index returns `doc` to a request carrying `headers`. */
+function trims(
+	index: FakeIndex,
+	headers: Record<string, string> | undefined,
+): (doc: Partial<ChunkDocument>) => boolean {
+	if (headers?.[ELEVATED_READ_HEADER] === "true") return () => true;
+	const open = (doc: Partial<ChunkDocument>) =>
+		[...(doc.oids ?? []), ...(doc.groups ?? [])].includes("all");
+	const token = headers?.[PERSON_TOKEN_HEADER];
+	if (token === undefined) return open;
+	let claims: { oid?: string; idtyp?: string };
+	try {
+		claims = JSON.parse(
+			Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"),
+		);
+	} catch {
+		throw Object.assign(new Error("BearerReadAccessTokenFailed"), {
+			statusCode: 401,
+		});
+	}
+	if (claims.idtyp === "app")
+		throw Object.assign(
+			new Error(
+				`Invalid header: '${PERSON_TOKEN_HEADER}'. JWT token is invalid, please confirm that you are not using a service principal token.`,
+			),
+			{ statusCode: 400 },
+		);
+	const groups = new Set(index.memberships.get(claims.oid ?? "") ?? []);
+	return (doc) =>
+		open(doc) ||
+		(doc.oids ?? []).includes(claims.oid ?? "") ||
+		(doc.groups ?? []).some((g) => groups.has(g));
+}
+
 function project(
 	doc: Partial<ChunkDocument>,
 	select: unknown,
@@ -100,13 +170,16 @@ export function heldAnswer(index: FakeIndex): FakeIndex["answer"] {
 	};
 }
 
-export function fakeSearchClient(answer?: FakeIndex["answer"]): FakeIndex {
+/** An index stood in for, registered as no client's: the staging index is one. */
+export function fakeIndex(answer?: FakeIndex["answer"]): FakeIndex {
 	const fake: FakeIndex = {
 		documents: new Map(),
 		searches: [],
 		merges: [],
 		answer: () => [],
 		countFailure: null,
+		trimming: false,
+		memberships: new Map(),
 		client: undefined as unknown as SearchClient<ChunkDocument>,
 	};
 	fake.answer = answer ?? heldAnswer(fake);
@@ -117,7 +190,14 @@ export function fakeSearchClient(answer?: FakeIndex["answer"]): FakeIndex {
 		) {
 			const recorded = { text, options };
 			fake.searches.push(recorded);
-			const all = fake.answer(recorded);
+			const headers = (
+				options.requestOptions as
+					| { headers?: Record<string, string> }
+					| undefined
+			)?.headers;
+			// The token is read before anything is searched, as the service reads it.
+			const visible = fake.trimming ? trims(fake, headers) : () => true;
+			const all = fake.answer(recorded).filter((hit) => visible(hit.document));
 			const top = typeof options.top === "number" ? options.top : 50;
 			const hits = all.slice(0, top);
 			const facets: Record<string, { value: unknown; count: number }[]> = {};
@@ -182,8 +262,32 @@ export function fakeSearchClient(answer?: FakeIndex["answer"]): FakeIndex {
 			return { results: [] };
 		},
 	} as unknown as SearchClient<ChunkDocument>;
+	return fake;
+}
+
+/** The one index stood in for, as every query's and write's client. */
+export function fakeSearchClient(answer?: FakeIndex["answer"]): FakeIndex {
+	const fake = fakeIndex(answer);
 	setSearchClient(fake.client);
 	return fake;
+}
+
+/**
+ * The index as the job's `index` step leaves it while Search's permissions
+ * enforce: trimming, and holding the probe's two chunks.
+ */
+export function trimmed(index: FakeIndex): FakeIndex {
+	index.trimming = true;
+	for (const [chunkId, readers] of Object.entries(PERMISSION_CANARY_READERS))
+		index.documents.set(chunkId, {
+			chunkId,
+			oids: [...readers.oids],
+			groups: [...readers.groups],
+			chunk: "",
+			injection: true,
+			shieldedHash: createHash("sha256").update("").digest("hex"),
+		} as Partial<ChunkDocument> as ChunkDocument);
+	return index;
 }
 
 /** A chunk document with every field filled, for a test that holds or stages one. */

@@ -8,7 +8,9 @@ import { ensurePipeline } from "../pipeline/ensure";
 import { listDocuments } from "../query/documents";
 import { searchChunks } from "../query/search";
 import { resetShield } from "../shield/client";
+import { textHash } from "../shield/scan";
 import { stagedAccessSettings, stagedSettings } from "../testing/fake-config";
+import { chunk } from "../testing/fake-search";
 import { PLANTED_ATTACK } from "../testing/fake-shield";
 import { PIPELINE_ENV, standInKnowledge } from "../testing/index";
 import {
@@ -593,4 +595,356 @@ test("an index made again on an upgrade is refilled by the index step itself: ev
 		injection: false,
 	});
 	expect(chunksOf("guides/van.md")[0]).toMatchObject({ injection: false });
+});
+
+const SEARCH_PERMISSIONS = {
+	access: { enforceAccessControl: true, enforcedBy: "searchPermissions" },
+};
+
+/** The deployment switched to Search's permissions, as the job's `index` step does it. */
+async function enforceBySearch() {
+	restoreSettings();
+	restoreSettings = stagedSettings(SEARCH_PERMISSIONS);
+	const ensured = await ensurePipeline({ settleMs: 0 });
+	return ensured.staged ? refillIndex({ pollMs: 0 }) : null;
+}
+
+const stagedOf = (path: string): ChunkDocument[] =>
+	[...k.indexer.staging.documents.values()].filter((d) => d.path === path);
+
+test("while Search's permissions enforce, a load goes through the staging index into the one index: readers set, changed and removed all reach it", async () => {
+	await enforceBySearch();
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"pay.md": "Offers this quarter.",
+		"access.json": JSON.stringify({ "pay.md": { oids: ["a1"] } }),
+	});
+	const first = await load("handbook");
+	expect(first).toMatchObject({ described: 2, failed: 0 });
+	// The indexer wrote the staging index, and the one index holds its copy, scanned.
+	expect(stagedOf("handbook/pay.md")).toHaveLength(1);
+	expect(chunksOf("handbook/pay.md")[0]).toMatchObject({
+		oids: ["a1"],
+		groups: [],
+		injection: false,
+	});
+	expect(chunksOf("handbook/onboarding.md")[0]).toMatchObject({
+		groups: ["all"],
+		injection: false,
+	});
+	// The readers changed: the next load carries them into the one index.
+	upload("handbook", {
+		"access.json": JSON.stringify({ "pay.md": { oids: ["b2"] } }),
+	});
+	await load("handbook");
+	expect(chunksOf("handbook/pay.md")[0]).toMatchObject({ oids: ["b2"] });
+	// The file removed: its chunks leave both indexes, and the next load does not bring them back.
+	k.store.objects.delete("handbook/pay.md");
+	upload("handbook", { "access.json": "{}" });
+	k.indexer.detectDeletions = false;
+	expect(await load("handbook")).toMatchObject({ pruned: 1 });
+	expect(stagedOf("handbook/pay.md")).toEqual([]);
+	expect(chunksOf("handbook/pay.md")).toEqual([]);
+	await load("handbook");
+	expect(chunksOf("handbook/pay.md")).toEqual([]);
+	expect(chunksOf("handbook/onboarding.md")).toHaveLength(1);
+});
+
+test("a run that did not succeed is not copied: the one index keeps what it held", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	await load("handbook");
+	const before = chunksOf("handbook/onboarding.md");
+	upload("handbook", { "onboarding.md": `${HANDBOOK}\n\nDay two.` });
+	k.indexer.endsAs = "transientFailure";
+	k.indexer.failing.set("handbook/other.md", "stopped");
+	upload("handbook", { "other.md": "Other." });
+	await expect(load("handbook")).rejects.toThrow("did not succeed");
+	expect(stagedOf("handbook/onboarding.md")[0]?.chunk).toContain("Day two.");
+	expect(chunksOf("handbook/onboarding.md")).toEqual(before);
+});
+
+test("a library removed while Search's permissions enforce leaves neither index, and a later load of another library does not copy it back", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	upload("policies", { "expenses.md": "Expenses." });
+	await load("handbook");
+	await load("policies");
+	expect(await removeLibrary("handbook")).toEqual({ blobs: 1, chunks: 1 });
+	expect(stagedOf("handbook/onboarding.md")).toEqual([]);
+	await load("policies");
+	expect(chunksOf("handbook/onboarding.md")).toEqual([]);
+	expect(chunksOf("policies/expenses.md")).toHaveLength(1);
+});
+
+test("chunks only the staging index holds go with their file and their library: a flagged file pruned, a run never copied removed, and no later load copies either back", async () => {
+	await enforceBySearch();
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"planted.md": `Ordinary words. ${PLANTED_ATTACK}`,
+	});
+	upload("policies", { "expenses.md": "Expenses." });
+	await load("handbook");
+	await load("policies");
+	// Flagged: staged under its verdict, never copied.
+	expect(stagedOf("handbook/planted.md")).toHaveLength(1);
+	expect(chunksOf("handbook/planted.md")).toEqual([]);
+	k.store.objects.delete("handbook/planted.md");
+	k.indexer.detectDeletions = false;
+	expect(await load("handbook")).toMatchObject({ pruned: 1 });
+	expect(stagedOf("handbook/planted.md")).toEqual([]);
+	// A run that did not succeed staged a file and was not copied.
+	upload("handbook", { "late.md": "Late.", "other.md": "Other." });
+	k.indexer.endsAs = "transientFailure";
+	k.indexer.failing.set("handbook/other.md", "stopped");
+	await expect(load("handbook")).rejects.toThrow("did not succeed");
+	k.indexer.endsAs = null;
+	k.indexer.failing.clear();
+	expect(stagedOf("handbook/late.md")).toHaveLength(1);
+	expect(chunksOf("handbook/late.md")).toEqual([]);
+	await removeLibrary("handbook");
+	expect(stagedOf("handbook/late.md")).toEqual([]);
+	await load("policies");
+	expect(chunksOf("handbook/late.md")).toEqual([]);
+	expect(chunksOf("policies/expenses.md")).toHaveLength(1);
+});
+
+test("while Search's permissions enforce, a chunk the one index's own scan flags is deleted from it: no copy has replaced it, and the knowledge base filters on no verdict", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	await load("handbook");
+	// Held from before Search enforced and never read; the run that would replace it does not succeed.
+	const carried = chunk({
+		path: "handbook/carried.md",
+		chunk: `Carried. ${PLANTED_ATTACK}`,
+		injection: null,
+	});
+	k.index.documents.set(carried.chunkId, carried);
+	upload("handbook", { "other.md": "Other." });
+	k.indexer.endsAs = "transientFailure";
+	k.indexer.failing.set("handbook/other.md", "stopped");
+	await expect(load("handbook")).rejects.toThrow("did not succeed");
+	expect(chunksOf("handbook/carried.md")).toEqual([]);
+	expect(chunksOf("handbook/onboarding.md")).toHaveLength(1);
+});
+
+test("the enforcer switched either way needs no load: the index step fills the staging index and the one index keeps every library, and back, the indexer writes the one index again", async () => {
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"access.json": JSON.stringify({ "*": { groups: ["crew"] } }),
+	});
+	await load("handbook");
+	const refill = await enforceBySearch();
+	expect(refill).toMatchObject({ indexed: 1, failures: [] });
+	expect(k.index.trimming).toBe(true);
+	expect(stagedOf("handbook/onboarding.md")).toHaveLength(1);
+	expect(chunksOf("handbook/onboarding.md")).toEqual([
+		expect.objectContaining({ groups: ["crew"], injection: false }),
+	]);
+	// Back under the readers clause.
+	restoreSettings();
+	restoreSettings = stagedSettings({
+		access: { enforceAccessControl: true, enforcedBy: "readersClause" },
+	});
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await ensurePipeline({ replicasMs: 0 })).toMatchObject({
+			staged: false,
+			permissions: "disabled",
+		});
+	} finally {
+		warn.mockRestore();
+	}
+	expect(k.indexer.stagingIndex).toBeNull();
+	upload("handbook", {
+		"access.json": JSON.stringify({ "*": { groups: ["deck"] } }),
+	});
+	await load("handbook");
+	expect(chunksOf("handbook/onboarding.md")).toEqual([
+		expect.objectContaining({ groups: ["deck"], injection: false }),
+	]);
+});
+
+test("switched to Search's permissions while the indexer fails a file, the first fill of the staging index does not take that file out of the index", async () => {
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"notes.md": "Notes are kept for a year.",
+	});
+	await load("handbook");
+	k.indexer.failing.set("handbook/notes.md", "Could not crack the document");
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		const refill = await enforceBySearch();
+		// The run succeeded and was copied; the staging index holds nothing of the failed file.
+		expect(refill?.failures.map((f) => f.path)).toEqual(["handbook/notes.md"]);
+		expect(stagedOf("handbook/notes.md")).toEqual([]);
+		expect(stagedOf("handbook/onboarding.md")).toHaveLength(1);
+		expect(warn.mock.calls.map(([line]) => String(line))).toContainEqual(
+			expect.stringContaining(
+				"1 chunk(s) of 1 file(s) the indexer failed (handbook/notes.md) stay in the index",
+			),
+		);
+	} finally {
+		warn.mockRestore();
+	}
+	expect(chunksOf("handbook/notes.md")).toEqual([
+		expect.objectContaining({ injection: false }),
+	]);
+	// Read at last: the copy takes it from the staging index as any other.
+	k.indexer.failing.clear();
+	await load("handbook");
+	expect(stagedOf("handbook/notes.md")).toHaveLength(1);
+	expect(chunksOf("handbook/notes.md")).toHaveLength(1);
+});
+
+test("Prompt Shields failing on the staged chunks fails the load and the copy is made all the same: changed readers reach the index, and a chunk whose new text nobody read leaves it", async () => {
+	await enforceBySearch();
+	upload("handbook", {
+		"pay.md": "Offers this quarter.",
+		"notes.md": "Notes are kept for a year.",
+		"steady.md": "Nothing here changes.",
+		"access.json": JSON.stringify({ "pay.md": { oids: ["a1", "b2"] } }),
+	});
+	await load("handbook");
+	// A reader taken off one file, the text of another rewritten, and Prompt Shields down.
+	upload("handbook", {
+		"notes.md": "Notes are kept for two years.",
+		"access.json": JSON.stringify({ "pay.md": { oids: ["a1"] } }),
+	});
+	const scan = k.shield.scan;
+	k.shield.scan = async () => {
+		throw new Error("Prompt Shields is unavailable");
+	};
+	try {
+		await expect(load("handbook")).rejects.toThrow(
+			"Prompt Shields is unavailable",
+		);
+	} finally {
+		k.shield.scan = scan;
+	}
+	expect(chunksOf("handbook/pay.md")).toEqual([
+		expect.objectContaining({ oids: ["a1"], injection: false }),
+	]);
+	expect(chunksOf("handbook/steady.md")).toHaveLength(1);
+	expect(chunksOf("handbook/notes.md")).toEqual([]);
+	expect(stagedOf("handbook/notes.md")).toHaveLength(1);
+	// Read by the next load, and back.
+	await load("handbook");
+	expect(chunksOf("handbook/notes.md")[0]?.chunk).toContain("two years");
+});
+
+test("the copy waits for the scan's verdict on a rewritten chunk to show: the verdict of its earlier text is not taken for it, and the chunk stays in the index", async () => {
+	await enforceBySearch();
+	upload("handbook", { "notes.md": "Notes are kept for a year." });
+	await load("handbook");
+	upload("handbook", { "notes.md": "Notes are kept for two years." });
+	// A search of the staging index shows the scan's write two reads after it is made.
+	const staging = k.indexer.staging.client;
+	const merge = staging.mergeDocuments.bind(staging);
+	const search = staging.search.bind(staging);
+	let shows: (() => Promise<unknown>) | null = null;
+	let reads = 0;
+	const write = spyOn(staging, "mergeDocuments").mockImplementation(
+		async (docs, options) => {
+			shows = () => merge(docs, options);
+			reads = 0;
+			return {
+				results: docs.map((doc) => ({
+					key: doc.chunkId,
+					succeeded: true,
+					statusCode: 200,
+				})),
+			};
+		},
+	);
+	const read = spyOn(staging, "search").mockImplementation(
+		async (text, options) => {
+			if (shows && ++reads > 2) {
+				await shows();
+				shows = null;
+			}
+			return search(text, options);
+		},
+	);
+	try {
+		await load("handbook");
+	} finally {
+		write.mockRestore();
+		read.mockRestore();
+	}
+	expect(chunksOf("handbook/notes.md")[0]?.chunk).toContain("two years");
+});
+
+test("a scan of the one index that throws still leaves it no chunk that is unread: what the scan did not reach is deleted, and the scan's failure is the one told", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	await load("handbook");
+	// Held from before Search enforced and never read; the run does not succeed, and Prompt Shields is down.
+	const carried = chunk({ path: "handbook/carried.md", injection: null });
+	k.index.documents.set(carried.chunkId, carried);
+	upload("handbook", { "other.md": "Other." });
+	k.indexer.endsAs = "transientFailure";
+	k.indexer.failing.set("handbook/other.md", "stopped");
+	k.shield.scan = async () => {
+		throw new Error("Prompt Shields is unavailable");
+	};
+	await expect(load("handbook")).rejects.toThrow(
+		"Prompt Shields is unavailable",
+	);
+	expect(chunksOf("handbook/carried.md")).toEqual([]);
+	expect(chunksOf("handbook/onboarding.md")).toHaveLength(1);
+});
+
+test("a staging index whose count would not settle is copied with nothing deleted for being absent: another run may not have written it all yet", async () => {
+	await enforceBySearch();
+	upload("handbook", { "onboarding.md": HANDBOOK });
+	await load("handbook");
+	// Clean in the one index, and not in the staging index as this load reads it.
+	const absent = chunk({
+		path: "policies/expenses.md",
+		shieldedHash: textHash("body"),
+	});
+	k.index.documents.set(absent.chunkId, absent);
+	upload("handbook", { "onboarding.md": `${HANDBOOK}\n\nDay two.` });
+	k.indexer.staging.countFailure = new Error(
+		"the index's count of chunks was still changing after 25 minutes",
+	);
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		await load("handbook");
+	} finally {
+		warn.mockRestore();
+	}
+	expect(chunksOf("policies/expenses.md")).toHaveLength(1);
+	expect(chunksOf("handbook/onboarding.md")[0]?.chunk).toContain("Day two.");
+});
+
+test("the index deleted and made again beside a staging index that holds the chunks is filled from it by the index step, with no run of the indexer", async () => {
+	await enforceBySearch();
+	upload("handbook", {
+		"onboarding.md": HANDBOOK,
+		"planted.md": `Ordinary words. ${PLANTED_ATTACK}`,
+	});
+	await load("handbook");
+	// Deleted by hand, as the way on from a refused permission filter is.
+	k.index.documents.clear();
+	k.index.trimming = false;
+	k.indexer.index = null;
+	const runs = k.indexer.runs;
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		expect(await ensurePipeline({ settleMs: 0 })).toMatchObject({
+			rebuilt: false,
+			staged: false,
+			permissions: "enabled",
+		});
+	} finally {
+		warn.mockRestore();
+	}
+	expect(k.indexer.runs).toBe(runs);
+	expect(chunksOf("handbook/onboarding.md")).toEqual([
+		expect.objectContaining({ injection: false }),
+	]);
+	// Only what the staging index holds clean.
+	expect(chunksOf("handbook/planted.md")).toEqual([]);
 });

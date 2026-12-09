@@ -113,7 +113,7 @@ it("deploys no voice deployment when the parameter leaves the realtime model out
 	});
 });
 
-it("deploys the knowledge base's planning model only with the knowledge base, at ten unless the environment sets it, and names it to the backend", () => {
+it("names the backend the chat deployment as the knowledge base's planner, and deploys a planning model of its own only with the knowledge base, at ten unless the environment sets it", () => {
 	const file = parameterFile({}) as {
 		models: { knowledgeBase: Deployment & { capacity?: unknown } };
 	};
@@ -130,9 +130,11 @@ it("deploys the knowledge base's planning model only with the knowledge base, at
 	).toBe(3);
 	const env = (overrides: Record<string, unknown>) =>
 		backendVoiceEnv(overrides, /^AZURE_OPENAI_KNOWLEDGE_BASE_/);
+	const { chat } = (parameterFile({}) as { models: { chat: Deployment } })
+		.models;
 	expect(env({})).toEqual({
-		AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT: "",
-		AZURE_OPENAI_KNOWLEDGE_BASE_MODEL: "",
+		AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT: chat.name,
+		AZURE_OPENAI_KNOWLEDGE_BASE_MODEL: chat.model,
 	});
 	expect(env({ knowledgeBase: true })).toEqual({
 		AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT: planner.name,

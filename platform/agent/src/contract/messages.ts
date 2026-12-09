@@ -80,10 +80,15 @@ export type TurnEvent =
 	| { type: "finish"; reason: string; usage: TurnUsage }
 	/**
 	 * The turn ended without an answer: `turn.blocked` when the content
-	 * filter refused it, `turn.failed` for anything else. The filter's
-	 * category and every other cause stay on the server.
+	 * filter refused it, `turn.search_refused` when the service's
+	 * knowledge-base tool did not accept the person's Search token,
+	 * `turn.failed` for anything else. The filter's category and every other
+	 * cause stay on the server.
 	 */
-	| { type: "error"; code: "turn.failed" | "turn.blocked" };
+	| {
+			type: "error";
+			code: "turn.failed" | "turn.blocked" | "turn.search_refused";
+	  };
 
 /** A stored message, as a thread is read back. */
 export interface ThreadMessage {

@@ -1,6 +1,6 @@
 /**
- * For tests: the query drafter, the index, the indexer, Prompt Shields, the
- * blob store and the settings store stood in for at their boundaries.
+ * For tests: the index, the indexer, Prompt Shields, the blob store and the
+ * settings store stood in for at their boundaries.
  */
 import { fakeBlob } from "@platform/storage/testing";
 import { fakeIndexer } from "./fake-indexer";
@@ -9,7 +9,6 @@ import { plantedShield } from "./fake-shield";
 
 export * from "./fake-config";
 export * from "./fake-indexer";
-export * from "./fake-models";
 export * from "./fake-search";
 export * from "./fake-shield";
 

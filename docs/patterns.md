@@ -112,15 +112,14 @@ flowchart LR
 
 **The problem.** If the assistant answers from a shared index, it can quote a document the person may not open. Prompt instructions ("don't reveal HR files") don't enforce anything. The restriction has to live in the query, and in everything that serves what the query found, such as pictures.
 
-**The pattern.** Every document's readers (Entra user and group object ids) are stored on its chunks when the library is loaded. With `enforceAccessControl` enabled, each search carries a filter built from the caller's **verified** identity, read from their account row and never from the request or the model. The filter sits outside the model's query plan, so relaxing the query cannot remove the access restriction. The same access rule applies to document and picture reads. Chunks that Prompt Shields hasn't checked, or has flagged, are not served. An unidentified caller is refused under enforcement. [Adapting](adapting.md#what-you-change-and-what-it-costs) explains the operational choices.
+**The pattern.** Every document's readers (Entra user and group object ids) are stored on its chunks when the library is loaded. With `enforceAccessControl` enabled, each search carries a filter built from the caller's **verified** identity, read from their account row and never from the request or the model. The filter sits outside the query and the tags the model names, so relaxing those cannot remove the access restriction. The same access rule applies to document and picture reads. Chunks that Prompt Shields hasn't checked, or has flagged, are not served. An unidentified caller is refused under enforcement. [Adapting](adapting.md#what-you-change-and-what-it-costs) explains the operational choices.
 
 **It is a switch, on by default for a fresh hardened deployment.** The readers are recorded at every load, but the filter is applied only while the `access` document's `enforceAccessControl` is `true`. A new hardened deployment is seeded with it `true` and a demo with `false`; a deployment that already stores the document keeps its value. The sample library opens for anyone who signs in either way, since its `access.json` gives every file to `all`. On a demo, turn it on before you load anything restricted ([documents](documents.md#who-may-read-a-document)); a load that names readers while it is off says so.
 
 ```mermaid
 flowchart LR
-  q[question] --> plan[query plan<br/>small model, validated]
+  q[question] --> search[(AI Search<br/>hybrid + semantic rerank)]
   id[verified caller<br/>oid · groups] --> filter[access filter<br/>oids · groups · all]
-  plan --> search[(AI Search<br/>hybrid + semantic rerank)]
   filter --> search
   shield[shield filter<br/>injection eq false] --> search
   search --> chunks[only chunks the person may read]

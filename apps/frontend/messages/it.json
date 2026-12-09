@@ -536,6 +536,7 @@
 		"handshake_failed": "Il canale vocale non si è aperto.",
 		"settings_refused": "Il servizio vocale ha rifiutato le impostazioni audio di questa sessione — riapri il canale e, se hai cambiato la regolazione della voce, prova un'altra riduzione del rumore.",
 		"account_deactivated": "Questo account è stato disattivato.",
+		"search_refused": "Non è stato possibile cercare nella libreria a tuo nome: il tuo accesso non è stato accettato, quasi sempre perché è scaduto. Esci e accedi di nuovo.",
 		"erase_incomplete": "Non è stato possibile eliminare tutto. Riprova per ripetere i passaggi rimanenti. Contatta l’organizzazione che gestisce l’app se l’eliminazione continua a non riuscire.",
 		"unsupported_type": "Questo tipo di file non può essere mostrato qui.",
 		"unavailable": "Il servizio non è disponibile in questo momento. Riprova tra poco.",

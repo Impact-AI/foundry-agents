@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import { knowledgeSettings } from "../config/knowledge";
+import type { SearchRead } from "../index/client";
 import { FIELD } from "../index/definition";
+import type { ChunkDocument } from "../index/documents";
 import { oneOf } from "../index/odata";
-import { walkChunks } from "../index/reads";
+import { jobRead } from "../index/permissions";
+import { JOB_PAGE_DEADLINE_MS, walkChunks } from "../index/reads";
 import { type ChunkPatch, mergeChunks } from "../index/writes";
 import { shield } from "./client";
 
@@ -56,6 +59,13 @@ export interface ShieldOptions {
 	 * load is not failed by another's text. Absent: every failure throws.
 	 */
 	library?: string;
+	/**
+	 * The index whose chunks are read and stamped. Absent: the one index, as
+	 * the job reads it. The staging index while Azure AI Search enforces the
+	 * readers: a chunk gets its verdict there, before it is ever copied to
+	 * where a search, or the knowledge base, can reach it.
+	 */
+	read?: SearchRead;
 }
 
 /** Chunks read before their verdicts are written back. */
@@ -63,6 +73,20 @@ const WINDOW = 100;
 
 export function textHash(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
+}
+
+/**
+ * Whether the chunk carries a verdict about the text it holds now. The one
+ * form of the rule: the scan reads again what fails it, and nothing is
+ * copied or kept on a verdict that fails it.
+ */
+export function verdictStands(
+	chunk: Pick<ChunkDocument, "chunk" | "injection" | "shieldedHash">,
+): boolean {
+	return (
+		typeof chunk.injection === "boolean" &&
+		chunk.shieldedHash === textHash(chunk.chunk ?? "")
+	);
 }
 
 interface Pending {
@@ -89,22 +113,28 @@ export async function shieldChunks(
 	// from one on the text this load is answerable for.
 	const own: Pending[] = [];
 	const others: Pending[] = [];
+	const read = options.read ?? (await jobRead());
 	const flush = async (window: Pending[], tolerant: boolean) => {
 		const batch = window.splice(0);
-		if (tolerant) await scanOrWithhold(batch, report);
-		else await scanWindow(batch, report);
+		if (tolerant) await scanOrWithhold(batch, report, read);
+		else await scanWindow(batch, report, read);
 	};
-	for await (const chunk of walkChunks(filter, [
-		FIELD.chunk,
-		FIELD.path,
-		FIELD.library,
-		FIELD.injection,
-		FIELD.shieldedHash,
-	])) {
+	// Every chunk, whoever may read it: an elevated read where Search trims.
+	for await (const chunk of walkChunks(
+		filter,
+		[
+			FIELD.chunk,
+			FIELD.path,
+			FIELD.library,
+			FIELD.injection,
+			FIELD.shieldedHash,
+		],
+		read,
+		JOB_PAGE_DEADLINE_MS,
+	)) {
+		if (verdictStands(chunk)) continue;
 		const text = chunk.chunk ?? "";
 		const hash = textHash(text);
-		if (typeof chunk.injection === "boolean" && chunk.shieldedHash === hash)
-			continue;
 		const foreign =
 			options.library !== undefined && chunk.library !== options.library;
 		const window = foreign ? others : own;
@@ -123,7 +153,11 @@ export async function shieldChunks(
  * that may be served under a stale verdict is not a thing to report and
  * move past.
  */
-async function scanOrWithhold(window: Pending[], report: ShieldReport) {
+async function scanOrWithhold(
+	window: Pending[],
+	report: ShieldReport,
+	read: SearchRead,
+) {
 	const before = {
 		scanned: report.scanned,
 		flagged: report.flagged.length,
@@ -131,12 +165,15 @@ async function scanOrWithhold(window: Pending[], report: ShieldReport) {
 	};
 	const progress: Progress = { step: "asking Prompt Shields" };
 	try {
-		await scanWindow(window, report, progress);
+		await scanWindow(window, report, read, progress);
 	} catch (err) {
 		// Nothing of this window was kept, whatever it had counted on the way.
 		report.scanned = before.scanned;
 		report.flagged.length = before.flagged;
-		await mergeChunks(window.map((chunk) => withdrawn(chunk.chunkId)));
+		await mergeChunks(
+			window.map((chunk) => withdrawn(chunk.chunkId)),
+			read,
+		);
 		report.withheld = before.withheld + window.length;
 		console.warn(
 			`[shield] ${window.length} chunk(s) of other libraries (${[...new Set(window.map((c) => c.path))].join(", ")}) are unserved until a scan reads them; ${progress.step} failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -155,13 +192,19 @@ interface Progress {
 /** The hash of each chunk's text as the index holds it now; a chunk that is gone has none. */
 async function currentHashes(
 	window: readonly Pending[],
+	read: SearchRead,
 ): Promise<Map<string, string>> {
 	const now = new Map<string, string>();
 	// `search.in` has no escape for its delimiter; a key holding it is read
 	// as absent, and so is never stamped.
 	const keys = window.map((c) => c.chunkId).filter((k) => !k.includes("|"));
 	if (keys.length === 0) return now;
-	for await (const chunk of walkChunks(oneOf(FIELD.key, keys), [FIELD.chunk]))
+	for await (const chunk of walkChunks(
+		oneOf(FIELD.key, keys),
+		[FIELD.chunk],
+		read,
+		JOB_PAGE_DEADLINE_MS,
+	))
 		now.set(chunk.chunkId, textHash(chunk.chunk ?? ""));
 	return now;
 }
@@ -174,6 +217,7 @@ async function currentHashes(
 async function scanWindow(
 	window: Pending[],
 	report: ShieldReport,
+	read: SearchRead,
 	progress?: Progress,
 ) {
 	if (window.length === 0) return;
@@ -202,7 +246,7 @@ async function scanWindow(
 	await send();
 	// The text may have moved while Prompt Shields read it.
 	if (progress) progress.step = "reading the chunks back from the index";
-	const now = await currentHashes(window);
+	const now = await currentHashes(window, read);
 	const patches: ChunkPatch[] = [];
 	for (const [i, chunk] of window.entries()) {
 		const current = now.get(chunk.chunkId);
@@ -223,5 +267,5 @@ async function scanWindow(
 	}
 	// A chunk deleted between the read above and this write is its own end.
 	if (progress) progress.step = "writing the verdicts to the index";
-	await mergeChunks(patches);
+	await mergeChunks(patches, read);
 }

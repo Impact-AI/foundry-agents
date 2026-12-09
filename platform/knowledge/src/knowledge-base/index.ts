@@ -1,6 +1,8 @@
 export {
+	KNOWLEDGE_BASE_MCP_API_VERSION,
 	KNOWLEDGE_BASE_PREVIEW_API_VERSION,
 	knowledgeBaseDefinition,
+	knowledgeBaseMcpUrl,
 	knowledgeBaseRetrieveUrl,
 	knowledgeBaseUrl,
 	knowledgeSourceDefinition,
@@ -19,4 +21,6 @@ export {
 	referencedChunks,
 	resetKnowledgeBaseRetriever,
 	setKnowledgeBaseRetriever,
+	type ToolResultDocument,
+	toolResultDocuments,
 } from "./search";

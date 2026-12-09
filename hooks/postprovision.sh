@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # After the template: the sign-in callback on the Entra app registration,
 # project connections to a knowledge base's MCP endpoint deleted, since
-# nothing uses one, the project's Application Insights connection deleted
-# unless AGENT_TRACING asks for it, and, behind Front Door, the edge's private link to the
+# nothing uses one unless RETRIEVAL_TOOL is foundry, the project's Application Insights connection deleted
+# unless AGENT_TRACING asks for it, with RETRIEVAL_TOOL at foundry a warning where the project's
+# identity still holds Search Index Data Contributor, and, behind Front Door, the edge's private link to the
 # Container Apps environment approved. Control-plane and Microsoft Graph calls only; what
 # lives inside the data services is written by the migrate job after the
 # deploy.
@@ -18,13 +19,16 @@ set -euo pipefail
 # registration preprovision made (hooks/entra.sh). Never fails the provision.
 bash "$(dirname "$0")/entra.sh" redirect || true
 
-# The backend asks the knowledge base itself, on both channels; a project
-# connection to a base's MCP endpoint (category RemoteTool, a target under
-# /knowledgebases/) is one nothing uses. Deleted where it is left; never
-# fails the provision.
+# By default the backend asks the knowledge base itself, on both channels; a
+# project connection to a base's MCP endpoint (category RemoteTool, a target
+# under /knowledgebases/) is then one nothing uses. Deleted where it is left;
+# never fails the provision. With RETRIEVAL_TOOL=foundry the template makes
+# exactly such a connection for the agents' own tool, so none is deleted.
 if [ -n "${AZURE_OPENAI_RESOURCE_NAME:-}" ] && [ -n "${FOUNDRY_PROJECT_ENDPOINT:-}" ]; then
 	connections="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_RESOURCE_GROUP/providers/Microsoft.CognitiveServices/accounts/$AZURE_OPENAI_RESOURCE_NAME/projects/${FOUNDRY_PROJECT_ENDPOINT##*/}/connections"
-	if names="$(az rest --method get --url "$connections?api-version=2025-10-01-preview" \
+	if [ "${RETRIEVAL_TOOL:-}" = "foundry" ]; then
+		:
+	elif names="$(az rest --method get --url "$connections?api-version=2025-10-01-preview" \
 		--query "value[?properties.category=='RemoteTool' && contains(properties.target, '/knowledgebases/')].name" -o tsv)"; then
 		while read -r name; do
 			[ -n "$name" ] || continue
@@ -60,6 +64,28 @@ if [ -n "${AZURE_OPENAI_RESOURCE_NAME:-}" ] && [ -n "${FOUNDRY_PROJECT_ENDPOINT:
 		fi
 		;;
 	esac
+	# With RETRIEVAL_TOOL=foundry the knowledge base's tool searches as the
+	# project's identity, and the template gives it Search Index Data Reader in
+	# the contributor's place (infra/modules/agent-service.bicep). A provision
+	# removes no assignment, so a deployment provisioned before the setting
+	# keeps Search Index Data Contributor, the role Search grants an elevated
+	# read. Named with the command that removes it and never removed here: an
+	# assignment is its owner's to take away. Never fails the provision.
+	if [ "${RETRIEVAL_TOOL:-}" = "foundry" ] && [ -n "${AZURE_SEARCH_ENDPOINT:-}" ]; then
+		service="${AZURE_SEARCH_ENDPOINT#*://}"
+		service="${service%%.*}"
+		assignments="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$AZURE_RESOURCE_GROUP/providers/Microsoft.Search/searchServices/$service/providers/Microsoft.Authorization/roleAssignments"
+		if principal="$(az rest --method get --url "${connections%/connections}" --url-parameters api-version=2025-12-01 --query identity.principalId -o tsv)" && [ -n "$principal" ] &&
+			held="$(az rest --method get --url "$assignments" --url-parameters api-version=2022-04-01 "\$filter=principalId eq '$principal'" \
+				--query "value[?ends_with(properties.roleDefinitionId, '/8ebe5a00-799e-43f5-93ac-243d3dce84a7')].id" -o tsv)"; then
+			while read -r id; do
+				[ -n "$id" ] || continue
+				echo "postprovision: the Foundry project's identity holds Search Index Data Contributor on the search service $service, which a provision never removes, so Search grants an elevated read to a tool that runs as that identity although RETRIEVAL_TOOL is foundry. Remove it: az role assignment delete --ids $id" >&2
+			done <<<"$held"
+		else
+			echo "postprovision: the Foundry project's role assignments on the search service $service could not be read; with RETRIEVAL_TOOL at foundry, check that its identity holds no Search Index Data Contributor there (docs/security.md, Who can read around the trimming)" >&2
+		fi
+	fi
 fi
 
 [ -n "${FRONT_DOOR_ENDPOINT:-}" ] || exit 0

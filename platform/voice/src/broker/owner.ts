@@ -1,11 +1,8 @@
 import {
 	type AgentHost,
-	type DocumentSource,
 	type LiveVoiceBinding,
 	type LiveVoiceRequest,
 	NOT_AVAILABLE_OUTPUT,
-	namedSources,
-	uniqueSources,
 } from "@platform/agent";
 import type { Tier } from "@platform/identity/claims";
 import { endSession, renewSession } from "@platform/metering";
@@ -49,6 +46,7 @@ import {
 	UNANSWERED_NOTE,
 } from "./response-failure";
 import type { SessionRecord, SessionStore } from "./store";
+import { TurnSources } from "./turn-sources";
 import { TurnClock } from "./turn-timing";
 
 /**
@@ -62,9 +60,9 @@ import { TurnClock } from "./turn-timing";
  *     which the host writes into the thread when the session ends;
  *   - the pane's events, sent to the browser in order, the documents an
  *     answer drew on among them, decided as a typed turn's are
- *     (`namedSources`): what the session's calls retrieved since the
- *     person last spoke, by the backend's tools, under the first answer
- *     that called nothing;
+ *     (`namedSources`, `turn-sources.ts`): of what the session's calls
+ *     retrieved since the person last spoke, by the backend's tools, the
+ *     documents the turn's answers name, each under the first that does;
  *   - the answers to the session's calls: a tool of the backend's run here
  *     as the person, a control sent to the browser and its answer carried
  *     back — or `not_answered` once the browser has had its time — and,
@@ -240,7 +238,7 @@ export class SessionOwner {
 	/** Audio frames the browser could not take. */
 	private droppedOut = 0;
 	/** What the session's calls retrieved since the person last spoke, for the sources under the answer. */
-	private retrieved: DocumentSource[] = [];
+	private readonly drawnOn = new TurnSources();
 	/** Responses that called a tool that retrieves, whose words come before what it found, never the answer the sources go under. */
 	private readonly retrieving = new Set<string>();
 	/** The voice's items the session placed in its conversation: a filler spoken on speech-to-speech is put out and never placed. */
@@ -716,7 +714,7 @@ export class SessionOwner {
 		if (this.ending) return;
 		if (tools.onServer(event.name)) {
 			const { output, sources } = await tools.run(event.name, event.arguments);
-			this.retrieved = uniqueSources(this.retrieved, sources);
+			this.drawnOn.add(sources);
 			this.output(event.call_id, output);
 			return;
 		}
@@ -812,7 +810,7 @@ export class SessionOwner {
 	private newTurn(how: "spoken" | "typed"): void {
 		this.clock.begin(how);
 		this.voiced.clear();
-		this.retrieved = [];
+		this.drawnOn.begin();
 		this.rounds = 0;
 		this.failures = 0;
 		this.admitted = false;
@@ -921,16 +919,16 @@ export class SessionOwner {
 	/**
 	 * The documents an answer drew on, once its response is done: only words
 	 * that are not a filler, in a response that retrieved nothing itself —
-	 * one that only drove the stage is an answer, as a typed turn's is.
+	 * one that only drove the stage is an answer, as a typed turn's is. The
+	 * voice goes on after a control, so they are decided against the turn's
+	 * answers so far, and a document is sent once.
 	 */
 	private sourcesAfter(responseId: string): void {
 		const text = this.answers.get(responseId);
 		this.answers.delete(responseId);
 		if (this.retrieving.delete(responseId) || !text) return;
-		if (!this.retrieved.length) return;
-		const sources = namedSources(text, this.retrieved);
-		this.retrieved = [];
-		this.emit({ type: "sources", sources });
+		const sources = this.drawnOn.after(text);
+		if (sources.length) this.emit({ type: "sources", sources });
 	}
 
 	private responded(

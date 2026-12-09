@@ -32,9 +32,19 @@ check_component MEMORY_STORE foundry own
 check_component HISTORY_STORE own foundry
 check_component VOICE_ENGINE cascade speechToSpeech
 check_component RETRIEVAL_ENGINE hybrid knowledgeBase
+check_component RETRIEVAL_TOOL own foundry
 if [ "$private_networking" = "true" ] && [ "${MEMORY_STORE:-}" = "foundry" ]; then
 	refuse "agent.memory.store_unreachable_private: memory.store is foundry on a private deployment (PRIVATE_NETWORKING), where the Foundry memory store extraction calls the account from public Microsoft addresses and is refused 403; Microsoft documents that VNet integration is not supported for memory stores. Set MEMORY_STORE=own (azd env set MEMORY_STORE own), and memory.store to own in the app/agent document if it exists."
 fi
+# The Agent Service's traces may hold a response's structured inputs, the
+# person's Search token among them when the service runs the search.
+case "${AGENT_TRACING:-false}" in
+[Tt][Rr][Uu][Ee])
+	if [ "${RETRIEVAL_TOOL:-}" = "foundry" ]; then
+		refuse "knowledge.retrieval.tool_traced: retrieval.tool is foundry with the Agent Service tracing on (AGENT_TRACING), where each response of a typed turn carries the Azure AI Search token of the person asking as a structured input and the traces may hold it. Set AGENT_TRACING=false (azd env set AGENT_TRACING false), or RETRIEVAL_TOOL=own (azd env set RETRIEVAL_TOOL own) and retrieval.tool to own in the app/knowledge document if it exists."
+	fi
+	;;
+esac
 # Zones go with the network. The template would make a zone-redundant
 # Container Apps environment with no subnet, which the platform refuses after
 # the data services exist, Cosmos DB among them in a mode it cannot leave.

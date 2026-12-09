@@ -17,8 +17,8 @@ param vaultUri string
 param settingsEndpoint string
 @description('The Cosmos DB account endpoint and the database on it that holds the accounts, the persona and the thread index.')
 param cosmos { endpoint: string, database: string }
-@description('The Foundry project the agent runs in and the guardrail its versions carry.')
-param foundry { endpoint: string, raiPolicy: string }
+@description('The Foundry project the agent runs in, the guardrail its versions carry, the one a toolbox screens a tool\'s results with, and the connection the knowledge base\'s tool runs under (empty: none was made).')
+param foundry { endpoint: string, raiPolicy: string, knowledgeConnection: string }
 @description('The container every library is uploaded to: the job describes and indexes it, the backend reads its pictures and its text documents.')
 param libraryContainer string
 @description('The container the deployment\'s logo is read from, apart from the library.')
@@ -37,10 +37,12 @@ param insightsConnectionString string
 param hardened bool
 @description('Whether the data services sit behind private endpoints with their public listeners off: the backend keeps memory in its own store then, since the Foundry memory store\'s extraction calls the account from outside the network.')
 param privateNetworking bool
-@description('Whether the knowledge base\'s planning deployment is made: the job then gives the base its model, so a search may run above minimal effort.')
+@description('Whether the Foundry project is connected to Application Insights, so the Agent Service traces every turn: the backend and the job then refuse `retrieval.tool` at `foundry`, whose responses carry the person\'s Search token where a trace may hold it.')
+param agentTracing bool
+@description('Whether the knowledge base\'s own planning deployment is made (`models.knowledgeBase`): the job then writes it into the base, and the `chat` deployment otherwise, so a search may run above minimal effort either way.')
 param knowledgeBasePlanner bool
 @description('The components the deploy chose, each the starting value of its settings field; empty is the shipped default.')
-param components { memoryStore: string, historyStore: string, retrievalEngine: string, voiceEngine: string }
+param components { memoryStore: string, historyStore: string, retrievalEngine: string, retrievalTool: string, voiceEngine: string }
 @description('The business system the records adapter reads and the scope its token is requested for; an empty URL reads the sample records.')
 param records { url: string, scope: string }
 @description('How people sign in: entra, the identity provider, or local, a named demo sign-in. Hardened forces entra.')
@@ -85,9 +87,11 @@ var env = [
   { name: 'AUTH_REQUIRE_ROLE', value: authRequireRole ? '1' : '' }
   { name: 'HARDENED', value: string(hardened) }
   { name: 'PRIVATE_NETWORKING', value: string(privateNetworking) }
+  { name: 'AGENT_TRACING', value: string(agentTracing) }
   { name: 'MEMORY_STORE', value: components.memoryStore }
   { name: 'HISTORY_STORE', value: components.historyStore }
   { name: 'RETRIEVAL_ENGINE', value: components.retrievalEngine }
+  { name: 'RETRIEVAL_TOOL', value: components.retrievalTool }
   { name: 'VOICE_ENGINE', value: components.voiceEngine }
   { name: 'COSMOS_ENDPOINT', value: cosmos.endpoint }
   { name: 'COSMOS_DATABASE', value: cosmos.database }
@@ -97,6 +101,7 @@ var env = [
   { name: 'REDIS_RETRY_COOLDOWN_MS', value: '' }
   { name: 'FOUNDRY_PROJECT_ENDPOINT', value: foundry.endpoint }
   { name: 'FOUNDRY_RAI_POLICY', value: foundry.raiPolicy }
+  { name: 'FOUNDRY_KNOWLEDGE_CONNECTION', value: foundry.knowledgeConnection }
   { name: 'FOUNDRY_MEMORY_STORE', value: '' }
   { name: 'FOUNDRY_REQUEST_DEADLINE_MS', value: '' }
   { name: 'AZURE_OPENAI_RESOURCE_NAME', value: modelsResourceName }
@@ -109,12 +114,10 @@ var env = [
   { name: 'AZURE_OPENAI_REALTIME_MODEL', value: models.?realtime.?model ?? '' }
   { name: 'AZURE_OPENAI_REALTIME_ALTERNATE_DEPLOYMENT', value: models.?realtimeAlternate.?name ?? '' }
   { name: 'AZURE_OPENAI_REALTIME_ALTERNATE_MODEL', value: models.?realtimeAlternate.?model ?? '' }
-  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT', value: knowledgeBasePlanner ? models.knowledgeBase!.name : '' }
-  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_MODEL', value: knowledgeBasePlanner ? models.knowledgeBase!.model : '' }
+  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT', value: knowledgeBasePlanner ? models.knowledgeBase!.name : models.chat.name }
+  { name: 'AZURE_OPENAI_KNOWLEDGE_BASE_MODEL', value: knowledgeBasePlanner ? models.knowledgeBase!.model : models.chat.model }
   { name: 'AZURE_SEARCH_ENDPOINT', value: searchEndpoint }
   { name: 'AZURE_SEARCH_INDEX', value: searchIndex }
-  { name: 'KNOWLEDGE_PLANNER_DEADLINE_MS', value: '' }
-  { name: 'KNOWLEDGE_PLANNER_INFLIGHT', value: '' }
   { name: 'AZURE_STORAGE_ACCOUNT', value: storageAccount }
   { name: 'AZURE_STORAGE_ENDPOINT', value: '' }
   { name: 'AZURE_STORAGE_CONTAINER', value: libraryContainer }

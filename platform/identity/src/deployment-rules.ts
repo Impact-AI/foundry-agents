@@ -35,6 +35,20 @@ const roleGatedAdmission: DeploymentRule = {
 			: null,
 };
 
+/**
+ * `AUTH_SEARCH_PERMISSIONS` asks every sign-in for the person's own Azure AI
+ * Search token, which only the identity provider issues: under the local
+ * sign-in there is nobody to issue one, and a deployment that enforced by
+ * it would answer every search with nothing.
+ */
+const searchPermissions: DeploymentRule = {
+	check: (env) =>
+		isOn(env.AUTH_SEARCH_PERMISSIONS) &&
+		parseAuthMode(env.AUTH_MODE?.trim()) === "local"
+			? "AUTH_SEARCH_PERMISSIONS is on and AUTH_MODE is local — a person's Azure AI Search token comes from the identity provider's sign-in, and a local sign-in has none; set AUTH_MODE to entra, or turn AUTH_SEARCH_PERMISSIONS off."
+			: null,
+};
+
 /** Shorter than this a secret is a guess away: the template generates 64 characters. */
 const AUTH_SECRET_MIN_LENGTH = 32;
 
@@ -97,4 +111,5 @@ export const identityDeploymentRules: readonly DeploymentRule[] = [
 	signInMode,
 	roleGatedAdmission,
 	providerSignIn,
+	searchPermissions,
 ];

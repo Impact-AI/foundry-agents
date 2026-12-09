@@ -103,3 +103,25 @@ test("every reply ends with suggestNext, and the spoken variant changes the regi
 		120,
 	);
 });
+
+test("while the Agent Service runs the knowledge search, the block names it in words, on either channel, and promises no media URL from it", () => {
+	for (const channel of ["written", "spoken"] as const) {
+		const handed = surfaceBlock(
+			{ enabledTools: SERVER, handedOver: [KNOWLEDGE_SEARCH] },
+			channel,
+		);
+		// The tool is the service's, under a name of its own: the function's is not written.
+		expect(named(handed)).not.toContain(KNOWLEDGE_SEARCH);
+		expect(handed).toContain(
+			"- the knowledge base search — the knowledge base",
+		);
+		expect(handed).toContain(
+			"your first act is a search of the knowledge base",
+		);
+		expect(handed).toContain("No media URL comes with them");
+		expect(handed).not.toContain("media URLs");
+		// Everything else is the turn's as before.
+		expect(named(handed)).toContain(LOOKUP_RECORD);
+		expect(handed).toContain("When the knowledge base comes back empty");
+	}
+});

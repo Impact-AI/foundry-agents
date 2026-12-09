@@ -3,7 +3,11 @@ import { isBodyOverLimit } from "@platform/http/request-limit";
 import { keepStreamAlive } from "@platform/http/streaming";
 import { errorCodeOf, retryAfterSeconds } from "../errors";
 import type { Locale } from "../i18n/locales";
-import { type CallerClaims, callerAssertion } from "../identity";
+import {
+	type CallerClaims,
+	callerAssertion,
+	SEARCH_TOKEN_HEADER,
+} from "../identity";
 
 /**
  * The one way this app reaches the backend. Every call carries a caller
@@ -17,6 +21,8 @@ export interface Caller {
 	claims: CallerClaims;
 	/** Resolved here, by the one order, so the backend answers in the language the page is in. */
 	locale: Locale;
+	/** The person's own Azure AI Search token, where the deployment asks a sign-in for one (`../search-token`); forwarded as it is. */
+	searchToken?: string;
 }
 
 export class BackendError extends Error {
@@ -65,7 +71,7 @@ export function isAbort(err: unknown, signal?: AbortSignal): boolean {
 	);
 }
 
-/** The headers every call carries: the assertion and the language, beside any the call adds. */
+/** The headers every call carries: the assertion and the language — and the person's Search token where there is one — beside any the call adds. */
 export async function callerHeaders(
 	caller: Caller,
 	headers: Record<string, string> = {},
@@ -75,6 +81,9 @@ export async function callerHeaders(
 		...headers,
 		Authorization: `Bearer ${token}`,
 		"Accept-Language": caller.locale,
+		...(caller.searchToken
+			? { [SEARCH_TOKEN_HEADER]: caller.searchToken }
+			: {}),
 	};
 }
 

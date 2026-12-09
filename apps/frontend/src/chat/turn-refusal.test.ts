@@ -43,3 +43,12 @@ test("a typed turn refused while the voice channel still holds the thread is nam
 		retryAfter: 60,
 	});
 });
+
+test("a run whose search did not accept the person's sign-in says to sign in again, not that an answer was cut off", () => {
+	expect(readTurnRefusal(runError("turn.search_refused"))).toEqual({
+		code: "search_refused",
+		retryAfter: 0,
+	});
+	expect(wasBlocked(runError("turn.search_refused"))).toBe(false);
+	expect(readTurnRefusal(runError("turn.failed"))).toBeNull();
+});

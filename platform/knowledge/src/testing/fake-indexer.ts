@@ -12,14 +12,17 @@ import type {
 } from "@azure/search-documents";
 import type { FakeBlob } from "@platform/storage/testing";
 import {
+	type PermissionFilterOption,
+	setPermissionIndexWriter,
 	setSearchIndexClient,
 	setSearchIndexerClient,
 	setSearchRestWriter,
+	setStagingSearchClient,
 } from "../index/client";
-import { FIELD } from "../index/definition";
+import { FIELD, stagingIndexName } from "../index/definition";
 import type { ChunkDocument } from "../index/documents";
 import type { KnowledgeBaseBody } from "../knowledge-base/definition";
-import type { FakeIndex } from "./fake-search";
+import { type FakeIndex, fakeIndex } from "./fake-search";
 
 /**
  * The indexer stood in for, over the blob store's and the index's own
@@ -40,6 +43,9 @@ import type { FakeIndex } from "./fake-search";
 
 export interface FakeIndexer {
 	index: SearchIndex | null;
+	/** The staging index's definition, and what it holds: where a run writes while the skillset projects into it. */
+	stagingIndex: SearchIndex | null;
+	staging: FakeIndex;
 	dataSource: SearchIndexerDataSourceConnection | null;
 	skillset: SearchIndexerSkillset | null;
 	indexer: SearchIndexer | null;
@@ -61,6 +67,12 @@ export interface FakeIndexer {
 	ocr: Map<string, string>;
 	/** The index's definition was deleted: what the job's rebuild does. */
 	deleted: string[];
+	/** The option each write of the index on the permissions version carried, in order. */
+	permissionWrites: PermissionFilterOption[];
+	/** Writes of the index on the SDK's own version, which end its trimming. */
+	plainIndexWrites: number;
+	/** The message the service refuses such a write with; null accepts it. */
+	permissionRefusal: string | null;
 	/**
 	 * Whether a blob gone since the last run has its chunks deleted. That
 	 * the policy reaches a projection's chunks is the real service's to
@@ -111,8 +123,11 @@ function pages(text: string, max: number, overlap: number): string[] {
 }
 
 export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
+	const served = index;
 	const fake: FakeIndexer = {
 		index: null,
+		stagingIndex: null,
+		staging: fakeIndex(),
 		dataSource: null,
 		skillset: null,
 		indexer: null,
@@ -126,6 +141,9 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 		endsAs: null,
 		ocr: new Map(),
 		deleted: [],
+		permissionWrites: [],
+		plainIndexWrites: 0,
+		permissionRefusal: null,
 		detectDeletions: true,
 		refreshMs: 0,
 	};
@@ -142,7 +160,7 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 			.digest("hex");
 	};
 
-	const dropParent = (parent: string) => {
+	const dropParent = (index: FakeIndex, parent: string) => {
 		for (const [key, doc] of index.documents)
 			if (doc.parentId === parent) index.documents.delete(key);
 	};
@@ -164,6 +182,10 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 		) as SplitSkill;
 		const [selector] = skillset.indexProjection?.selectors ?? [];
 		if (!selector) throw new Error("the skillset projects nothing");
+		const index =
+			selector.targetIndexName === fake.stagingIndex?.name
+				? fake.staging
+				: served;
 
 		const errors: { key: string; errorMessage: string; statusCode: number }[] =
 			[];
@@ -171,7 +193,7 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 		const present = new Set(store.objects.keys());
 		for (const [name, read] of seen)
 			if (!present.has(name)) {
-				if (fake.detectDeletions) write(() => dropParent(read.parent));
+				if (fake.detectDeletions) write(() => dropParent(index, read.parent));
 				seen.delete(name);
 			}
 		for (const [name, blob] of store.objects) {
@@ -253,15 +275,31 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 
 	setSearchIndexClient({
 		async getIndex(name: string) {
+			if (fake.stagingIndex?.name === name) return fake.stagingIndex;
 			if (!fake.index || fake.index.name !== name)
 				throw Object.assign(new Error("not found"), { statusCode: 404 });
 			return fake.index;
 		},
 		async createOrUpdateIndex(definition: SearchIndex) {
+			if (definition.name === stagingIndexName()) {
+				fake.stagingIndex = definition;
+				return definition;
+			}
+			fake.plainIndexWrites++;
 			fake.index = definition;
+			// The SDK's version carries no permission filter, and the service
+			// answers its write by clearing the marks and the option.
+			index.trimming = false;
 			return definition;
 		},
 		async deleteIndex(name: string) {
+			if (name === stagingIndexName()) {
+				// The SDK answers an index the service does not hold as done.
+				if (fake.stagingIndex) fake.deleted.push(name);
+				fake.stagingIndex = null;
+				fake.staging.documents.clear();
+				return;
+			}
 			// The service refuses to delete an index a knowledge source names.
 			const source = fake.knowledgeSource;
 			if (
@@ -278,6 +316,7 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 			fake.deleted.push(name);
 			fake.index = null;
 			index.documents.clear();
+			index.trimming = false;
 		},
 		async createOrUpdateKnowledgeSource(definition: KnowledgeSource) {
 			fake.knowledgeSource = definition;
@@ -311,6 +350,18 @@ export function fakeIndexer(store: FakeBlob, index: FakeIndex): FakeIndexer {
 			fake.knowledgeSource = null;
 		},
 	} as unknown as SearchIndexClient);
+	// The index with its permission filters: the option decides whether the
+	// index trims, and a write without one (the client above) ends it.
+	setPermissionIndexWriter(async (definition, option) => {
+		if (fake.permissionRefusal)
+			throw Object.assign(new Error(fake.permissionRefusal), {
+				statusCode: 400,
+			});
+		fake.index = definition;
+		fake.permissionWrites.push(option);
+		index.trimming = option === "enabled";
+	});
+	setStagingSearchClient(fake.staging.client);
 	setSearchRestWriter({
 		async put(url, body) {
 			fake.knowledgeBaseUrl = url;

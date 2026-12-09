@@ -29,6 +29,7 @@ export const problems = defineProblemCodes([
 	"agent.turn.forbidden_thread",
 	"agent.turn.duplicate",
 	"agent.turn.busy",
+	"agent.turn.search_token_refused",
 	"agent.voice.unheard",
 	"agent.voice.speech_to_speech_unconfigured",
 	"agent.voice.transcriber_replaced",

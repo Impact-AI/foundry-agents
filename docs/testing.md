@@ -61,6 +61,7 @@ The fake Foundry stands in for agents and versions, conversations and their item
 - the tool loop with the browser's controls and a mixed response, and the step limit;
 - web search and its charge;
 - pictures deleted, and the skill reader in the version a turn runs on;
+- the knowledge base as the service's own tool (`foundry/service-knowledge.test.ts`): what each agent's version holds on each route, whose bearer and which route a turn's responses are asked with, a live session left on the backend's function, and a turn with no token of the person's refused before a model is asked;
 - the job's steps, and everything an erase reaches.
 
 ### Template
@@ -140,6 +141,8 @@ The ingestion is Azure's, and the stand-in indexer runs the template's definitio
 - A picture with text in it is found by that text; a picture with none yields no chunk and no failure.
 - On a chunk in the portal's search explorer: `oids`, `groups`, `title`, `summary` and `tags` decoded from the blob's metadata, and `injection: false` after the load.
 - Two people in different Entra groups, with `enforceAccessControl` on, each find their own restricted document and not the other's; a `local` sign-in finds only `all`.
+- With `access.enforcedBy` at `searchPermissions`: the same two-person check, by search and by voice. The stand-in index trims as Microsoft documents the service to, and Search refuses any token that is not a signed-in person's, so what a real person's token returns is shown only by a person signing in ([documents](documents.md#check-readers-on-a-hardened-deployment)).
+- With `retrieval.tool` at `foundry`: the same two-person check by a typed question, on each history store; a session signed in before the Search permission told that the library could not be searched as that person; the job's `agent` step making the typed version once, and a second run changing nothing; and a typed turn that searches, calls a stage control and then answers from what it found. The stand-in service accepts the definitions as the template writes them, refuses a response that lacks a required structured input and records each request's body; it does not search, trim or screen, and it does not hide a tool's header on a read.
 - A file deleted from the directory loses its chunks at the next load; an unchanged directory uploads nothing and the indexer reads nothing.
 - In hardened mode, the indexer reaches the private storage account (the trusted-service path) and the Foundry account.
 

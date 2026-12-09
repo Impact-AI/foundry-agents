@@ -19,7 +19,7 @@ type RealtimeDeployment = {
 }
 
 @export()
-@description('The knowledge base\'s planning model\'s deployment, without its capacity: that is set when the environment is deployed (`knowledgeBaseCapacity`). Made only with the `knowledgeBase` parameter on. The model must be one AI Search lists for a knowledge base.')
+@description('The knowledge base\'s planning model\'s deployment, without its capacity: that is set when the environment is deployed (`knowledgeBaseCapacity`). Made only with the `knowledgeBase` parameter on; without it the base plans with `chat`. The model must be one AI Search lists for a knowledge base.')
 type KnowledgeBaseDeployment = {
   @description('The deployment name the job writes into the knowledge base; AZURE_OPENAI_KNOWLEDGE_BASE_DEPLOYMENT.')
   name: string

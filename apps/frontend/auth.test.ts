@@ -186,3 +186,56 @@ test("a hardened deployment refuses to start in local mode", () => {
 		}),
 	).not.toThrow();
 });
+
+test("the sign-in asks for the Search permission and a refresh token only with the switch on, and the refresh token stays on the encrypted token: the session a browser reads never carries it", async () => {
+	const scopeOf = (config: ReturnType<typeof buildAuthConfig>) =>
+		(
+			effective(config.providers[0] as { options?: object }) as {
+				authorization?: { params?: { scope?: string } };
+			}
+		).authorization?.params?.scope;
+	const signIn = {
+		token: { sub: "sub-1" },
+		user: { id: "sub-1" },
+		account: {
+			provider: ENTRA_PROVIDER_ID,
+			providerAccountId: "sub-1",
+			type: "oidc",
+			refresh_token: "refresh-1",
+			access_token: "access-1",
+		},
+		profile: { oid: "oid-1", roles: ["user"] },
+	} as JwtParams;
+	expect(scopeOf(entra)).toBe("openid profile email");
+	expect(await entra.callbacks.jwt(signIn)).not.toHaveProperty(
+		"searchRefreshToken",
+	);
+
+	restore = scopedEnv({ AUTH_MODE: "entra", AUTH_SEARCH_PERMISSIONS: "1" });
+	const asking = buildAuthConfig("entra");
+	expect(scopeOf(asking)).toBe(
+		"openid profile email offline_access https://search.azure.com/user_impersonation",
+	);
+	const token = await asking.callbacks.jwt(signIn);
+	expect(token).toMatchObject({
+		sub: "oid-1",
+		searchRefreshToken: "refresh-1",
+	});
+	const session = await asking.callbacks.session({
+		session: { user: { email: "ada@example.com" }, expires: "" },
+		token,
+	} as SessionParams);
+	expect(JSON.stringify(session)).not.toContain("refresh-1");
+	expect(JSON.stringify(session)).not.toContain("access-1");
+});
+
+test("asking a sign-in for a Search token under the local sign-in refuses to start", () => {
+	expect(() =>
+		assertDeploymentSafe(identityDeploymentRules, {
+			CONTAINER_APP_NAME: "frontend",
+			AUTH_SECRET: "0123456789abcdef0123456789abcdef",
+			AUTH_MODE: "local",
+			AUTH_SEARCH_PERMISSIONS: "1",
+		}),
+	).toThrow("AUTH_SEARCH_PERMISSIONS is on and AUTH_MODE is local");
+});

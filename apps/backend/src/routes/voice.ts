@@ -6,7 +6,12 @@ import type {
 } from "@platform/voice";
 import { type Context, Hono } from "hono";
 import type { AppEnv } from "../auth/context";
-import { accessOf, requireStanding, stillAdmitted } from "../auth/standing";
+import {
+	accessOf,
+	callerIdentity,
+	requireStanding,
+	stillAdmitted,
+} from "../auth/standing";
 import type { BackendProduct } from "../backend-product";
 import { languageOf } from "../language";
 import { NO_STORE } from "./reply";
@@ -68,7 +73,13 @@ function voiceCallerOf(
 	};
 }
 
-/** The account the session reads and writes, who is asking, and a voice tester's tuning, from the verified assertion and the row. */
+/**
+ * The account the session reads and writes, who is asking, and a voice
+ * tester's tuning, from the verified assertion and the row. The person's
+ * Search token, where one was forwarded, is the one this upgrade carried:
+ * the session holds it to its end, and a search made after the token's own
+ * end is refused by name (`caller_token_expired`).
+ */
 async function liveCallerOf(
 	c: Context<AppEnv>,
 	product: BackendProduct,
@@ -78,7 +89,7 @@ async function liveCallerOf(
 	return {
 		voice: voiceCallerOf(c, product),
 		resourceId: who.sub,
-		identity: { oid: who.sub, groups: access.groups, tier: access.tier },
+		identity: callerIdentity(c),
 		tuning: await sessionTuningOf(c.get("account") ?? null, access.tier),
 		stillAdmitted: stillAdmitted(c),
 	};

@@ -26,6 +26,9 @@ export function wasBlocked(error: unknown): boolean {
 
 export function readTurnRefusal(error: unknown): TurnRefusal | null {
 	if (typeof error !== "object" || error === null) return null;
+	// The run began and the person's sign-in for the library was not accepted: sending again changes nothing.
+	if ((error as { code?: unknown }).code === "turn.search_refused")
+		return { code: "search_refused", retryAfter: 0 };
 	const failed = error as {
 		status?: unknown;
 		payload?: unknown;

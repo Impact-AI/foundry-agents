@@ -53,6 +53,8 @@ function checkedDefinition(value: unknown): Body {
 		} else if (tool.type === "web_search") {
 			if (!isSearchContextSize(tool))
 				throw new HttpError(400, "web_search names a context size");
+		} else if (tool.type === "mcp") {
+			checkedMcpTool(tool);
 		} else
 			throw new HttpError(
 				400,
@@ -66,6 +68,17 @@ function checkedDefinition(value: unknown): Body {
 	)
 		throw new HttpError(400, `The RAI policy '${String(policy)}' is invalid`);
 	return definition;
+}
+
+/** A remote MCP server as a tool: where it is, the project connection it runs under, and no approval asked of anybody. */
+function checkedMcpTool(tool: Body): Body {
+	text(tool, "server_label");
+	if (!/^https:\/\//.test(text(tool, "server_url")))
+		throw new HttpError(400, "an mcp tool's server_url is https");
+	text(tool, "project_connection_id");
+	if (tool.require_approval !== "never")
+		throw new HttpError(400, "nobody here approves a tool call");
+	return tool;
 }
 
 /** The scope a body names, refused as the service refuses it. */

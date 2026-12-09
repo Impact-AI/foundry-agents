@@ -7,6 +7,7 @@ import {
 	identityContainers,
 	scopeAssertion,
 } from "@platform/identity";
+import { PersonTokenRefusedError } from "@platform/knowledge";
 import { scopedEnv } from "@platform/test-support";
 import type { Hono } from "hono";
 import { createApp } from "./app";
@@ -374,5 +375,32 @@ test("a route that throws is a 500 and one line naming the route and the error, 
 		expect(error.mock.calls[0]).toHaveLength(1);
 	} finally {
 		error.mockRestore();
+	}
+});
+
+test("a route under which Search refused the person's own token answers 403 search_refused, the code the chat ends such a turn with: not a 500, and not an empty list", async () => {
+	const refusing = createApp({
+		host: untouched,
+		product,
+		broker: idleBroker(untouched),
+		ready: () => {
+			throw new PersonTokenRefusedError("refused", new Error("401"));
+		},
+	});
+	const error = spyOn(console, "error").mockImplementation(() => {});
+	const reported = spyOn(console, "log").mockImplementation(() => {});
+	try {
+		const res = await call(refusing, "GET", "/ready");
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ code: "search_refused" });
+		expect(res.headers.get("cache-control")).toBe("no-store");
+		// Not a failure of the service's: no 500 line.
+		expect(error).not.toHaveBeenCalled();
+		expect(reported.mock.calls.join(" ")).toContain(
+			"backend.knowledge.refused",
+		);
+	} finally {
+		error.mockRestore();
+		reported.mockRestore();
 	}
 });

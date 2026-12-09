@@ -46,6 +46,7 @@ export {
 	type ProductTurn,
 	type ProductVoice,
 	productTool,
+	type ServiceKnowledgeBase,
 	type SkillSource,
 	type ToolContext,
 	WEB_SEARCH,

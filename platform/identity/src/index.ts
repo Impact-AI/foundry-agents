@@ -33,6 +33,7 @@ export {
 	defineAssertion,
 	SCOPE_ASSERTION_TTL_SECONDS,
 	type ScopeClaims,
+	SEARCH_TOKEN_HEADER,
 	scopeAssertion,
 } from "./assertions";
 export * from "./claims";

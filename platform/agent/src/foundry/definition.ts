@@ -15,8 +15,15 @@ import type { AgentSettings, SearchContextSize } from "../settings";
  * client registered can be, since the controls are all of the product's.
  */
 
-/** The one structured input every response carries: the prompt's third part. */
+/** The structured input every response carries: the prompt's third part. */
 export const PERSONALIZATION_INPUT = "personalization";
+
+/**
+ * The structured input a response carries beside it when the version holds
+ * the knowledge base's tool: the signed-in person's own access token for
+ * Azure AI Search, as issued, with no `Bearer` before it.
+ */
+export const SEARCH_TOKEN_INPUT = "search_auth_token";
 
 export interface FunctionToolDefinition {
 	type: "function";
@@ -32,6 +39,46 @@ export interface WebSearchToolDefinition {
 	search_context_size: SearchContextSize;
 }
 
+/**
+ * A knowledge base as the service's own tool: its MCP endpoint, under a
+ * project connection, the one tool the base serves, never asking for
+ * approval. Who is asking is the one header: the person's Search token,
+ * which Azure AI Search trims the results to, written as a placeholder the
+ * service fills from the response's structured input
+ * ({@link SEARCH_TOKEN_INPUT}). The service shows the header to no reader:
+ * a version read back carries `headers: {}`, so what a version holds is
+ * told by its hash (`versions.ts`), never by its definition as read.
+ */
+export interface McpToolDefinition {
+	type: "mcp";
+	server_label: string;
+	server_url: string;
+	require_approval: "never";
+	allowed_tools: string[];
+	project_connection_id: string;
+	headers: Record<string, string>;
+}
+
+/** The one tool a knowledge base's MCP endpoint serves an agent. */
+const KNOWLEDGE_BASE_RETRIEVE = "knowledge_base_retrieve";
+
+function knowledgeBaseTool(base: {
+	serverUrl: string;
+	connection: string;
+}): McpToolDefinition {
+	return {
+		type: "mcp",
+		server_label: "knowledge-base",
+		server_url: base.serverUrl,
+		require_approval: "never",
+		allowed_tools: [KNOWLEDGE_BASE_RETRIEVE],
+		project_connection_id: base.connection,
+		headers: {
+			"x-ms-query-source-authorization": `{{${SEARCH_TOKEN_INPUT}}}`,
+		},
+	};
+}
+
 export interface PromptAgentDefinition {
 	kind: "prompt";
 	model: string;
@@ -40,7 +87,11 @@ export interface PromptAgentDefinition {
 		string,
 		{ description: string; schema: { type: "string" }; required: true }
 	>;
-	tools: (FunctionToolDefinition | WebSearchToolDefinition)[];
+	tools: (
+		| FunctionToolDefinition
+		| WebSearchToolDefinition
+		| McpToolDefinition
+	)[];
 	reasoning: {
 		effort: AgentSettings["reasoningEffort"];
 		summary: AgentSettings["reasoningSummary"];
@@ -55,6 +106,8 @@ export interface DefinitionInput {
 	clientTools: readonly ClientTool[];
 	/** The backend's tools this turn's shape enables. */
 	serverTools: ProductTools;
+	/** The knowledge base as the service's own tool, in place of the backend's; none: the backend's tools search. */
+	knowledgeBase?: { serverUrl: string; connection: string } | null;
 	/** Whether the operator left web search on. */
 	webSearch: boolean;
 	settings: Pick<
@@ -179,12 +232,24 @@ export async function agentDefinition(
 				schema: { type: "string" },
 				required: true,
 			},
+			// Required: a response that carries none is refused before a model is asked, never searched as nobody.
+			...(input.knowledgeBase
+				? {
+						[SEARCH_TOKEN_INPUT]: {
+							description:
+								"The signed-in person's access token for Azure AI Search, which the knowledge base's results are trimmed to.",
+							schema: { type: "string" as const },
+							required: true as const,
+						},
+					}
+				: {}),
 		},
 		tools: [
 			...input.clientTools.map((t) =>
 				functionTool(t.name, t.description, t.parameters),
 			),
 			...webSearchTool(input.webSearch, input.settings.webSearch.contextSize),
+			...(input.knowledgeBase ? [knowledgeBaseTool(input.knowledgeBase)] : []),
 			...server,
 		],
 		reasoning: {
