@@ -1,4 +1,7 @@
-import type { LiveHistoryLine } from "../../contract/host";
+import {
+	type LiveHistoryLine,
+	NOT_AVAILABLE_OUTPUT,
+} from "../../contract/host";
 import type { ThreadMessage, TurnPart } from "../../contract/messages";
 import type {
 	OpenCall,
@@ -119,8 +122,94 @@ export function openCalls(
 	return open;
 }
 
+/**
+ * The ids of the calls the latest exchange made to the named controls,
+ * from the conversation's newest items, newest first.
+ */
+export function callsTo(
+	newestFirst: readonly StoredItem[],
+	controls: { has(name: string): boolean },
+): Set<string> {
+	const said = newestFirst.findIndex(
+		(item) => item.type === "message" && item.role === "user",
+	);
+	const since = said < 0 ? newestFirst : newestFirst.slice(0, said);
+	return new Set(
+		since.flatMap((item) =>
+			item.type === "function_call" &&
+			item.call_id &&
+			item.name &&
+			controls.has(item.name)
+				? [item.call_id]
+				: [],
+		),
+	);
+}
+
 /** The newest items read to find the calls the latest exchange left open. */
 export const OPEN_CALL_WINDOW = 40;
+
+/**
+ * The newest items first read on a turn of the browser's answers, to count
+ * how often it has continued the person's latest message as well. A read
+ * this long that does not reach that message is read again, longer
+ * ({@link reachesSaid}).
+ */
+export const CONTINUATION_WINDOW = 100;
+
+/**
+ * Whether a read of a thread's newest items, newest first, reaches back to
+ * the person's latest message. One run may write any number of items after
+ * it — every response a call to several of the backend's tools — so no
+ * fixed window is sure to.
+ */
+export function reachesSaid(newestFirst: readonly StoredItem[]): boolean {
+	return newestFirst.some(
+		(item) => item.type === "message" && item.role === "user",
+	);
+}
+
+/**
+ * How many runs the browser has already started on the person's latest
+ * message, from the conversation's items back to that message, newest
+ * first: each run of outputs that answers a control is one, the backend's
+ * outputs a mixed response held beside it counted with it. An output the
+ * host wrote for a control the client lacks (`NOT_AVAILABLE_OUTPUT`) is
+ * the host's own, inside a run, and starts none. A model that ends every
+ * reply with a control is asked again each time the browser answers, so
+ * the host bounds the count (`foundry.maxSteps`): the runs, not the
+ * responses each of them asks for.
+ */
+export function continuations(
+	newestFirst: readonly StoredItem[],
+	controls: ReadonlySet<string>,
+): number {
+	const said = newestFirst.findIndex(
+		(item) => item.type === "message" && item.role === "user",
+	);
+	const since = said < 0 ? newestFirst : newestFirst.slice(0, said);
+	const ofControls = callsTo(since, controls);
+	let count = 0;
+	// Whether the run of outputs being read has been counted, or null between runs.
+	let counted: boolean | null = null;
+	for (const item of since) {
+		if (item.type !== "function_call_output") {
+			counted = null;
+			continue;
+		}
+		counted ??= false;
+		if (
+			!counted &&
+			item.call_id &&
+			ofControls.has(item.call_id) &&
+			item.output !== NOT_AVAILABLE_OUTPUT
+		) {
+			counted = true;
+			count += 1;
+		}
+	}
+	return count;
+}
 
 const NOT_ANSWERED = JSON.stringify({ error: "not_answered" });
 

@@ -361,7 +361,10 @@ Three things carry them to the model:
   gets this backend's own definitions, never the words the interface sent. So a
   call streams back as a tool call the interface runs and answers with a run of
   its own. The host accepts that run's trailing `tool` messages only for the
-  calls it left open. The context becomes the turn's `liveContext` lines, which
+  calls it left open. `clearStage` and `suggestNext` carry their status line
+  as `answer`: the host answers those calls itself, the interface runs them
+  and starts no run, and their results, sent beside another control's, are
+  left out. The context becomes the turn's `liveContext` lines, which
   the prompt renders as `<live_ui_context>`.
 - **On the live channel**, the voice agent holds the `live` surface's prompt
   and every function tool itself. A call reaches the socket the backend holds.

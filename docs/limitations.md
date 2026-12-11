@@ -466,7 +466,7 @@ Behavior of the model, the agent's versions and its tools.
 
 - *Whose:* The model, as observed.
 - *Evidence:* Observed model behavior.
-- *What Agent on Azure does:* A response that wrote words and called nothing but controls ends the turn, and a step that could end wordless is followed by one step with `tool_choice: "none"` ([Details](#a-turn-that-calls-only-stage-controls)).
+- *What Agent on Azure does:* A response that called nothing but controls the backend answers ends the turn once the turn has its words: one the client lacks, when the same response wrote them, and one whose status line the product gave it (`clearStage`, `suggestNext`), when that response or an earlier one of the run did. A step that could end wordless is followed by one step with `tool_choice: "none"`. The runs the browser starts by answering the other controls are bounded ([Details](#a-turn-that-calls-only-stage-controls)).
 
 **A new agent version can be missing from the listing.** The service's listing of an agent's versions can leave out a version made minutes before, while reading that version by its number returns it.
 
@@ -569,12 +569,19 @@ Agent on Azure doesn't send `detection_input`, which isn't among the documented 
 
 ### A turn that calls only stage controls
 
-A response that wrote words and called nothing but controls ends the turn. The `not_available` answer says the control is not on this client and to reply in words. The model can call it again regardless, so one more step with `tool_choice: "none"` follows either of these:
+A response that called nothing but controls the backend answers ends the turn once the turn has its words. The backend answers two kinds of control:
+
+- one this client did not register, with `not_available`: the turn ends when the same response wrote words;
+- one the product gave its status line (`answer` on the control's definition; in the sample, `clearStage` and `suggestNext`, which every reply ends with). Nothing in that line is for the model to go on from, so the backend writes it as the call's output, the browser still runs the control for what the person sees, and the interface starts no run on its result. The turn ends when the run has written words, in that response or an earlier one, such as one that also called a tool of the backend's. It ends too when the line has words (`clearStage`'s "Stage cleared."): the control did what was asked for, and the reply is that call with nothing said. A control whose line is empty (`suggestNext`), called before any words, is answered inside the run and the model is asked for its next step there. A client that answers one all the same is asked nothing: its run ends at once, with no response.
+
+The `not_available` answer says the control is not on this client and to reply in words. The model can call it again regardless, so one more step with `tool_choice: "none"` follows either of these:
 
 - a step that wrote nothing and called a control the client lacks;
 - a wordless step at the step limit.
 
-So a typed turn never ends with no words while nobody still has a call to answer. Whether the service accepts `tool_choice` beside an agent reference is untested against the service (the test stand-in accepts it); verify it on your deployment.
+A control whose answer is the browser's (in the sample, the six that put something on the stage) is different: the browser answers it and starts a run of its own, and the model is asked again with the answers. A model that ends that reply with such a control too is asked again for as long as it does, each time in a run of its own. Those runs are bounded by `agent.foundry.maxSteps`: the bound counts runs, not responses, the run the person's message began among them, and each run may itself ask for that many responses. Past it the answers are kept and the model is not asked (`agent.turn.continuations_spent`), so the replies up to the bound still reach the person, a restated one among them.
+
+So a typed turn never ends with no words while nobody still has a call to answer, unless that bound ended it or a control whose status line has words was the whole reply. Whether the service accepts `tool_choice` beside an agent reference is untested against the service (the test stand-in accepts it); verify it on your deployment.
 
 ### What the memory store keeps
 

@@ -9,13 +9,17 @@
  * call is still open, so the server would close it unanswered. The thread
  * says whether that is happening: its last message is the control's answer
  * (the follow-up is about to start), or an assistant turn whose calls the
- * page has not answered yet.
+ * page has not answered yet. A control the backend answers itself
+ * (`isSettledTool`) is neither: its call is never open and no run follows
+ * the page's answer, so a reply that ends with one is over.
  */
+
+import { isSettledTool, type StageToolBrief } from "../stage/tool-briefs";
 
 /** The parts of a thread message this reads. */
 export interface QueueMessage {
 	role: string;
-	toolCalls?: readonly { id: string }[];
+	toolCalls?: readonly { id: string; function?: { name?: string } }[];
 	toolCallId?: string;
 }
 
@@ -30,22 +34,42 @@ export const REST_MS = 300;
  */
 export const STALL_MS = 3_000;
 
-/** Whether the thread is at rest: no run, and no call waiting on the page or on a follow-up. */
+/**
+ * Whether the thread is at rest: no run, and no call waiting on the page or
+ * on a follow-up. `briefs` are the tools as the backend briefed them, which
+ * say the ones it answers itself.
+ */
 export function atRest(
 	messages: readonly QueueMessage[],
 	isRunning: boolean,
+	briefs: readonly StageToolBrief[],
 ): boolean {
 	if (isRunning) return false;
 	const last = messages.at(-1);
 	if (!last) return true;
-	if (last.role === "tool") return false;
-	if (last.role === "assistant" && last.toolCalls?.length) {
+	// The message the thread's last answers are to: a run follows them when one of its calls was the page's to answer.
+	const asked = lastSaid(messages);
+	const awaited =
+		asked?.role === "assistant"
+			? (asked.toolCalls ?? []).filter(
+					(call) => !isSettledTool(briefs, call.function?.name),
+				)
+			: null;
+	if (last.role === "tool") return awaited?.length === 0;
+	if (awaited?.length) {
 		const answered = new Set(
 			messages.filter((m) => m.role === "tool").map((m) => m.toolCallId),
 		);
-		return last.toolCalls.every((call) => answered.has(call.id));
+		return awaited.every((call) => answered.has(call.id));
 	}
 	return true;
+}
+
+/** The thread's last message that is not a control's answer: the person's words, or the assistant's. */
+export function lastSaid<Message extends { role: string }>(
+	messages: readonly Message[],
+): Message | undefined {
+	return messages.findLast((message) => message.role !== "tool");
 }
 
 /**
@@ -58,9 +82,10 @@ export function sendAfter(
 	messages: readonly QueueMessage[],
 	isRunning: boolean,
 	uploading: boolean,
+	briefs: readonly StageToolBrief[],
 ): number | null {
 	if (isRunning || uploading) return null;
-	return atRest(messages, isRunning) ? REST_MS : STALL_MS;
+	return atRest(messages, isRunning, briefs) ? REST_MS : STALL_MS;
 }
 
 /** A second message sent while one is queued joins it, as its own paragraph. */
@@ -106,8 +131,9 @@ export function mayPost(
 	messages: readonly QueueMessage[],
 	isRunning: boolean,
 	voiceHolds: boolean,
+	briefs: readonly StageToolBrief[],
 ): boolean {
-	return !voiceHolds && atRest(messages, isRunning);
+	return !voiceHolds && atRest(messages, isRunning, briefs);
 }
 
 /**
