@@ -1,6 +1,6 @@
 # Extending
 
-This page shows a team building its assistant on Agent on Azure where each kind of change goes: the product file and folder, tools, stage controls, skills, settings, languages, another agent host and other document types. The stage is the visual workspace beside the conversation.
+This page shows a team building its assistant on Agent on Foundry where each kind of change goes: the product file and folder, tools, stage controls, skills, settings, languages, another agent host and other document types. The stage is the visual workspace beside the conversation.
 
 ## Make it yours
 
@@ -18,7 +18,7 @@ The backend's part of the assistant lives in [`apps/backend/src/product.ts`](../
 | `prompt` | The persona's default text: the first version the migrate job seeds, and the fallback when the `prompts` container has no active version for `assistant`. |
 | `guardrails` | The guardrail slots (`scope`, `declines`), their defaults and the frame around them. |
 | `TOOLS` | Every server-side tool, by the key the `tools` document switches it off by. `WEB_SEARCH` is beside them in `toolKeys`: the service's own web search tool. |
-| `skills` | The active skills from the skills' store (`defineSkills`), which Agent on Azure seeds with none; see [A skill](#a-skill). |
+| `skills` | The active skills from the skills' store (`defineSkills`), which Agent on Foundry seeds with none; see [A skill](#a-skill). |
 
 The rest of the folder:
 
@@ -97,7 +97,7 @@ The model is told the language by its English name, after everything else in the
 
 ## A second agent host
 
-The backend talks to the agent through one interface, `AgentHost` (`platform/agent/src/contract/host.ts`); the Foundry Agent Service implementation (`platform/agent/src/foundry/`) is the one Agent on Azure runs. Another goes like this:
+The backend talks to the agent through one interface, `AgentHost` (`platform/agent/src/contract/host.ts`); the Foundry Agent Service implementation (`platform/agent/src/foundry/`) is the one Agent on Foundry runs. Another goes like this:
 
 1. **Implement `AgentHost`** in a sibling folder of `platform/agent/src/foundry/`, constructed from the same `AgentProduct`. Build it on the shared core beside the contract — the admission and its guards (`turn/admit`, `coordination/`), what a turn may carry (`turn/input`), the person's reads (`person/`) and the prompt's assembly (`instructions`, which composes through `@platform/prompt`) — so every host guards, refuses and says the same things about a person.
 2. **Pass the [parity suite](patterns.md#terms).** Write a `ParityFactory` (how to create a host, a person, script the service's answers, and read what it was sent) and register it with `describeAgentHostParity` from `@platform/agent/parity`. The suite is written against the interface alone. It checks:

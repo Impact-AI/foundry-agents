@@ -1,10 +1,10 @@
 # Deployment
 
-This page takes whoever runs `azd up`, an operator or a developer trying Agent on Azure in their own subscription, from an empty subscription to a running deployment in demo or hardened mode. It then covers changing the deployment, reaching its data services, and removing it; what it costs is on [cost](cost.md).
+This page takes whoever runs `azd up`, an operator or a developer trying Agent on Foundry in their own subscription, from an empty subscription to a running deployment in demo or hardened mode. It then covers changing the deployment, reaching its data services, and removing it; what it costs is on [cost](cost.md).
 
 > **Choose demo or hardened mode first.** Some of what hardened mode sets cannot change on an existing environment ([changing an existing environment](#changing-an-existing-environment)).
 >
-> - **Demo mode** (the default) is for trying Agent on Azure on sample or public data. Public endpoints, a sign-in anyone can use, the lower running cost. Every sign-in is a new account, so the Foundry memory store (at most 100 accounts) fills after about 100 sign-ins, and spend is bounded per account, not per person. Keep the demo's address private, set an Azure budget alert, and `azd down` when you are done ([known gaps](security.md#known-gaps)).
+> - **Demo mode** (the default) is for trying Agent on Foundry on sample or public data. Public endpoints, a sign-in anyone can use, the lower running cost. Every sign-in is a new account, so the Foundry memory store (at most 100 accounts) fills after about 100 sign-ins, and spend is bounded per account, not per person. Keep the demo's address private, set an Azure budget alert, and `azd down` when you are done ([known gaps](security.md#known-gaps)).
 > - **Hardened mode** (`azd env set HARDENED true` before the first `azd up`) is for real users and data. Private networking, Front Door with a WAF, Entra sign-in with a role required, and a higher fixed cost.
 >
 > [Demo and hardened](#demo-and-hardened) lists every difference, and [cost](cost.md) the prices.
@@ -112,7 +112,7 @@ What the first provision sets up for sign-in, and what follows `HARDENED`:
 5. **`postdeploy`** gives each app that holds no health probes the template's (the provision's outputs `BACKEND_PROBES` and `FRONTEND_PROBES`), as a new revision, since `azd deploy` changes only an app's image. Then it points the migrate job at the new backend image and runs these steps in one execution:
    - `settings`: the eleven settings documents, and the persona in Cosmos DB (its first version where absent, the next where the shipped text changed and no operator has published one);
    - `index`: AI Search's index, data source, skillset and indexer;
-   - `skills`: the product's default skills, written to Cosmos DB where no version of a name is stored (Agent on Azure ships none);
+   - `skills`: the product's default skills, written to Cosmos DB where no version of a name is stored (Agent on Foundry ships none);
    - `agent`: the memory store when `memory.store` is `foundry`, and the agent version each channel's turns ask for;
    - `library` (the nine sample documents) or `remove-library`.
 
@@ -165,7 +165,7 @@ Every hook has a bash and a PowerShell version, and every one makes control-plan
 **`postprovision` in detail.**
 
 - It runs `hooks/entra redirect`.
-- It deletes the project's connections to a knowledge base's MCP endpoint (category `RemoteTool`, a target under `/knowledgebases/`). By default nothing in Agent on Azure uses one, so a connection made by hand is gone after the next provision. With `RETRIEVAL_TOOL=foundry` the template makes one for the agents' own tool, and the hook deletes none.
+- It deletes the project's connections to a knowledge base's MCP endpoint (category `RemoteTool`, a target under `/knowledgebases/`). By default nothing in Agent on Foundry uses one, so a connection made by hand is gone after the next provision. With `RETRIEVAL_TOOL=foundry` the template makes one for the agents' own tool, and the hook deletes none.
 - Unless `AGENT_TRACING` is `true`, it deletes the project's `insights` connection. The template's condition only stops making the connection, and an incremental deployment never deletes a resource it no longer declares, so a deployment that had tracing on is traced until this runs.
 - With `RETRIEVAL_TOOL=foundry`, it names each Search Index Data Contributor assignment the project's identity still holds on the search service, with the command that removes it (`az role assignment delete --ids <id>`). The template gives that identity the reader's role on this route, but a provision removes no assignment, and the hook removes none either: an assignment is its owner's to take away ([security](security.md#azure-ai-search-as-the-enforcer)). Where the assignments cannot be read it says so, and the provision goes on.
 - Behind Front Door, it approves the private-endpoint connection pending on the Container Apps environment that the edge's origin asked for, and names any other without approving it.
@@ -208,7 +208,7 @@ Storage is private with the rest when private networking is on: no browser reads
 
 **Memory, hardened.** The Foundry memory store cannot run behind private endpoints: its extraction calls the account from public Microsoft addresses and is answered 403. Microsoft Learn: "Virtual network (VNet) integration isn't supported for memory stores" ([What is memory?](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-memory)). So with `PRIVATE_NETWORKING` the memory store defaults to `own`, and `preprovision` refuses `MEMORY_STORE=foundry` before anything is made ([choose components at deploy time](#choose-components-at-deploy-time); [memory on a private deployment](configuration.md#memory-on-a-private-deployment)). The Foundry store is for demo mode, and holds at most 100 accounts there.
 
-**Document readers, hardened.** The job's `settings` step writes the `access` document only where it is absent ([settings documents](configuration.md#settings-documents)). A deployment whose document is already stored keeps what it holds: one first deployed in demo mode and hardened later, one deployed with an earlier version of Agent on Azure, which seeded enforcement off, or one set by hand. To turn enforcement on there, run this from inside the network, or with the store's listener opened for the edit:
+**Document readers, hardened.** The job's `settings` step writes the `access` document only where it is absent ([settings documents](configuration.md#settings-documents)). A deployment whose document is already stored keeps what it holds: one first deployed in demo mode and hardened later, one deployed with an earlier version of Agent on Foundry, which seeded enforcement off, or one set by hand. To turn enforcement on there, run this from inside the network, or with the store's listener opened for the edit:
 
 ```sh
 az appconfig kv set --endpoint <APP_CONFIG_ENDPOINT> --auth-mode login --key app/access --content-type application/json --value '{"enforceAccessControl": true, "globalDocumentAccess": true}'
@@ -390,7 +390,7 @@ A live session is answered by an Azure OpenAI realtime model hearing the person'
 - **The cascade, by choice.** `azd env set VOICE_ENGINE cascade` before the deploy ([choose components at deploy time](#choose-components-at-deploy-time)); on an environment whose `agent` document exists, set `voice.engine` to `cascade` in App Configuration. Or set `voice.engineByTier.base` (or `.premium`) to keep one tier on it ([configuration](configuration.md#agent)). The next session of that tier makes its version; the next deploy makes it ahead of traffic. One model then answers typed and spoken turns, with no quota beyond the chat's.
 - **No realtime deployment.** For a region that does not offer the model, or a subscription without its quota, take `realtime` out of `models` in `infra/main.parameters.json` before `azd up`. Every session then runs the cascade, and while the document names `speechToSpeech` the job's `agent` step and the backend's start report `agent.voice.speech_to_speech_unconfigured`; set the engine to `cascade` as well to make it the choice. Take the deployment out of an existing environment the same way, after the engine: a session of a tier still naming it falls back under the same code.
 
-An environment whose `agent` document was stored before keeps the engine it names: the job writes a document only where none is. `voice.transcription` is `mai-transcribe` by default, documented beside both engines; `azure-speech` is documented only beside a cascade, so speech-to-speech's version transcribes with `mai-transcribe` in its place and the job and the backend say so under `agent.voice.transcriber_replaced`. What Agent on Azure assumes about realtime models in a voice agent — tools, fillers, the private endpoint, the capacity unit — is in [limitations](limitations.md).
+An environment whose `agent` document was stored before keeps the engine it names: the job writes a document only where none is. `voice.transcription` is `mai-transcribe` by default, documented beside both engines; `azure-speech` is documented only beside a cascade, so speech-to-speech's version transcribes with `mai-transcribe` in its place and the job and the backend say so under `agent.voice.transcriber_replaced`. What Agent on Foundry assumes about realtime models in a voice agent — tools, fillers, the private endpoint, the capacity unit — is in [limitations](limitations.md).
 
 ## Replacing a replica: the drain
 

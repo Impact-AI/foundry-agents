@@ -1,6 +1,6 @@
 # Is it a fit?
 
-**Choose Agent on Azure when you need a custom Azure-hosted assistant with voice, document retrieval and business-system views, and your team can take responsibility for its implementation and operations, subject to the applicable licenses.** It provides an application foundation; your team implements customer integrations, authorization mappings, domain behavior and production acceptance.
+**Choose Agent on Foundry when you need a custom Azure-hosted assistant with voice, document retrieval and business-system views, and your team can take responsibility for its implementation and operations, subject to the applicable licenses.** It provides an application foundation; your team implements customer integrations, authorization mappings, domain behavior and production acceptance.
 
 | Decision | When it applies |
 | --- | --- |
@@ -18,7 +18,7 @@ The sections below explain the reusable components, three customer use cases, de
 | --- | --- | --- |
 | Ready-made agent | A finished product for a defined job, maintained by its vendor | Configuration and integrations within the product's supported options; product changes are requested from the vendor |
 | Copilot Studio | Managed agent execution, visual authoring, channels and connectors | Instructions, knowledge, workflows and actions, plus custom connectors or code where needed; the application stays built around Copilot Studio |
-| Agent on Azure | Source for a working application: agent patterns, interface, identity, deployment and telemetry ([patterns](patterns.md#the-assembled-patterns)) | Business logic, domain tools, integrations and UX; adapting or replacing supplied components; deploying and maintaining it |
+| Agent on Foundry | Source for a working application: agent patterns, interface, identity, deployment and telemetry ([patterns](patterns.md#the-assembled-patterns)) | Business logic, domain tools, integrations and UX; adapting or replacing supplied components; deploying and maintaining it |
 | Build from scratch | The models, frameworks and cloud services you select | The application and its foundation (interface, agent integration, identity, deployment, telemetry, tests); maintaining the architecture |
 
 ## Does your use case fit?
@@ -27,7 +27,7 @@ The sections below explain the reusable components, three customer use cases, de
 
 ### Where it fits
 
-Agent on Azure is an assistant that people sign in to and then type or speak to. It answers from the documents they are allowed to read, looks things up in business systems on the person's behalf, passing on who is asking, so the business system can apply that person's permissions (the backend calls as itself) (the sample records are open to everyone), and shows what it finds on the **stage**, the visual workspace beside the conversation. It suits projects where people need answers from their documents and business systems, by text or voice, with the results in front of them. Three examples:
+Agent on Foundry is an assistant that people sign in to and then type or speak to. It answers from the documents they are allowed to read, looks things up in business systems on the person's behalf, passing on who is asking, so the business system can apply that person's permissions (the backend calls as itself) (the sample records are open to everyone), and shows what it finds on the **stage**, the visual workspace beside the conversation. It suits projects where people need answers from their documents and business systems, by text or voice, with the results in front of them. Three examples:
 
 #### Field service and operations
 
@@ -45,18 +45,18 @@ Staff ask about HR, IT or finance policies in their own words and their own lang
 
 #### Account and project briefing
 
-A manager asks how a project or a customer account is going. The assistant charts its figures by quarter, shows the people working on it, and opens the latest brief. This is what the sample data demonstrates, so it can be shown to a customer on the day Agent on Azure is deployed.
+A manager asks how a project or a customer account is going. The assistant charts its figures by quarter, shows the people working on it, and opens the latest brief. This is what the sample data demonstrates, so it can be shown to a customer on the day Agent on Foundry is deployed.
 
 - **Reused:** the stage's chart, record and list panels, the records tools, document retrieval, and the connection to a business system. That connection reads long lists page by page, gives up on a slow system in time, and says when a list is too long to show in full.
 - **The team builds:** the translation from the customer's CRM or ERP records to the ones the assistant shows, often a small service in front of that system ([mapping a real system](worked-example.md#mapping-a-real-system)), and the documents behind the briefings.
 
-All three are for people the customer signs in through Microsoft Entra ID; hardened mode requires Entra sign-in and an app role ([demo and hardened](deployment.md#demo-and-hardened)). What Agent on Azure is not built for is listed next.
+All three are for people the customer signs in through Microsoft Entra ID; hardened mode requires Entra sign-in and an app role ([demo and hardened](deployment.md#demo-and-hardened)). What Agent on Foundry is not built for is listed next.
 
 ### What needs extra work
 
 **Hosting outside Azure is a poor fit.** Only the agent sits behind an interface (the agent host, with its [parity suite](patterns.md#terms)). Search, ingestion, documents, conversations, settings and identity use Azure AI Search, Blob Storage, Cosmos DB, App Configuration and Microsoft Entra ID directly, and the infrastructure is Bicep for Azure. Moving to another cloud means rewriting the infrastructure and replacing most of the platform packages ([flexible and Azure-specific choices](adapting.md#flexible-and-azure-specific-choices)), so choose another starting point.
 
-Other requirements go beyond what Agent on Azure ships but can be built on top of it. The table says what stands in the way and what adding each takes.
+Other requirements go beyond what Agent on Foundry ships but can be built on top of it. The table says what stands in the way and what adding each takes.
 
 | Requirement | What stands in the way | What it takes |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ Beyond the requirements above, a few limits come from the Azure services themsel
 - **Azure AI Search capacity varies by region.** Some regions refuse new search services, so the search service may need a second region.
 - **Some behavior is observed, not published.** Where a limit is known only from how a service behaved, it is marked as such; verify it on the customer's deployment before relying on it.
 
-[Limitations](limitations.md) lists every known limit by area, with the evidence and what Agent on Azure does about each.
+[Limitations](limitations.md) lists every known limit by area, with the evidence and what Agent on Foundry does about each.
 
 ## Can your team deliver it?
 
@@ -84,7 +84,7 @@ Beyond the requirements above, a few limits come from the Azure services themsel
 
 ### Work still required
 
-Agent on Azure leaves these to your team. Each is described once, on the page linked here.
+Agent on Foundry leaves these to your team. Each is described once, on the page linked here.
 
 - **Business integration.** The tools that reach the customer's systems, with their mapping, paging and failure handling. The connection is not delegated access: the backend calls as itself and passes on who is asking, so each system's API must check the backend and enforce that person's access ([the worked example](worked-example.md#what-changes-and-what-does-not), [a server-side tool](extending.md#a-server-side-tool)).
 - **Authorization mapping.** Who may read each document ([who may read a document](documents.md#who-may-read-a-document)), the app roles ([sign-in with Microsoft Entra ID](deployment.md#sign-in-with-microsoft-entra-id)), and what each business system lets the caller see.
@@ -96,7 +96,7 @@ Agent on Azure leaves these to your team. Each is described once, on the page li
 
 ### Stack and skills
 
-Agent on Azure is one TypeScript code base, deployed to Azure by the Azure Developer CLI. A team that adopts it works in these:
+Agent on Foundry is one TypeScript code base, deployed to Azure by the Azure Developer CLI. A team that adopts it works in these:
 
 | Layer | What it is built on | What the team needs to know |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ The exact versions are pinned in the repository's lockfile, which every build in
 
 ### Preview dependencies
 
-A production commitment on Agent on Azure rests in part on services Microsoft marks preview. Preview services come under Microsoft's preview terms, and their behavior can change before general availability ([security: known gaps](security.md#known-gaps)). For each: what is preview, whether the default deployment uses it, and how to do without it.
+A production commitment on Agent on Foundry rests in part on services Microsoft marks preview. Preview services come under Microsoft's preview terms, and their behavior can change before general availability ([security: known gaps](security.md#known-gaps)). For each: what is preview, whether the default deployment uses it, and how to do without it.
 
 - **Foundry voice agents.** Live voice runs on a Foundry voice agent by default, in both modes: Microsoft's recommended way to join Agent Service and Voice Live, and in preview ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/migrate-from-voice-live)). A customer that cannot accept preview terms can run live voice on the generally available Voice Live API instead, with the same prompt, tools and voices, giving up the deployment's own content filter, the accent per language and a reasoning effort ([voice runtimes](configuration.md#voice-runtimes)). The application includes that runtime, but a production acceptance record must identify the tested commit, environment, spoken tasks, tool and stage results, and who checked them. Run those tasks in the selected mode; an implementation description or a session-opening check is not evidence of spoken-task success. In hardened mode it runs on a data-zone model Voice Live hosts; speech recognition and synthesis keep processing scopes of their own ([where voice is processed](limitations.md#where-voice-is-processed)). Typed chat uses no voice service.
 - **The Foundry memory store.** In preview ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-memory)). Demo mode uses it by default. Public deployments can choose either store; the supplied private configuration uses the application's own store because Foundry memory stores do not support VNet integration ([choose components at deploy time](deployment.md#choose-components-at-deploy-time)).
@@ -128,9 +128,9 @@ After an upgrade of any of these, check them on a deployment ([what only a deplo
 
 | Part | Terms | Who stands behind it |
 | --- | --- | --- |
-| Agent on Azure's code and documentation | The [MIT License](../LICENSE), copyright Microsoft Corporation, provided "as is", without warranty; the Impact SDK setup plugin is Apache-2.0 instead | Impact AI creates and maintains it in the open, without a service level ([support](../SUPPORT.md)). Bugs and questions go to the repository's issues. A team that adopts it controls and maintains its fork, subject to the applicable licenses. |
+| Agent on Foundry's code and documentation | The [MIT License](../LICENSE), copyright Microsoft Corporation, provided "as is", without warranty; the Impact SDK setup plugin is Apache-2.0 instead | Impact AI creates and maintains it in the open, without a service level ([support](../SUPPORT.md)). Bugs and questions go to the repository's issues. A team that adopts it controls and maintains its fork, subject to the applicable licenses. |
 | The Azure services it deploys | The customer's agreement with Microsoft | Microsoft, under that agreement, including preview terms for the preview services above. Problems with an Azure service go to an Azure support request. |
-| Implementation, support and optional products | A separate contract with Impact AI | Impact AI, for the scope and any service levels agreed in that paid contract. Impact AI offers maintenance of an adapted application: fixing application bugs, applying dependency and security updates, upgrading to new versions of Agent on Azure, and changing customer-specific code; the contract sets which of these apply. Impact AI Admin Center and Impact AI Control Plane are optional, with their own terms ([optional products](impact-ai.md#optional-products-and-integrations)). |
+| Implementation, support and optional products | A separate contract with Impact AI | Impact AI, for the scope and any service levels agreed in that paid contract. Impact AI offers maintenance of an adapted application: fixing application bugs, applying dependency and security updates, upgrading to new versions of Agent on Foundry, and changing customer-specific code; the contract sets which of these apply. Impact AI Admin Center and Impact AI Control Plane are optional, with their own terms ([optional products](impact-ai.md#optional-products-and-integrations)). |
 
 - **Versions.** There are no tagged releases. A team forks or copies the repository, tracks the main branch, and merges upstream changes when it chooses ([taking upstream fixes](adapting.md#taking-upstream-fixes)).
 - **Security.** The [security policy](../SECURITY.md) asks for vulnerabilities through the repository's private vulnerability reporting, never a public issue. Maintainers assess and respond on a best-effort basis, with no guaranteed response, fix or delivery date. Support for a deployed or customized application requires a separate paid contract.

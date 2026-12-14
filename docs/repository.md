@@ -2,7 +2,7 @@
 
 This page is the map of the repository for a developer finding their way around: the packages, the two apps, the template, which way dependencies point and the boundaries the build enforces.
 
-Agent on Azure is a Bun workspace: reusable packages under `platform/`, two apps that compose them, and the azd template that deploys the apps.
+Agent on Foundry is a Bun workspace: reusable packages under `platform/`, two apps that compose them, and the azd template that deploys the apps.
 
 ```
 .                         the repository root is the azd template
@@ -100,4 +100,4 @@ The arrows are the dependencies each `package.json` declares, every one of them,
 | Add a resource or a role assignment | `infra/main.bicep` and a module under `infra/modules/` | [architecture](architecture.md#identities-and-roles) |
 | Add an environment variable | The app's `.env.example`, the template's env list, [configuration](configuration.md#environment-variables) | the parity and drift tests fail until all three agree |
 | Add something only the product needs | The app, never `platform/` | — |
-| Add something every product would need | The owning `platform/` package, named for the agent, the person or the product, never for Agent on Azure | — |
+| Add something every product would need | The owning `platform/` package, named for the agent, the person or the product, never for Agent on Foundry | — |

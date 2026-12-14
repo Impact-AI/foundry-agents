@@ -1,6 +1,6 @@
 # @app/backend
 
-This app is Agent on Azure's backend: everything the frontend's server calls,
+This app is Agent on Foundry's backend: everything the frontend's server calls,
 from a typed turn and a live voice session to the person's settings, export
 and erasure. Read this page to make the product yours, to find a route and what
 it answers, or to run the backend locally.
@@ -373,7 +373,7 @@ Three things carry them to the model:
 
 ## The sample library
 
-The library the stage shows ships with Agent on Azure: nine fictional documents
+The library the stage shows ships with Agent on Foundry: nine fictional documents
 in `sample/library/`. They cover onboarding, a project plan and a project
 brief, customer support and account reviews, depot operations, security basics
 and an incident runbook, and the employee handbook.

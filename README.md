@@ -1,8 +1,10 @@
 <p align="center"><img src="site/public/logos/microsoft.svg" alt="Microsoft" height="32"> &nbsp;&nbsp;&nbsp;&nbsp; <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/logos/impact-ai-dark.svg"><img src="site/public/logos/impact-ai.svg" alt="Impact AI" height="32"></picture></p>
 
-# Agent on Azure
+# Agent on Foundry
 
-**A deployable voice and chat assistant on Microsoft Foundry. It answers from business systems and from the documents each person may read (on by default for a fresh hardened deployment; check the [access setting](docs/configuration.md#access) on an existing one), and shows what it finds on a visual stage beside the conversation.**
+**Open-source application patterns for building and deploying multimodal AI agents with Microsoft Foundry.**
+
+A deployable voice and chat assistant on Microsoft Foundry. It answers from business systems and from the documents each person may read (on by default for a fresh hardened deployment; check the [access setting](docs/configuration.md#access) on an existing one), and shows what it finds on a visual stage beside the conversation.
 
 Start from assembled application patterns: sign-in, voice, retrieval and the Azure deployment are already connected, and your team writes the customer's integrations.
 
@@ -12,7 +14,7 @@ Each account is on one of two tiers. **Base**, everyone by default, is held to p
 
 It runs in your Azure environment on Foundry Agent Service, Azure OpenAI and Azure AI Search, supported by Cosmos DB, Managed Redis, Blob Storage and App Configuration; the [component map](docs/patterns.md#microsoft-components) explains each service's role. Azure services are reached with Microsoft Entra ID and managed identities, with no keys; the application's own sign-in signs its sessions, and talks to Microsoft Entra ID, with secrets kept in Key Vault ([identities and keys](docs/security.md#identities-and-keys)). [Is it a fit?](docs/is-it-a-fit.md) covers the customer projects it suits, the work it leaves to you and what it costs to run.
 
-Except the Impact SDK setup plugin (`plugins/impact-sdk-setup`, Apache-2.0), the code and documentation are MIT licensed, copyright Microsoft Corporation; created and maintained by Impact AI ([license](#license)). Agent on Azure is open source with no service level. Impact AI maintains it; Microsoft supports the Azure services it deploys, not this code ([who supports what](docs/is-it-a-fit.md#who-supports-what)).
+Except the Impact SDK setup plugin (`plugins/impact-sdk-setup`, Apache-2.0), the code and documentation are MIT licensed, copyright Microsoft Corporation; created and maintained by Impact AI ([license](#license)). Agent on Foundry is open source with no service level. Impact AI maintains it; Microsoft supports the Azure services it deploys, not this code ([who supports what](docs/is-it-a-fit.md#who-supports-what)).
 
 ![The workspace: a document in the reader, a person's record, and the conversation that put them there](site/public/screenshots/workspace.png)
 
@@ -27,10 +29,10 @@ Except the Impact SDK setup plugin (`plugins/impact-sdk-setup`, Apache-2.0), the
 
 ## Optional add-ons
 
-Agent on Azure, this open-source repository, is what you build and run your application from. Nothing else is required. Impact AI offers two separately licensed products on top ([Impact AI add-ons](docs/impact-ai.md), [contact Impact AI](https://www.impact.ai/)):
+Agent on Foundry, this open-source repository, is what you build and run your application from. Nothing else is required. Impact AI offers two separately licensed products on top ([Impact AI add-ons](docs/impact-ai.md), [contact Impact AI](https://www.impact.ai/)):
 
 - **[Impact AI Admin Center](docs/impact-ai.md#impact-ai-admin-center)** is a separate product, not included in this repository and not needed to use it. It makes maintaining agent-based applications easier: teams change prompts, guardrail wording, tool switches, documents and supported settings through forms instead of code.
-- **[Impact AI Control Plane](docs/impact-ai.md#impact-ai-control-plane)** is a separate product for testing, monitoring and improving an application through evaluations, traces and comparisons; it is not needed to use Agent on Azure. Its SDK setup plugin for [Codex](docs/patterns.md#terms) (pre-release) ships in this repository. Evaluations and comparisons are not yet available for Agent on Azure, and capture of its Foundry turns and live voice is not yet verified.
+- **[Impact AI Control Plane](docs/impact-ai.md#impact-ai-control-plane)** is a separate product for testing, monitoring and improving an application through evaluations, traces and comparisons; it is not needed to use Agent on Foundry. Its SDK setup plugin for [Codex](docs/patterns.md#terms) (pre-release) ships in this repository. Evaluations and comparisons are not yet available for Agent on Foundry, and capture of its Foundry turns and live voice is not yet verified.
 
 ## Patterns
 
@@ -97,7 +99,7 @@ The same pages, grouped as on the [documentation site](https://impact-ai.github.
 | [Configuration](docs/configuration.md) | Every deployment parameter, environment variable and settings document, with defaults |
 | [Decisions](docs/decisions.md) | The design decisions, with the reasons and the Microsoft Learn pages behind them |
 | [Repository](docs/repository.md) | The layout, each package, dependency direction, the boundaries the build enforces |
-| [Limitations](docs/limitations.md) | Every known limitation, whose it is, the evidence, and what Agent on Azure does about it |
+| [Limitations](docs/limitations.md) | Every known limitation, whose it is, the evidence, and what Agent on Foundry does about it |
 | **Optional** | |
 | [Impact AI add-ons](docs/impact-ai.md) | Impact AI Admin Center and Impact AI Control Plane, where your data goes, and license boundaries |
 

@@ -84,9 +84,9 @@ type ThemeConfig = DefaultTheme.Config & {
 };
 
 export default defineConfigWithTheme<ThemeConfig>({
-	title: "Agent on Azure",
+	title: "Agent on Foundry",
 	description:
-		"Kickstart a voice-enabled AI application on Azure: chat, voice, document retrieval and a visual workspace to adapt and deploy in your own Azure environment.",
+		"Open-source application patterns for building and deploying multimodal AI agents with Microsoft Foundry.",
 	lang: "en",
 	// Where Pages serves the site: under the repository's name on a public
 	// repository, at the root of its own address on a private one. The
@@ -141,7 +141,7 @@ export default defineConfigWithTheme<ThemeConfig>({
 			}),
 	},
 	themeConfig: {
-		siteTitle: "Agent on Azure",
+		siteTitle: "Agent on Foundry",
 		logos: [
 			logo("microsoft.svg", "Microsoft"),
 			logo("impact-ai.svg", "Impact AI"),

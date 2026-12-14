@@ -5,12 +5,12 @@
 Licensed under the Apache License, Version 2.0 ([LICENSE](LICENSE)).
 
 **Understand your AI. Improve with evidence.** Impact SDK Setup helps Codex connect your app to Impact and
-verify its first useful Trace. Use it with Agent on Azure or another app with a supported JavaScript or Python integration.
+verify its first useful Trace. Use it with Agent on Foundry or another app with a supported JavaScript or Python integration.
 Keep your native clients and existing telemetry.
 
 ### Install in Codex
 
-Run these commands at the root of an Agent on Azure checkout that contains the Impact marketplace, or at the root
+Run these commands at the root of an Agent on Foundry checkout that contains the Impact marketplace, or at the root
 of an unpacked Impact marketplace:
 
 ```sh

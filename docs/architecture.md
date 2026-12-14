@@ -1,7 +1,7 @@
 
 # Architecture
 
-Read this page to learn what Agent on Azure deploys and how a request moves through it. It covers the topology of each mode, the components and their identities, the request flows (a typed turn, retrieval, voice, loading documents, a deploy), the data stores, and which parts the deployment keeps for itself rather than taking from the Agent Service. It is for whoever runs, changes or reviews a deployment. Setting names are in [configuration](configuration.md); what Agent on Azure cannot do is in [limitations](limitations.md).
+Read this page to learn what Agent on Foundry deploys and how a request moves through it. It covers the topology of each mode, the components and their identities, the request flows (a typed turn, retrieval, voice, loading documents, a deploy), the data stores, and which parts the deployment keeps for itself rather than taking from the Agent Service. It is for whoever runs, changes or reviews a deployment. Setting names are in [configuration](configuration.md); what Agent on Foundry cannot do is in [limitations](limitations.md).
 
 The deployment is two container apps and one job on Azure Container Apps, in front of managed data and AI services. Every identity reaches those services with Microsoft Entra ID, and none reaches them with a key.
 
@@ -492,6 +492,6 @@ The `sources` event under a reply is decided once, at the end of the turn, for b
 
 ## The agent integration point
 
-The backend holds an `AgentHost` ([`platform/agent`](../platform/agent/README.md)) and nothing else: starting a turn, listing and reading threads, binding and closing a live voice session, reading and correcting what is remembered, erasing a person. The implementation is on Foundry Agent Service. The typed channel's wire protocol is AG-UI, served by the backend itself over `startTurn` (`@platform/agent/agui`), so it does not change with the host. A product supplies its words and tools through one contract, `AgentProduct`; in Agent on Azure that is `apps/backend/src/product.ts`.
+The backend holds an `AgentHost` ([`platform/agent`](../platform/agent/README.md)) and nothing else: starting a turn, listing and reading threads, binding and closing a live voice session, reading and correcting what is remembered, erasing a person. The implementation is on Foundry Agent Service. The typed channel's wire protocol is AG-UI, served by the backend itself over `startTurn` (`@platform/agent/agui`), so it does not change with the host. A product supplies its words and tools through one contract, `AgentProduct`; in Agent on Foundry that is `apps/backend/src/product.ts`.
 
 Another implementation is a class implementing `AgentHost`, constructed from the same `AgentProduct`. To be accepted it must pass the [parity suite](patterns.md#terms), `describeAgentHostParity` in `@platform/agent/parity`, which runs the same behavioral tests against any implementation ([extending](extending.md#a-second-agent-host)).
