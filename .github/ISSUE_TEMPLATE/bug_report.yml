@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Agent on Azure does not work as documented.
+description: Something in Agent on Foundry does not work as documented.
 labels: [bug, triage]
 body:
   - type: markdown

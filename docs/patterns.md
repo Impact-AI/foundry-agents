@@ -1,6 +1,6 @@
 # Patterns
 
-Agent on Azure assembles the parts of a voice-enabled AI application, so your team starts from a working whole. It gives people a conversation they type or speak into, answers from their documents and records, and the **stage**, the visual workspace beside the conversation where those answers are shown. The table below lists each assembled pattern, what you adapt and where the boundary is, and where its code lives. The patterns ship together as one application, not as separately installable modules.
+Agent on Foundry assembles the parts of a voice-enabled AI application, so your team starts from a working whole. It gives people a conversation they type or speak into, answers from their documents and records, and the **stage**, the visual workspace beside the conversation where those answers are shown. The table below lists each assembled pattern, what you adapt and where the boundary is, and where its code lives. The patterns ship together as one application, not as separately installable modules.
 
 ## The assembled patterns
 

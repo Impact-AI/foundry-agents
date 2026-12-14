@@ -1,6 +1,6 @@
 # Evaluation
 
-Agent on Azure includes the checks to test an adapted application, and Microsoft Foundry adds tracing and evaluations. This page says what each establishes and where it stops.
+Agent on Foundry includes the checks to test an adapted application, and Microsoft Foundry adds tracing and evaluations. This page says what each establishes and where it stops.
 
 ## Included engineering checks
 
@@ -15,7 +15,7 @@ The pages behind them are [testing](testing.md), [acceptance](acceptance.md), [t
 
 ## Microsoft tooling
 
-- **Microsoft Foundry tracing and Application Insights.** Inspect execution and investigate behavior. Agent on Azure sends its telemetry to Application Insights; [Microsoft's tracing guide](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-agent-setup) covers the Foundry side.
+- **Microsoft Foundry tracing and Application Insights.** Inspect execution and investigate behavior. Agent on Foundry sends its telemetry to Application Insights; [Microsoft's tracing guide](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-agent-setup) covers the Foundry side.
 - **Microsoft Foundry evaluations.** Evaluate outputs, agents and supported production traces through Microsoft's portal and programmatic tools ([Evaluation in Microsoft Foundry](https://learn.microsoft.com/en-us/azure/foundry/concepts/evaluation-overview)).
 
-Agent on Azure does not set up these evaluations for you. Check each tool's supported runtime, permissions, data requirements and feature status before relying on it.
+Agent on Foundry does not set up these evaluations for you. Check each tool's supported runtime, permissions, data requirements and feature status before relying on it.

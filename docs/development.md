@@ -1,7 +1,7 @@
 
 # Development
 
-Read this page when you change the code. It shows how to run Agent on Azure on your own machine, with no Azure at all or against a deployment's services, and the loop and conventions every change goes through.
+Read this page when you change the code. It shows how to run Agent on Foundry on your own machine, with no Azure at all or against a deployment's services, and the loop and conventions every change goes through.
 
 ## Setup
 

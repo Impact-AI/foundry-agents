@@ -1,11 +1,11 @@
 ---
 layout: home
-title: Agent on Azure
+title: Agent on Foundry
 titleTemplate: A voice and chat assistant on Microsoft Foundry
 
 hero:
-  name: Agent on Azure
-  text: A ready-to-customize multimodal assistant for Microsoft Foundry
+  name: Agent on Foundry
+  text: Open-source application patterns for building and deploying multimodal AI agents with Microsoft Foundry.
   tagline: "People speak or type questions about documents and business data, then see the answers as documents, records and charts beside the conversation. Sign-in, voice, document search and Azure deployment are already assembled. Connect your business systems and tailor the app without building the foundation from scratch."
   actions:
     - theme: brand
@@ -100,7 +100,7 @@ cards:
 
 People sign in, type or speak, and get answers from a document library and from business records. The assistant looks records up on the person's behalf, passing on who is asking, so the business system can apply that person's permissions, while the backend calls as itself; the sample records are open to everyone. Each answer comes with what it draws on, shown on the stage, the visual workspace beside the conversation. Sign-in, conversation storage, voice, retrieval and the Azure deployment are already connected, so your team adapts them for a customer instead of assembling each part.
 
-Agent on Azure is open source with no service level. Impact AI maintains it; Microsoft supports the Azure services it deploys, not this code ([who supports what](/is-it-a-fit#who-supports-what)).
+Agent on Foundry is open source with no service level. Impact AI maintains it; Microsoft supports the Azure services it deploys, not this code ([who supports what](/is-it-a-fit#who-supports-what)).
 
 In the screenshot above, asked what a project brief is meant to achieve, the assistant answers from the document, lists it as a source and opens it in the reader on the stage. Asked who works on a project, it puts that person's record beside it. These are typed turns over sample content on a demo deployment.
 
@@ -148,15 +148,15 @@ Voice works the same way. Asked aloud to chart a project's spend by quarter, it 
 
 ## Impact AI add-ons (optional)
 
-Agent on Azure runs on its own. Impact AI offers two separately licensed products on top ([Impact AI add-ons](/impact-ai), [contact Impact AI](https://www.impact.ai/)):
+Agent on Foundry runs on its own. Impact AI offers two separately licensed products on top ([Impact AI add-ons](/impact-ai), [contact Impact AI](https://www.impact.ai/)):
 
 - **Impact AI Admin Center** is a separate product, not included in this repository and not needed to use it. It makes maintaining agent-based applications easier: teams change prompts, guardrail wording, tool switches, documents and supported settings through forms instead of code.
-- **Impact AI Control Plane** is a separate product for testing, monitoring and improving an application through evaluations, traces and comparisons; it is not needed to use Agent on Azure. Its SDK setup plugin for Codex (pre-release) ships in this repository. Evaluations and comparisons are not yet available for Agent on Azure, and capture of its Foundry turns and live voice is not yet verified.
+- **Impact AI Control Plane** is a separate product for testing, monitoring and improving an application through evaluations, traces and comparisons; it is not needed to use Agent on Foundry. Its SDK setup plugin for Codex (pre-release) ships in this repository. Evaluations and comparisons are not yet available for Agent on Foundry, and capture of its Foundry turns and live voice is not yet verified.
 
 ## Reference
 
 <DocCards group="reference" />
 
-Except the Impact SDK setup plugin (Apache-2.0), Agent on Azure's code and documentation are MIT licensed, copyright Microsoft Corporation; Impact AI is its creator and maintainer. Impact AI Admin Center, Impact AI Control Plane and Impact AI's commercial services have their own terms.
+Except the Impact SDK setup plugin (Apache-2.0), Agent on Foundry's code and documentation are MIT licensed, copyright Microsoft Corporation; Impact AI is its creator and maintainer. Impact AI Admin Center, Impact AI Control Plane and Impact AI's commercial services have their own terms.
 
 </div>

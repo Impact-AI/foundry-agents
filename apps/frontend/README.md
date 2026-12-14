@@ -241,7 +241,7 @@ does. `AUTH_MODE` picks the one provider the sign-in page registers:
   reads; the server redeems it for the person's Search token
   (`src/search-token.ts`) and forwards that to the backend beside the caller
   assertion (`src/backend/client.ts`).
-- `local`: for trying Agent on Azure with no app registration yet. It asks for
+- `local`: for trying Agent on Foundry with no app registration yet. It asks for
   a name and no password, and every sign-in is a new person. The name is only
   what the assistant calls you. The account behind it is random, so nobody can
   type somebody else's name and become them, and nobody, its maker included,

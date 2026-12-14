@@ -1,5 +1,5 @@
 name: Feature request
-description: A change or addition you would like Agent on Azure to have.
+description: A change or addition you would like Agent on Foundry to have.
 labels: [enhancement, triage]
 body:
   - type: markdown

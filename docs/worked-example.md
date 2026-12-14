@@ -2,7 +2,7 @@
 
 This page guides a team through the change it usually makes first: having the assistant answer from the customer's own system (a CRM, an asset register, a directory).
 
-Agent on Azure already contains an HTTP records adapter, tested on every build. To point it at your system:
+Agent on Foundry already contains an HTTP records adapter, tested on every build. To point it at your system:
 
 1. Meet the [contract the adapter expects](#the-contract-the-adapter-expects), often with a small API in front of the system.
 2. Write the [mapping](#the-mapping-to-replace) from the system's record to the app's.
@@ -61,7 +61,7 @@ Every question has a five-second deadline, and it covers the whole question: min
 | `product/sample/records.ts` | The sample records, their kinds and measures. The card itself is built by the source (`recordCard`), which needs the caller. | Code |
 | `apps/backend/.env.example`, `infra/main.parameters.json`, `infra/main.bicep`, `infra/modules/backend.bicep`, [configuration](configuration.md#the-records-system) | Carry `RECORDS_API_URL` and `RECORDS_API_SCOPE`, deploy-time azd variables, empty by default. | Configuration |
 
-All of it is in the backend's `product/` folder, the part of Agent on Azure a team replaces ([extending](extending.md#make-it-yours)). To point a deployment at a system, see [below](#point-a-deployment-at-your-system). Record kinds other than people, projects, customers and assets, or figures kept over other quarters, also change the kinds and measures in `product/sample/records.ts`, which the stage's controls describe to the model. A measure is named on the card and its chart by its key in the frontend's catalogs (`record.measureNames` in `apps/frontend/messages/`); one they do not name reads as its key in words, `billableHours` as "billable hours". A quarter the system keeps no figure for is missing, not zero: it is `null` in the series the model reads and a gap in the chart's line. For a measure that adds up, a year missing a quarter has no total.
+All of it is in the backend's `product/` folder, the part of Agent on Foundry a team replaces ([extending](extending.md#make-it-yours)). To point a deployment at a system, see [below](#point-a-deployment-at-your-system). Record kinds other than people, projects, customers and assets, or figures kept over other quarters, also change the kinds and measures in `product/sample/records.ts`, which the stage's controls describe to the model. A measure is named on the card and its chart by its key in the frontend's catalogs (`record.measureNames` in `apps/frontend/messages/`); one they do not name reads as its key in words, `billableHours` as "billable hours". A quarter the system keeps no figure for is missing, not zero: it is `null` in the series the model reads and a gap in the chart's line. For a measure that adds up, a year missing a quarter has no total.
 
 ## What stayed reusable
 

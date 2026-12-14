@@ -1,6 +1,6 @@
 # Operations
 
-This page is for the operator on duty: how to run a deployment of Agent on Azure day to day. It covers checking a deployment, reading its logs, tuning it live, the persona, the skills, the agent on Foundry, secrets, scale, backups and erasure.
+This page is for the operator on duty: how to run a deployment of Agent on Foundry day to day. It covers checking a deployment, reading its logs, tuning it live, the persona, the skills, the agent on Foundry, secrets, scale, backups and erasure.
 
 ## Check a deployment
 
@@ -222,7 +222,7 @@ Every replica serves the new active version within about 30 seconds. A label is 
 
 A skill is the procedure behind one kind of question, which the agent reads on the turns that ask it. Skills are versioned documents of the Cosmos DB container `prompts` under the key `skills`, beside the persona: each version holds the skill's description (when to use it), its instructions, the `surfaces` it is offered on (none: all), the `requiresTools` of which any one must be on (none: always) and whether it is enabled, and each skill has exactly one active version. A turn's `readSkill` tool lists the active, enabled skills that fit it and answers their instructions, on typed turns and in live sessions alike ([architecture](architecture.md#skills)). `skills_enabled` in the `tools` document switches every skill off at once ([configuration](configuration.md#tools)).
 
-The product's defaults (`defineSkills` in `apps/backend/src/product.ts`; Agent on Azure ships none) only seed: the migrate job's `skills` step writes a default as the active `v1`, marked `shipped`, where no version of its name is stored, and leaves every skill that has one alone. A default changed in code therefore reaches new deployments and never a running one; `reset` publishes it there. While no skill is stored, or Cosmos DB cannot be read, the defaults are served.
+The product's defaults (`defineSkills` in `apps/backend/src/product.ts`; Agent on Foundry ships none) only seed: the migrate job's `skills` step writes a default as the active `v1`, marked `shipped`, where no version of its name is stored, and leaves every skill that has one alone. A default changed in code therefore reaches new deployments and never a running one; `reset` publishes it there. While no skill is stored, or Cosmos DB cannot be read, the defaults are served.
 
 To manage them, as the operator (who holds Built-in Data Contributor on the `app` database), from the repository root:
 
@@ -298,7 +298,7 @@ Hardened, `CanNotDelete` locks guard the data resources against an accidental de
 
 ## Erasure requests
 
-A person erases their own account from **Settings**; nothing in the deployment erases one on an operator's behalf. Under `entra` that is enough, because the person can always sign back in to do it. Under `local` it is not: nobody can return to a local account once its session ends, and there is no operator path for one account. Agent on Azure has no operator control for erasing an account, and the migrate job cannot run the erase: it has no access to Redis, where the erase verifies every cached copy is gone. A demo deployment's leftover local accounts go only with the deployment, `azd down --purge`. This is one reason never to put real people on `local` ([privacy](privacy.md#known-gaps)).
+A person erases their own account from **Settings**; nothing in the deployment erases one on an operator's behalf. Under `entra` that is enough, because the person can always sign back in to do it. Under `local` it is not: nobody can return to a local account once its session ends, and there is no operator path for one account. Agent on Foundry has no operator control for erasing an account, and the migrate job cannot run the erase: it has no access to Redis, where the erase verifies every cached copy is gone. A demo deployment's leftover local accounts go only with the deployment, `azd down --purge`. This is one reason never to put real people on `local` ([privacy](privacy.md#known-gaps)).
 
 ## Teardown
 

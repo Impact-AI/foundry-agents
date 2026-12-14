@@ -4,7 +4,7 @@ This page shows the team planning a customer's assistant what it can change, wha
 
 ## What you reuse, and what you still build
 
-Whether Agent on Azure fits a customer's project at all, and what it costs to run, is in [Is it a fit?](is-it-a-fit.md). The MIT license lets you adapt and redistribute the code under its terms; it does not remove the need to configure Azure access, choose compatible components or implement your customer's business integrations. The application stays in your Azure environment, and [patterns](patterns.md) maps the reusable designs to the Microsoft services and code that implement them.
+Whether Agent on Foundry fits a customer's project at all, and what it costs to run, is in [Is it a fit?](is-it-a-fit.md). The MIT license lets you adapt and redistribute the code under its terms; it does not remove the need to configure Azure access, choose compatible components or implement your customer's business integrations. The application stays in your Azure environment, and [patterns](patterns.md) maps the reusable designs to the Microsoft services and code that implement them.
 
 **Already built and tested:**
 
@@ -28,7 +28,7 @@ Whether Agent on Azure fits a customer's project at all, and what it costs to ru
 - The languages beyond the five shipped.
 - Acceptance scenarios written for your customer's domain ([acceptance](acceptance.md)).
 
-What each change costs, from data on the running deployment to a choice fixed before the first deploy, is in [what you change, and what it costs](#what-you-change-and-what-it-costs). The optional [Impact AI Admin Center](impact-ai.md#impact-ai-admin-center) and [Impact AI Control Plane](impact-ai.md#impact-ai-control-plane) are separate from adopting Agent on Azure.
+What each change costs, from data on the running deployment to a choice fixed before the first deploy, is in [what you change, and what it costs](#what-you-change-and-what-it-costs). The optional [Impact AI Admin Center](impact-ai.md#impact-ai-admin-center) and [Impact AI Control Plane](impact-ai.md#impact-ai-control-plane) are separate from adopting Agent on Foundry.
 
 ## What you change, and what it costs
 
@@ -67,7 +67,7 @@ Backend product behavior belongs in `apps/backend/src/product.ts` and `apps/back
 
 ## Flexible and Azure-specific choices
 
-| Layer | In Agent on Azure | Flexible within it | Tied to | Replacing it |
+| Layer | In Agent on Foundry | Flexible within it | Tied to | Replacing it |
 | --- | --- | --- | --- | --- |
 | Hosting | Azure Container Apps, two apps and a job | Replicas, CPU and memory, zones ([scaling](operations.md#scaling)) | The Bicep in `infra/` | The apps are plain container images. Another host needs new infrastructure, not new application code. |
 | Agent runtime | Foundry Agent Service | Models, reasoning effort, history and memory store | `platform/agent/src/foundry/` | An `AgentHost` implementation that passes the parity suite ([where the agent plugs in](architecture.md#the-agent-integration-point)): a large code change, and live voice binds separately. |
@@ -96,7 +96,7 @@ The records in the [worked example](worked-example.md) are a default, not a fall
 
 ## Taking upstream fixes
 
-A team that adopts Agent on Azure forks the repository and controls and maintains its fork, subject to the applicable licenses: it decides what runs, and nothing reaches it on its own. The maintainers' fixes and additions arrive when the team merges them from upstream:
+A team that adopts Agent on Foundry forks the repository and controls and maintains its fork, subject to the applicable licenses: it decides what runs, and nothing reaches it on its own. The maintainers' fixes and additions arrive when the team merges them from upstream:
 
 ```sh
 git remote add upstream https://github.com/Impact-AI/foundry-agents.git

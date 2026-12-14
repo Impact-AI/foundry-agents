@@ -1,16 +1,16 @@
 # Contributing
 
-Thank you for taking the time. Issues and pull requests are welcome from anyone; Impact AI maintains the repository and decides what is merged. This page explains how a change gets into Agent on Azure: what to read first, how to make and test the change, and who reviews it.
+Thank you for taking the time. Issues and pull requests are welcome from anyone; Impact AI maintains the repository and decides what is merged. This page explains how a change gets into Agent on Foundry: what to read first, how to make and test the change, and who reviews it.
 
 ## Before you start
 
 - Open an issue for anything bigger than a fix, so the approach is agreed before the work.
-- Read [docs/development.md](docs/development.md) for running Agent on Azure locally and [docs/testing.md](docs/testing.md) for the test layers and how CI runs them.
+- Read [docs/development.md](docs/development.md) for running Agent on Foundry locally and [docs/testing.md](docs/testing.md) for the test layers and how CI runs them.
 - Read [docs/extending.md](docs/extending.md) if you are adding a tool, a stage control (the stage is the visual workspace beside the conversation), a settings field or a language. Each has a place, and a test that keeps it there.
 
 ## What is in scope
 
-Fixes, documentation, tests, and changes that make Agent on Azure easier to deploy, operate or extend. A feature that only one deployment needs, or a change that widens what the demo shape exposes, is better raised as an issue first: it may belong in your fork rather than here.
+Fixes, documentation, tests, and changes that make Agent on Foundry easier to deploy, operate or extend. A feature that only one deployment needs, or a change that widens what the demo shape exposes, is better raised as an issue first: it may belong in your fork rather than here.
 
 ## A change
 
