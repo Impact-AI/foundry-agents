@@ -16,7 +16,7 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@azure/app-configuration": "^1.12.1",
+		"@azure/app-configuration": "^1.13.2",
 		"@azure/identity": "^4.13.1"
 	},
 	"devDependencies": {
