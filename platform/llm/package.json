@@ -15,7 +15,7 @@
 		"@ai-sdk/azure": "4.0.119",
 		"@platform/config": "workspace:*",
 		"@platform/observability": "workspace:*",
-		"ai": "^7.0.166"
+		"ai": "^7.1.1"
 	},
 	"devDependencies": {
 		"@platform/test-support": "workspace:*",

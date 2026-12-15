@@ -12,11 +12,11 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@azure/search-documents": "^13.0.0",
+		"@azure/search-documents": "^13.1.0",
 		"@platform/config": "workspace:*",
 		"@platform/llm": "workspace:*",
 		"@platform/storage": "workspace:*",
-		"ai": "^7.0.166",
+		"ai": "^7.1.1",
 		"zod": "^4.6.6"
 	},
 	"devDependencies": {
